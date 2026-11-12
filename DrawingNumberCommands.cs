@@ -17,6 +17,7 @@ namespace CadDrawingNumber;
 public sealed class DrawingNumberCommands
 {
     private const string CanonicalPlaceholder = "{{图号}}";
+    private const string DefaultAttributeTag = "图纸编号";
     private const string MarkerKey = "IFX_DRAWING_NUMBER";
 
     private static readonly Regex DrawingNumberTokenPattern = new(
@@ -70,7 +71,7 @@ public sealed class DrawingNumberCommands
         }
 
         List<string>? attrBlockNames = null;
-        string attrTag = "图号";
+        string attrTag = DefaultAttributeTag;
 
         // 图框属性模式下点选图框块时会高亮全部同名图框块；
         // finally 确保后续任一步取消都不留高亮残影。
@@ -87,7 +88,8 @@ public sealed class DrawingNumberCommands
 
                 attrBlockNames = names;
 
-                var tagOpts = new PromptStringOptions("\n输入要写入的属性标记 <图号>: ")
+                var tagOpts = new PromptStringOptions(
+                    $"\n输入要写入的属性标记 <{DefaultAttributeTag}>: ")
                 {
                     AllowSpaces = true
                 };
@@ -95,7 +97,7 @@ public sealed class DrawingNumberCommands
                 if (tagResult.Status != PromptStatus.OK)
                     return;
                 attrTag = string.IsNullOrWhiteSpace(tagResult.StringResult)
-                    ? "图号"
+                    ? DefaultAttributeTag
                     : tagResult.StringResult.Trim();
             }
 
