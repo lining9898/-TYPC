@@ -296,22 +296,14 @@ public sealed class BatchBlockCommands
             database.TransactionManager.StartTransaction();
         BlockReference refBlock = (BlockReference)tr.GetObject(
             entRes.ObjectId, OpenMode.ForRead);
-        string blockName = refBlock.Name;
+        string blockName = BlockNameSupport.GetEffectiveName(refBlock, tr);
         tr.Commit();
 
-        var ids = new List<ObjectId>();
-
-        // 顶层同名块参照（SelectAll 只扫当前空间，扫不到嵌在块定义内部的）
-        TypedValue[] filterValues =
-        {
-            new((int)DxfCode.Start, "INSERT"),
-            new((int)DxfCode.BlockName, blockName)
-        };
-        var filter = new SelectionFilter(filterValues);
-        PromptSelectionResult sel = editor.SelectAll(filter);
-
-        if (sel.Status == PromptStatus.OK && sel.Value.Count > 0)
-            ids.AddRange(sel.Value.GetObjectIds());
+        // 顶层同名块参照：遍历当前空间 + 精确字符串比较。
+        // 不能用 ssget 的 (2 . 块名) 过滤器：块名含 # @ * ? 等字符时
+        // 会被当作 wcmatch 通配符，导致永远匹配不到自己；动态块同理。
+        var ids = BlockNameSupport.FindInCurrentSpace(
+            database, new[] { blockName });
 
         int topCount = ids.Count;
 
@@ -575,8 +567,9 @@ public sealed class BatchBlockCommands
                     is not BlockReference nested)
                     continue;
 
-                inner.Add(nested.Name);
-                if (string.Equals(nested.Name, targetName,
+                string nestedName = BlockNameSupport.GetEffectiveName(nested, tr);
+                inner.Add(nestedName);
+                if (string.Equals(nestedName, targetName,
                     StringComparison.OrdinalIgnoreCase))
                 {
                     directHits.TryGetValue(btr.Name, out int count);
@@ -618,7 +611,8 @@ public sealed class BatchBlockCommands
         {
             if (tr.GetObject(entId, OpenMode.ForRead, false)
                 is BlockReference top &&
-                allHostDefs.Contains(top.Name))
+                allHostDefs.Contains(
+                    BlockNameSupport.GetEffectiveName(top, tr)))
                 hostIds.Add(entId);
         }
 

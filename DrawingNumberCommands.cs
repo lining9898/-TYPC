@@ -114,14 +114,15 @@ public sealed class DrawingNumberCommands
             if (secondCorner.Status != PromptStatus.OK)
                 return;
 
-            // 图框属性模式：已经点选过图框块，框选时只挑这些块名，
-            // 不再把范围内的普通文字、其他块参照也一起框进来。
-            SelectionFilter filter = source == DrawingNumberSource.Attribute
-                ? BuildTitleBlockFilter(attrBlockNames!)
-                : new SelectionFilter(new[]
-                {
-                    new TypedValue((int)DxfCode.Start, "TEXT,MTEXT,INSERT")
-                });
+            // 图框属性模式：框选只取 INSERT，随后按有效块名精确过滤，
+            // 既不会把范围内的普通文字框进来，也避开 ssget 块名通配问题。
+            SelectionFilter filter = new(new[]
+            {
+                new TypedValue((int)DxfCode.Start,
+                    source == DrawingNumberSource.Attribute
+                        ? "INSERT"
+                        : "TEXT,MTEXT,INSERT")
+            });
 
             Point3d lowerLeft = new(
                 Math.Min(firstCorner.Value.X, secondCorner.Value.X),
@@ -143,11 +144,24 @@ public sealed class DrawingNumberCommands
                 return;
             }
 
+            // 图框属性模式：对框选结果按有效块名做精确字符串过滤。
+            ObjectId[] crossingIds = source == DrawingNumberSource.Attribute
+                ? BlockNameSupport.FilterByIds(
+                    document.Database, selection.Value.GetObjectIds(),
+                    attrBlockNames!).ToArray()
+                : selection.Value.GetObjectIds();
+
+            if (crossingIds.Length == 0)
+            {
+                editor.WriteMessage(
+                    "\n框选范围内没有已点选的图框块。");
+                return;
+            }
+
             // 框选完成后立即高亮所选对象，方便确认范围；
             // 之后无论完成编号还是中途取消，都会清除高亮。
             // 用 Entity.Highlight 而非 SetImpliedSelection，
             // 否则后续提示会把高亮清掉，且 GRIPS=0 时不可见。
-            ObjectId[] crossingIds = selection.Value.GetObjectIds();
             if (source == DrawingNumberSource.Attribute)
             {
                 // 取消点选阶段「全图同名块」的预览高亮，
@@ -228,7 +242,8 @@ public sealed class DrawingNumberCommands
                         id, OpenMode.ForRead, false) as BlockReference;
                     if (block is null || attrBlockNames is null ||
                         !attrBlockNames.Contains(
-                            block.Name, StringComparer.OrdinalIgnoreCase))
+                            BlockNameSupport.GetEffectiveName(block, transaction),
+                            StringComparer.OrdinalIgnoreCase))
                         continue;
 
                     foreach (ObjectId attrId in block.AttributeCollection)
@@ -481,7 +496,7 @@ public sealed class DrawingNumberCommands
 
         BlockReference selectedBlock = (BlockReference)tr.GetObject(
             entRes.ObjectId, OpenMode.ForRead);
-        string blockName = selectedBlock.Name;
+        string blockName = BlockNameSupport.GetEffectiveName(selectedBlock, tr);
 
         // Step 2: collect attribute tags
         var tags = new List<string>();
@@ -529,14 +544,11 @@ public sealed class DrawingNumberCommands
         }
 
         // Step 4: find all same-name blocks, highlight the attribute
-        var filter = new SelectionFilter(new TypedValue[]
-        {
-            new((int)DxfCode.Start, "INSERT"),
-            new((int)DxfCode.BlockName, blockName)
-        });
-        PromptSelectionResult sel = editor.SelectAll(filter);
+        // 用精确字符串比较，避免块名中的 # @ * ? 被 ssget 当成通配符。
+        List<ObjectId> sameNameIds = BlockNameSupport.FindInCurrentSpace(
+            tr, database, new[] { blockName });
 
-        if (sel.Status != PromptStatus.OK || sel.Value.Count == 0)
+        if (sameNameIds.Count == 0)
         {
             editor.WriteMessage("\n未找到同名图框块 [" + blockName + "]。");
             return;
@@ -544,7 +556,7 @@ public sealed class DrawingNumberCommands
 
         var matchedIds = new List<ObjectId>();
 
-        foreach (ObjectId id in sel.Value.GetObjectIds())
+        foreach (ObjectId id in sameNameIds)
         {
             BlockReference? block =
                 tr.GetObject(id, OpenMode.ForRead) as BlockReference;
@@ -638,7 +650,7 @@ public sealed class DrawingNumberCommands
             {
                 BlockReference block = (BlockReference)tr.GetObject(
                     entRes.ObjectId, OpenMode.ForRead);
-                name = block.Name;
+                name = BlockNameSupport.GetEffectiveName(block, tr);
                 tr.Commit();
             }
 
@@ -674,61 +686,14 @@ public sealed class DrawingNumberCommands
     }
 
     /// <summary>
-    /// 在当前空间中查找所有块名命中给定集合的块参照（去重）。
+    /// 在当前空间中查找所有块名命中给定集合的块参照（精确比较，去重）。
     /// </summary>
     private static List<ObjectId> FindBlocksByNames(
         Editor editor, IEnumerable<string> blockNames)
     {
-        var ids = new List<ObjectId>();
-        var seen = new HashSet<ObjectId>();
-
-        foreach (string name in blockNames)
-        {
-            var filter = new SelectionFilter(new TypedValue[]
-            {
-                new((int)DxfCode.Start, "INSERT"),
-                new((int)DxfCode.BlockName, name)
-            });
-            PromptSelectionResult sel = editor.SelectAll(filter);
-            if (sel.Status != PromptStatus.OK)
-                continue;
-
-            foreach (ObjectId id in sel.Value.GetObjectIds())
-            {
-                if (seen.Add(id))
-                    ids.Add(id);
-            }
-        }
-
-        return ids;
-    }
-
-    /// <summary>
-    /// 图框属性模式专用过滤器：只选 INSERT，且块名必须命中已点选的图框块名。
-    /// 顶层条件为 AND，块名之间用 -4 逻辑组做 OR。
-    /// </summary>
-    private static SelectionFilter BuildTitleBlockFilter(IEnumerable<string> blockNames)
-    {
-        var values = new List<TypedValue>
-        {
-            new TypedValue((int)DxfCode.Start, "INSERT")
-        };
-
-        List<string> names = blockNames
-            .Where(name => !string.IsNullOrWhiteSpace(name))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        if (names.Count > 1)
-            values.Add(new TypedValue((int)DxfCode.Operator, "<OR"));
-
-        foreach (string name in names)
-            values.Add(new TypedValue((int)DxfCode.BlockName, name));
-
-        if (names.Count > 1)
-            values.Add(new TypedValue((int)DxfCode.Operator, "OR>"));
-
-        return new SelectionFilter(values.ToArray());
+        return BlockNameSupport.FindInCurrentSpace(
+            editor.Document.Database,
+            new HashSet<string>(blockNames, StringComparer.OrdinalIgnoreCase));
     }
 
     /// <summary>
