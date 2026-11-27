@@ -73,7 +73,7 @@ public sealed class ModernToolPanel : UserControl
             Tuple.Create("线型管理", "LINETYPE", "打开 AutoCAD 线型管理器"));
 
         AddGroup(content, "04 文字", Accent04,
-            Tuple.Create("批量前后缀", "WZQF", "给选定文字批量添加前缀、后缀或前后缀"));
+            Tuple.Create("批量前后缀", "WZQF", "给选定文字、或按图块属性标记批量添加前后缀"));
 
         content.SizeChanged += (_, _) => ResizeGroups(content);
 
