@@ -159,9 +159,9 @@ public sealed class TextPrefixSuffixCommands
     }
 
     /// <summary>
-    /// 图块属性模式：点选一个图块 → 列出属性标记按序号选一个 →
+    /// 图块属性模式：点选一个图块 → 列出属性标记后直接输入标记文字 →
     /// 作用于框选的图块或当前空间全部同名图块，返回待处理的属性参照。
-    /// 用序号而非 AutoCAD 关键字选择标记，避免中文标记无法作为关键字。
+    /// 使用字符串输入，支持中文标记和数字标记。
     /// </summary>
     private static bool TryCollectAttributeTargets(
         Document document, out ObjectId[] targetIds)
@@ -214,7 +214,7 @@ public sealed class TextPrefixSuffixCommands
         for (int i = 0; i < tags.Count; i++)
         {
             editor.WriteMessage(
-                $"\n  [{i + 1}] {tags[i]} = {values[i]}");
+                $"\n  {tags[i]} = {values[i]}");
         }
 
         int preferredIndex = tags.FindIndex(tag =>
@@ -222,30 +222,43 @@ public sealed class TextPrefixSuffixCommands
                 StringComparison.OrdinalIgnoreCase));
         int defaultIndex = preferredIndex < 0 ? 0 : preferredIndex;
 
-        int tagIndex;
+        string selectedTag;
         if (tags.Count == 1)
         {
-            tagIndex = 1;
-            editor.WriteMessage($"\n只有一个属性标记 [{tags[0]}]，已自动选中。");
+            selectedTag = tags[0];
+            editor.WriteMessage($"\n只有一个属性标记 [{selectedTag}]，已自动选中。");
         }
         else
         {
-            var tagOptions = new PromptIntegerOptions(
-                $"\n选择要处理的属性标记序号 <{defaultIndex + 1}>: ")
+            while (true)
             {
-                AllowNone = true,
-                LowerLimit = 1,
-                UpperLimit = tags.Count
-            };
-            PromptIntegerResult tagResult = editor.GetInteger(tagOptions);
-            if (tagResult.Status == PromptStatus.Cancel)
-                return false;
-            tagIndex = tagResult.Status == PromptStatus.None
-                ? defaultIndex + 1
-                : tagResult.Value;
-        }
+                var tagOptions = new PromptStringOptions(
+                    $"\n输入要处理的属性标记文字 <{tags[defaultIndex]}>: ")
+                {
+                    AllowSpaces = true
+                };
+                PromptResult tagResult = editor.GetString(tagOptions);
+                if (tagResult.Status != PromptStatus.OK &&
+                    tagResult.Status != PromptStatus.None)
+                    return false;
 
-        string selectedTag = tags[tagIndex - 1];
+                string enteredTag = tagResult.StringResult ?? "";
+                if (tagResult.Status == PromptStatus.None || enteredTag.Length == 0)
+                {
+                    selectedTag = tags[defaultIndex];
+                    break;
+                }
+
+                int matchIndex = tags.FindIndex(tag =>
+                    string.Equals(tag, enteredTag, StringComparison.OrdinalIgnoreCase));
+                if (matchIndex >= 0)
+                {
+                    selectedTag = tags[matchIndex];
+                    break;
+                }
+                editor.WriteMessage($"\n未找到属性标记 [{enteredTag}]，请按上方列表输入标记文字（等号左侧）。");
+            }
+        }
 
         // 作用范围：框选若干图块；直接回车则取当前空间全部同名图块。
         var blockSelOptions = new PromptSelectionOptions
