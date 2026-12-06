@@ -61,8 +61,8 @@ internal sealed class BeamReviewSelection
 {
     private readonly Transaction _transaction;
     private readonly BeamReviewWindow _window;
-    private readonly ObjectId _edgeLayer;
-    private readonly ObjectId _labelLayer;
+    private readonly HashSet<ObjectId> _edgeLayers;
+    private readonly HashSet<ObjectId> _labelLayers;
     private readonly Dictionary<ObjectId, bool> _layerVisibility = new();
 
     internal readonly List<BeamEdge> Edges = new();
@@ -70,22 +70,36 @@ internal sealed class BeamReviewSelection
     internal int UnreadLabels { get; private set; }
     internal int SkippedArcs { get; private set; }
 
-    internal BeamReviewSelection(Transaction transaction, BeamReviewWindow window, ObjectId edgeLayer, ObjectId labelLayer)
+    internal BeamReviewSelection(Transaction transaction, BeamReviewWindow window,
+        HashSet<ObjectId> edgeLayers, HashSet<ObjectId> labelLayers)
     {
         _transaction = transaction;
         _window = window;
-        _edgeLayer = edgeLayer;
-        _labelLayer = labelLayer;
+        _edgeLayers = edgeLayers;
+        _labelLayers = labelLayers;
     }
 
-    internal static ObjectId PickLayer(Editor editor, Database database, bool beamEdges)
+    internal static HashSet<ObjectId>? PickLayers(Editor editor, Database database, bool beamEdges)
     {
+        var layers = new HashSet<ObjectId>();
+        string description = beamEdges ? "梁边线" : "梁平法截面标注";
         while (true)
         {
-            string description = beamEdges ? "一条梁边线" : "一条梁平法截面标注";
-            var pick = editor.GetNestedEntity($"\n点选{description}来指定图层（可点块内图元）: ");
+            var options = new PromptNestedEntityOptions(
+                $"\n点选{description}（可点块内图元，已选 {layers.Count} 个图层，回车结束本组）: ")
+            {
+                AllowNone = true
+            };
+            var pick = editor.GetNestedEntity(options);
+            if (pick.Status == PromptStatus.None)
+            {
+                if (layers.Count > 0)
+                    return layers;
+                editor.WriteMessage($"\n请至少选一个{description}图层，按 Esc 可取消。");
+                continue;
+            }
             if (pick.Status != PromptStatus.OK)
-                return ObjectId.Null;
+                return null;
 
             using var transaction = database.TransactionManager.StartOpenCloseTransaction();
             if (transaction.GetObject(pick.ObjectId, OpenMode.ForRead) is not Entity entity ||
@@ -107,8 +121,10 @@ internal sealed class BeamReviewSelection
                 if (transaction.GetObject(parent, OpenMode.ForRead) is BlockReference container)
                     layerSource = container;
             }
-            editor.WriteMessage($"\n已指定图层：{layerSource.Layer}");
-            return layerSource.LayerId;
+            if (layers.Add(layerSource.LayerId))
+                editor.WriteMessage($"\n已加入图层 {layerSource.Layer}。");
+            else
+                editor.WriteMessage($"\n图层 {layerSource.Layer} 已选，跳过重复选择。");
         }
     }
 
@@ -144,9 +160,9 @@ internal sealed class BeamReviewSelection
             return;
         }
 
-        if (layer == _edgeLayer)
+        if (_edgeLayers.Contains(layer))
             ReadEdge(entity, transform);
-        if (layer == _labelLayer)
+        if (_labelLayers.Contains(layer))
             ReadLabel(entity, transform);
     }
 
@@ -192,11 +208,11 @@ internal sealed class BeamReviewSelection
         if (entity is DBText text)
         {
             Point3d point = text.IsDefaultAlignment ? text.Position : text.AlignmentPoint;
-            AddLabel(text.TextString, point, text.Height, transform, point);
+            AddLabel(text.TextString, point, text.Height, transform, point, text);
         }
         else if (entity is MText multiText)
         {
-            AddLabel(multiText.Text, multiText.Location, multiText.TextHeight, transform, multiText.Location);
+            AddLabel(multiText.Text, multiText.Location, multiText.TextHeight, transform, multiText.Location, multiText);
         }
         else if (entity is MLeader leader && leader.ContentType == ContentType.MTextContent)
         {
@@ -216,7 +232,8 @@ internal sealed class BeamReviewSelection
         }
     }
 
-    private void AddLabel(string content, Point3d point, double height, Matrix3d transform, Point3d? localAnchor)
+    private void AddLabel(string content, Point3d point, double height, Matrix3d transform,
+        Point3d? localAnchor, Entity? textEntity = null)
     {
         Point3d origin = point.TransformBy(transform);
         Point3d? anchor = localAnchor?.TransformBy(transform);
@@ -233,6 +250,11 @@ internal sealed class BeamReviewSelection
         }
         label.AnchorX = useAnchor ? anchor!.Value.X : double.NaN;
         label.AnchorY = useAnchor ? anchor!.Value.Y : double.NaN;
+        if (textEntity?.Bounds is Extents3d bounds)
+        {
+            bounds.TransformBy(transform);
+            label.Bounds = bounds;
+        }
         Labels.Add(label);
     }
 }

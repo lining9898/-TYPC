@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using Autodesk.AutoCAD.DatabaseServices;
 
 namespace CadDrawingNumber
 {
@@ -21,6 +22,7 @@ namespace CadDrawingNumber
         internal double AnchorX;
         internal double AnchorY;
         internal double TextHeight;
+        internal Extents3d? Bounds;
 
         internal static SectionLabel? ReadAnnotation(string content, double x, double y, double height)
         {

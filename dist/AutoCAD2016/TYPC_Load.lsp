@@ -25,11 +25,25 @@
 ;;;   1) newest TYPC_v*.dll inside *TYPC-DLL-DIR*
 ;;;   2) plain TYPC.dll inside *TYPC-DLL-DIR*
 ;;;   3) TYPC.dll on the AutoCAD support file search path
+(defun TYPC:VersionParts (filename / text parts dot)
+  (setq text (substr (vl-filename-base filename) 7))
+  (repeat 3
+    (setq parts (cons (atoi text) parts)
+          dot (vl-string-search "." text)
+          text (if dot (substr text (+ dot 2)) "0")))
+  (reverse parts))
+
+(defun TYPC:NewerVersion (left right / a b)
+  (setq a (TYPC:VersionParts left) b (TYPC:VersionParts right))
+  (while (and a (= (car a) (car b)))
+    (setq a (cdr a) b (cdr b)))
+  (and a (> (car a) (car b))))
+
 (defun TYPC:FindDll (/ files)
   (setq files (vl-directory-files *TYPC-DLL-DIR* "TYPC_v*.dll" 1))
   (cond
     (files
-      (strcat *TYPC-DLL-DIR* (car (last (vl-sort files (function <))))))
+      (strcat *TYPC-DLL-DIR* (car (vl-sort files 'TYPC:NewerVersion))))
     ((findfile (strcat *TYPC-DLL-DIR* "TYPC.dll"))
       (findfile (strcat *TYPC-DLL-DIR* "TYPC.dll")))
     ((findfile "TYPC.dll")
