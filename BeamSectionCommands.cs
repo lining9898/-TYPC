@@ -28,20 +28,26 @@ public sealed class BeamSectionCommands
         var database = doc.Database;
         try
         {
-            var beamLayers = BeamReviewSelection.PickLayers(editor, database, beamEdges: true);
-            if (beamLayers == null)
-                return;
-            var labelLayers = BeamReviewSelection.PickLayers(editor, database, beamEdges: false);
-            if (labelLayers == null)
-                return;
+            HashSet<ObjectId>? beamLayers;
+            HashSet<ObjectId>? labelLayers;
+            BeamReviewWindow window;
+            using (var preview = new BeamLayerPreview(database, editor))
+            {
+                beamLayers = BeamReviewSelection.PickLayers(editor, database, preview, beamEdges: true);
+                if (beamLayers == null)
+                    return;
+                labelLayers = BeamReviewSelection.PickLayers(editor, database, preview, beamEdges: false);
+                if (labelLayers == null)
+                    return;
 
-            var first = editor.GetPoint("\n指定校审范围的第一个角点: ");
-            if (first.Status != PromptStatus.OK)
-                return;
-            var second = editor.GetCorner("\n指定校审范围的另一个角点: ", first.Value);
-            if (second.Status != PromptStatus.OK)
-                return;
-            var window = new BeamReviewWindow(first.Value, second.Value, editor.CurrentUserCoordinateSystem);
+                var first = editor.GetPoint("\n指定校审范围的第一个角点: ");
+                if (first.Status != PromptStatus.OK)
+                    return;
+                var second = editor.GetCorner("\n指定校审范围的另一个角点: ", first.Value);
+                if (second.Status != PromptStatus.OK)
+                    return;
+                window = new BeamReviewWindow(first.Value, second.Value, editor.CurrentUserCoordinateSystem);
+            }
             if (window.Lower.X == window.Upper.X || window.Lower.Y == window.Upper.Y)
             {
                 editor.WriteMessage("\n框选区域需要有宽度和高度。");

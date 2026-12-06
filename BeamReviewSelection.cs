@@ -63,7 +63,6 @@ internal sealed class BeamReviewSelection
     private readonly BeamReviewWindow _window;
     private readonly HashSet<ObjectId> _edgeLayers;
     private readonly HashSet<ObjectId> _labelLayers;
-    private readonly Dictionary<ObjectId, bool> _layerVisibility = new();
 
     internal readonly List<BeamEdge> Edges = new();
     internal readonly List<SectionLabel> Labels = new();
@@ -79,7 +78,7 @@ internal sealed class BeamReviewSelection
         _labelLayers = labelLayers;
     }
 
-    internal static HashSet<ObjectId>? PickLayers(Editor editor, Database database, bool beamEdges)
+    internal static HashSet<ObjectId>? PickLayers(Editor editor, Database database, BeamLayerPreview preview, bool beamEdges)
     {
         var layers = new HashSet<ObjectId>();
         string description = beamEdges ? "梁边线" : "梁平法截面标注";
@@ -122,7 +121,13 @@ internal sealed class BeamReviewSelection
                     layerSource = container;
             }
             if (layers.Add(layerSource.LayerId))
-                editor.WriteMessage($"\n已加入图层 {layerSource.Layer}。");
+            {
+                string name = layerSource.Layer;
+                int count = preview.HighlightLayer(transaction, layerSource.LayerId, beamEdges);
+                transaction.Commit();
+                editor.UpdateScreen();
+                editor.WriteMessage($"\n已加入图层 {name}，高亮 {count} 个图元。");
+            }
             else
                 editor.WriteMessage($"\n图层 {layerSource.Layer} 已选，跳过重复选择。");
         }
@@ -130,51 +135,19 @@ internal sealed class BeamReviewSelection
 
     internal void Read(IEnumerable<ObjectId> ids)
     {
-        foreach (ObjectId id in ids)
-            ReadEntity(id, Matrix3d.Identity, ObjectId.Null);
-    }
-
-    private static bool IsEdge(Entity entity) => entity is Line || entity is Polyline;
-    private static bool IsLabel(Entity entity) => entity is DBText || entity is MText || entity is MLeader;
-
-    private void ReadEntity(ObjectId id, Matrix3d transform, ObjectId inheritedLayer)
-    {
-        if (_transaction.GetObject(id, OpenMode.ForRead) is not Entity entity || !entity.Visible)
-            return;
-
-        ObjectId layer = entity.Layer == "0" && !inheritedLayer.IsNull ? inheritedLayer : entity.LayerId;
-        if (!IsVisible(layer))
-            return;
-
-        if (entity is BlockReference block)
+        var walker = new BeamEntityWalker(_transaction, (entity, layer, transform, _) =>
         {
-            foreach (ObjectId attribute in block.AttributeCollection)
-                ReadEntity(attribute, transform, layer);
-
-            var definition = (BlockTableRecord)_transaction.GetObject(block.BlockTableRecord, OpenMode.ForRead);
-            if (definition.IsFromExternalReference || definition.IsFromOverlayReference)
-                return;
-            Matrix3d nested = transform * block.BlockTransform;
-            foreach (ObjectId child in definition)
-                ReadEntity(child, nested, layer);
-            return;
-        }
-
-        if (_edgeLayers.Contains(layer))
-            ReadEdge(entity, transform);
-        if (_labelLayers.Contains(layer))
-            ReadLabel(entity, transform);
+            if (_edgeLayers.Contains(layer))
+                ReadEdge(entity, transform);
+            if (_labelLayers.Contains(layer))
+                ReadLabel(entity, transform);
+        });
+        foreach (ObjectId id in ids)
+            walker.Visit(id);
     }
 
-    private bool IsVisible(ObjectId layer)
-    {
-        if (_layerVisibility.TryGetValue(layer, out bool visible))
-            return visible;
-        var record = (LayerTableRecord)_transaction.GetObject(layer, OpenMode.ForRead);
-        visible = !record.IsOff && !record.IsFrozen;
-        _layerVisibility.Add(layer, visible);
-        return visible;
-    }
+    internal static bool IsEdge(Entity entity) => entity is Line || entity is Polyline;
+    internal static bool IsLabel(Entity entity) => entity is DBText || entity is MText || entity is MLeader;
 
     private void ReadEdge(Entity entity, Matrix3d transform)
     {
@@ -201,10 +174,6 @@ internal sealed class BeamReviewSelection
 
     private void ReadLabel(Entity entity, Matrix3d transform)
     {
-        if (entity is AttributeDefinition definition && (!definition.Constant || definition.Invisible) ||
-            entity is AttributeReference attribute && attribute.Invisible)
-            return;
-
         if (entity is DBText text)
         {
             Point3d point = text.IsDefaultAlignment ? text.Position : text.AlignmentPoint;
@@ -256,5 +225,64 @@ internal sealed class BeamReviewSelection
             label.Bounds = bounds;
         }
         Labels.Add(label);
+    }
+}
+
+// Preview and measurement follow the same block instances and effective layers.
+internal sealed class BeamEntityWalker
+{
+    private readonly Transaction _transaction;
+    private readonly Dictionary<ObjectId, bool> _layerVisibility = new();
+    private readonly List<ObjectId> _containers = new();
+    private readonly Action<Entity, ObjectId, Matrix3d, List<ObjectId>> _onLeaf;
+
+    internal BeamEntityWalker(Transaction transaction, Action<Entity, ObjectId, Matrix3d, List<ObjectId>> onLeaf)
+    {
+        _transaction = transaction;
+        _onLeaf = onLeaf;
+    }
+
+    internal void Visit(ObjectId id) => ReadEntity(id, Matrix3d.Identity, ObjectId.Null);
+
+    private void ReadEntity(ObjectId id, Matrix3d transform, ObjectId inheritedLayer)
+    {
+        if (_transaction.GetObject(id, OpenMode.ForRead) is not Entity entity || !entity.Visible)
+            return;
+
+        if (entity is AttributeDefinition definitionText && (!definitionText.Constant || definitionText.Invisible) ||
+            entity is AttributeReference attributeText && attributeText.Invisible)
+            return;
+        ObjectId layer = entity.Layer == "0" && !inheritedLayer.IsNull ? inheritedLayer : entity.LayerId;
+        if (!IsVisible(layer))
+            return;
+
+        if (entity is BlockReference block)
+        {
+            _containers.Add(id);
+            foreach (ObjectId attribute in block.AttributeCollection)
+                ReadEntity(attribute, transform, layer);
+
+            var definition = (BlockTableRecord)_transaction.GetObject(block.BlockTableRecord, OpenMode.ForRead);
+            if (!definition.IsFromExternalReference && !definition.IsFromOverlayReference)
+            {
+                Matrix3d nested = transform * block.BlockTransform;
+                foreach (ObjectId child in definition)
+                    ReadEntity(child, nested, layer);
+            }
+            _containers.RemoveAt(_containers.Count - 1);
+            return;
+        }
+
+        _onLeaf(entity, layer, transform, _containers);
+    }
+
+    private bool IsVisible(ObjectId layer)
+    {
+        if (_layerVisibility.TryGetValue(layer, out bool visible))
+            return visible;
+        var record = (LayerTableRecord)_transaction.GetObject(layer, OpenMode.ForRead);
+        visible = !record.IsOff && !record.IsFrozen;
+        _layerVisibility.Add(layer, visible);
+        return visible;
     }
 }
