@@ -28,11 +28,11 @@ public sealed class BeamSectionCommands
         var database = doc.Database;
         try
         {
-            ObjectId beamLayer = BeamReviewSelection.PickLayer(editor, database, beamEdges: true);
-            if (beamLayer.IsNull)
+            var beamLayers = BeamReviewSelection.PickLayers(editor, database, beamEdges: true);
+            if (beamLayers == null)
                 return;
-            ObjectId labelLayer = BeamReviewSelection.PickLayer(editor, database, beamEdges: false);
-            if (labelLayer.IsNull)
+            var labelLayers = BeamReviewSelection.PickLayers(editor, database, beamEdges: false);
+            if (labelLayers == null)
                 return;
 
             var first = editor.GetPoint("\n指定校审范围的第一个角点: ");
@@ -61,7 +61,7 @@ public sealed class BeamSectionCommands
             BeamReviewSelection scope;
             using (var transaction = database.TransactionManager.StartOpenCloseTransaction())
             {
-                scope = new BeamReviewSelection(transaction, window, beamLayer, labelLayer);
+                scope = new BeamReviewSelection(transaction, window, beamLayers, labelLayers);
                 scope.Read(crossing.Value.GetObjectIds());
             }
             editor.WriteMessage(
@@ -81,7 +81,7 @@ public sealed class BeamSectionCommands
                 if (double.IsNaN(label.AnchorX))
                 {
                     unresolved++;
-                    markers.Add(new Marker(origin, label.TextHeight, 30, $"{name}  梁宽待核：定位点不在框内或引线无法唯一定位"));
+                    markers.Add(new Marker(origin, label, 30, $"{name}  梁宽待核：定位点不在框内或引线无法唯一定位"));
                     continue;
                 }
 
@@ -92,7 +92,7 @@ public sealed class BeamSectionCommands
                     unresolved++;
                     string reason = result.Status == WidthStatus.Ambiguous
                         ? "定位点处有多组候选梁边" : "定位点两侧找不到匹配梁边";
-                    markers.Add(new Marker(anchor, label.TextHeight, 30, $"{name}  梁宽待核：{reason}"));
+                    markers.Add(new Marker(anchor, label, 30, $"{name}  梁宽待核：{reason}"));
                     continue;
                 }
 
@@ -103,7 +103,7 @@ public sealed class BeamSectionCommands
                     continue;
                 }
                 differences++;
-                markers.Add(new Marker(anchor, label.TextHeight, 1,
+                markers.Add(new Marker(anchor, label, 1,
                     $"{name}  梁宽不一致：图面 {width:0.##} mm / 标注 {label.Width:0.##} mm"));
             }
 
@@ -185,17 +185,52 @@ public sealed class BeamSectionCommands
             foreach (var marker in markers)
             {
                 double height = marker.Height > 0 ? marker.Height : 100 * _unitsPerMillimeter;
-                using var circle = new Circle(marker.Point, Vector3d.ZAxis, height * 0.65);
-                AppendMarker(transaction, space, circle, marker.Color);
+                var min = marker.Bounds?.MinPoint ?? marker.Point - new Vector3d(height, height, 0);
+                var max = marker.Bounds?.MaxPoint ?? marker.Point + new Vector3d(height, height, 0);
+                double margin = height * 0.45;
+                Point2d lowerLeft = new(min.X - margin, min.Y - margin);
+                Point2d upperRight = new(max.X + margin, max.Y + margin);
+                using var cloud = CreateCloud(lowerLeft, upperRight, height);
+                AppendMarker(transaction, space, cloud, marker);
+
+                var elbow = upperRight + new Vector2d(1.6 * height, 1.6 * height);
+                var landing = elbow + new Vector2d(height, 0);
+                using var leader = new Polyline(3);
+                leader.AddVertexAt(0, upperRight, 0, 0, 0);
+                leader.AddVertexAt(1, elbow, 0, 0, 0);
+                leader.AddVertexAt(2, landing, 0, 0, 0);
+                AppendMarker(transaction, space, leader, marker);
                 using var note = new MText();
                 note.SetDatabaseDefaults(database);
-                note.Location = marker.Point + new Vector3d(height, -height, 0);
+                note.Attachment = AttachmentPoint.MiddleLeft;
+                note.Location = new Point3d(landing.X + 0.2 * height, landing.Y, 0);
                 note.TextHeight = height * 0.75;
                 note.Contents = marker.Text;
-                AppendMarker(transaction, space, note, marker.Color);
+                AppendMarker(transaction, space, note, marker);
             }
         }
         transaction.Commit();
+    }
+
+    private static Polyline CreateCloud(Point2d lowerLeft, Point2d upperRight, double height)
+    {
+        var lowerRight = new Point2d(upperRight.X, lowerLeft.Y);
+        var upperLeft = new Point2d(lowerLeft.X, upperRight.Y);
+        var cloud = new Polyline();
+        AddCloudSide(cloud, lowerLeft, lowerRight, height);
+        AddCloudSide(cloud, lowerRight, upperRight, height);
+        AddCloudSide(cloud, upperRight, upperLeft, height);
+        AddCloudSide(cloud, upperLeft, lowerLeft, height);
+        cloud.Closed = true;
+        return cloud;
+    }
+
+    private static void AddCloudSide(Polyline cloud, Point2d start, Point2d end, double height)
+    {
+        Vector2d side = end - start;
+        int count = (int)Math.Min(128, Math.Max(2, Math.Ceiling(side.Length / height)));
+        for (int i = 0; i < count; i++)
+            cloud.AddVertexAt(cloud.NumberOfVertices, start + side * ((double)i / count), 0.5, 0, 0);
     }
 
     private static void RegisterMarkers(Database database, Transaction transaction)
@@ -226,15 +261,21 @@ public sealed class BeamSectionCommands
             if (transaction.GetObject(id, OpenMode.ForRead) is not Entity entity || entity.Layer != ResultLayer)
                 continue;
             using var data = entity.GetXDataForApplication(ResultApp);
-            if (data != null && (window == null || MarkerInWindow(entity, window)))
+            if (data != null && (window == null || MarkerInWindow(entity, data, window)))
                 resultIds.Add(id);
         }
         foreach (ObjectId id in resultIds)
             transaction.GetObject(id, OpenMode.ForWrite).Erase();
     }
 
-    private static bool MarkerInWindow(Entity entity, BeamReviewWindow window)
+    private static bool MarkerInWindow(Entity entity, ResultBuffer data, BeamReviewWindow window)
     {
+        // Track all parts of a callout by its original issue point, even when the note is outside the window.
+        foreach (TypedValue value in data)
+            if (value.TypeCode == (int)DxfCode.ExtendedDataWorldXCoordinate && value.Value is Point3d anchor)
+                return window.Contains(anchor);
+
+        // Older releases used circles and offset text without an anchor in XData.
         if (entity is Circle circle)
             return window.Contains(circle.Center);
         if (entity is MText note)
@@ -245,14 +286,15 @@ public sealed class BeamSectionCommands
         return false;
     }
 
-    private static void AppendMarker(Transaction transaction, BlockTableRecord space, Entity entity, short color)
+    private static void AppendMarker(Transaction transaction, BlockTableRecord space, Entity entity, Marker marker)
     {
         entity.Layer = ResultLayer;
-        entity.Color = Color.FromColorIndex(ColorMethod.ByAci, color);
+        entity.Color = Color.FromColorIndex(ColorMethod.ByAci, marker.Color);
         space.AppendEntity(entity);
         transaction.AddNewlyCreatedDBObject(entity, true);
         using var data = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, ResultApp),
-            new TypedValue((int)DxfCode.ExtendedDataAsciiString, "Result"));
+            new TypedValue((int)DxfCode.ExtendedDataAsciiString, "Result"),
+            new TypedValue((int)DxfCode.ExtendedDataWorldXCoordinate, marker.Point));
         entity.XData = data;
     }
 
@@ -260,13 +302,15 @@ public sealed class BeamSectionCommands
     {
         internal readonly Point3d Point;
         internal readonly double Height;
+        internal readonly Extents3d? Bounds;
         internal readonly short Color;
         internal readonly string Text;
 
-        internal Marker(Point3d point, double height, short color, string text)
+        internal Marker(Point3d point, SectionLabel label, short color, string text)
         {
             Point = point;
-            Height = height;
+            Height = label.TextHeight;
+            Bounds = label.Bounds;
             Color = color;
             Text = text;
         }
