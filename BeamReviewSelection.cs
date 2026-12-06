@@ -1,0 +1,238 @@
+using System;
+using System.Collections.Generic;
+using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.EditorInput;
+using Autodesk.AutoCAD.Geometry;
+
+namespace CadDrawingNumber;
+
+internal sealed class BeamReviewWindow
+{
+    internal readonly Point3d Lower;
+    internal readonly Point3d Upper;
+    private readonly Matrix3d _worldToUcs;
+
+    internal BeamReviewWindow(Point3d first, Point3d second, Matrix3d ucs)
+    {
+        Lower = new Point3d(Math.Min(first.X, second.X), Math.Min(first.Y, second.Y), first.Z);
+        Upper = new Point3d(Math.Max(first.X, second.X), Math.Max(first.Y, second.Y), first.Z);
+        _worldToUcs = ucs.Inverse();
+    }
+
+    internal bool Contains(Point3d world)
+    {
+        Point3d point = world.TransformBy(_worldToUcs);
+        const double epsilon = 1e-7;
+        return point.X >= Lower.X - epsilon && point.X <= Upper.X + epsilon &&
+            point.Y >= Lower.Y - epsilon && point.Y <= Upper.Y + epsilon;
+    }
+
+    internal void AddEdge(Point3d start, Point3d end, List<BeamEdge> edges)
+    {
+        var a = start.TransformBy(_worldToUcs);
+        var b = end.TransformBy(_worldToUcs);
+        double first = 0;
+        double last = 1;
+        if (!ClipAxis(a.X, b.X - a.X, Lower.X, Upper.X, ref first, ref last) ||
+            !ClipAxis(a.Y, b.Y - a.Y, Lower.Y, Upper.Y, ref first, ref last))
+            return;
+
+        Vector3d delta = end - start;
+        Point3d clippedStart = start + delta * first;
+        Point3d clippedEnd = start + delta * last;
+        var edge = new BeamEdge(clippedStart.X, clippedStart.Y, clippedEnd.X, clippedEnd.Y);
+        if (edge.Length > 0.001)
+            edges.Add(edge);
+    }
+
+    private static bool ClipAxis(double origin, double delta, double low, double high, ref double first, ref double last)
+    {
+        if (Math.Abs(delta) < 1e-10)
+            return origin >= low && origin <= high;
+        double near = (low - origin) / delta;
+        double far = (high - origin) / delta;
+        first = Math.Max(first, Math.Min(near, far));
+        last = Math.Min(last, Math.Max(near, far));
+        return first <= last;
+    }
+}
+
+internal sealed class BeamReviewSelection
+{
+    private readonly Transaction _transaction;
+    private readonly BeamReviewWindow _window;
+    private readonly ObjectId _edgeLayer;
+    private readonly ObjectId _labelLayer;
+    private readonly Dictionary<ObjectId, bool> _layerVisibility = new();
+
+    internal readonly List<BeamEdge> Edges = new();
+    internal readonly List<SectionLabel> Labels = new();
+    internal int UnreadLabels { get; private set; }
+    internal int SkippedArcs { get; private set; }
+
+    internal BeamReviewSelection(Transaction transaction, BeamReviewWindow window, ObjectId edgeLayer, ObjectId labelLayer)
+    {
+        _transaction = transaction;
+        _window = window;
+        _edgeLayer = edgeLayer;
+        _labelLayer = labelLayer;
+    }
+
+    internal static ObjectId PickLayer(Editor editor, Database database, bool beamEdges)
+    {
+        while (true)
+        {
+            string description = beamEdges ? "一条梁边线" : "一条梁平法截面标注";
+            var pick = editor.GetNestedEntity($"\n点选{description}来指定图层（可点块内图元）: ");
+            if (pick.Status != PromptStatus.OK)
+                return ObjectId.Null;
+
+            using var transaction = database.TransactionManager.StartOpenCloseTransaction();
+            if (transaction.GetObject(pick.ObjectId, OpenMode.ForRead) is not Entity entity ||
+                (beamEdges ? !IsEdge(entity) : !IsLabel(entity)))
+            {
+                editor.WriteMessage($"\n请点选{description}。");
+                continue;
+            }
+
+            Entity layerSource = entity;
+            if (layerSource.Layer == "0" && entity is AttributeReference &&
+                transaction.GetObject(entity.OwnerId, OpenMode.ForRead) is BlockReference owner)
+                layerSource = owner;
+
+            foreach (ObjectId parent in pick.GetContainers() ?? new ObjectId[0])
+            {
+                if (layerSource.Layer != "0")
+                    break;
+                if (transaction.GetObject(parent, OpenMode.ForRead) is BlockReference container)
+                    layerSource = container;
+            }
+            editor.WriteMessage($"\n已指定图层：{layerSource.Layer}");
+            return layerSource.LayerId;
+        }
+    }
+
+    internal void Read(IEnumerable<ObjectId> ids)
+    {
+        foreach (ObjectId id in ids)
+            ReadEntity(id, Matrix3d.Identity, ObjectId.Null);
+    }
+
+    private static bool IsEdge(Entity entity) => entity is Line || entity is Polyline;
+    private static bool IsLabel(Entity entity) => entity is DBText || entity is MText || entity is MLeader;
+
+    private void ReadEntity(ObjectId id, Matrix3d transform, ObjectId inheritedLayer)
+    {
+        if (_transaction.GetObject(id, OpenMode.ForRead) is not Entity entity || !entity.Visible)
+            return;
+
+        ObjectId layer = entity.Layer == "0" && !inheritedLayer.IsNull ? inheritedLayer : entity.LayerId;
+        if (!IsVisible(layer))
+            return;
+
+        if (entity is BlockReference block)
+        {
+            foreach (ObjectId attribute in block.AttributeCollection)
+                ReadEntity(attribute, transform, layer);
+
+            var definition = (BlockTableRecord)_transaction.GetObject(block.BlockTableRecord, OpenMode.ForRead);
+            if (definition.IsFromExternalReference || definition.IsFromOverlayReference)
+                return;
+            Matrix3d nested = transform * block.BlockTransform;
+            foreach (ObjectId child in definition)
+                ReadEntity(child, nested, layer);
+            return;
+        }
+
+        if (layer == _edgeLayer)
+            ReadEdge(entity, transform);
+        if (layer == _labelLayer)
+            ReadLabel(entity, transform);
+    }
+
+    private bool IsVisible(ObjectId layer)
+    {
+        if (_layerVisibility.TryGetValue(layer, out bool visible))
+            return visible;
+        var record = (LayerTableRecord)_transaction.GetObject(layer, OpenMode.ForRead);
+        visible = !record.IsOff && !record.IsFrozen;
+        _layerVisibility.Add(layer, visible);
+        return visible;
+    }
+
+    private void ReadEdge(Entity entity, Matrix3d transform)
+    {
+        if (entity is Line line)
+        {
+            _window.AddEdge(line.StartPoint.TransformBy(transform), line.EndPoint.TransformBy(transform), Edges);
+        }
+        else if (entity is Polyline path)
+        {
+            int vertices = path.NumberOfVertices;
+            int segments = path.Closed ? vertices : vertices - 1;
+            for (int i = 0; i < segments; i++)
+            {
+                if (Math.Abs(path.GetBulgeAt(i)) > 1e-10)
+                {
+                    SkippedArcs++;
+                    continue;
+                }
+                _window.AddEdge(path.GetPoint3dAt(i).TransformBy(transform),
+                    path.GetPoint3dAt((i + 1) % vertices).TransformBy(transform), Edges);
+            }
+        }
+    }
+
+    private void ReadLabel(Entity entity, Matrix3d transform)
+    {
+        if (entity is AttributeDefinition definition && (!definition.Constant || definition.Invisible) ||
+            entity is AttributeReference attribute && attribute.Invisible)
+            return;
+
+        if (entity is DBText text)
+        {
+            Point3d point = text.IsDefaultAlignment ? text.Position : text.AlignmentPoint;
+            AddLabel(text.TextString, point, text.Height, transform, point);
+        }
+        else if (entity is MText multiText)
+        {
+            AddLabel(multiText.Text, multiText.Location, multiText.TextHeight, transform, multiText.Location);
+        }
+        else if (entity is MLeader leader && leader.ContentType == ContentType.MTextContent)
+        {
+            using MText? leaderText = leader.MText;
+            if (leaderText == null)
+                return;
+            Point3d? arrow = null;
+            int arrowCount = 0;
+            foreach (int group in leader.GetLeaderIndexes())
+                foreach (int line in leader.GetLeaderLineIndexes(group))
+                {
+                    arrowCount++;
+                    arrow = leader.GetFirstVertex(line);
+                }
+            AddLabel(leaderText.Text, leader.TextLocation, leaderText.TextHeight, transform,
+                arrowCount == 1 ? arrow : null);
+        }
+    }
+
+    private void AddLabel(string content, Point3d point, double height, Matrix3d transform, Point3d? localAnchor)
+    {
+        Point3d origin = point.TransformBy(transform);
+        Point3d? anchor = localAnchor?.TransformBy(transform);
+        bool useAnchor = anchor.HasValue && _window.Contains(anchor.Value);
+        if (!_window.Contains(origin) && !useAnchor)
+            return;
+
+        height = new Vector3d(0, height, 0).TransformBy(transform).Length;
+        SectionLabel? label = SectionLabel.ReadAnnotation(content, origin.X, origin.Y, height);
+        if (label == null)
+        {
+            UnreadLabels++;
+            return;
+        }
+        label.AnchorX = useAnchor ? anchor!.Value.X : double.NaN;
+        label.AnchorY = useAnchor ? anchor!.Value.Y : double.NaN;
+        Labels.Add(label);
+    }
+}

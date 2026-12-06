@@ -10,6 +10,7 @@ using Autodesk.AutoCAD.Runtime;
 [assembly: CommandClass(typeof(CadDrawingNumber.BatchBlockCommands))]
 [assembly: CommandClass(typeof(CadDrawingNumber.LinetypeCommands))]
 [assembly: CommandClass(typeof(CadDrawingNumber.TextPrefixSuffixCommands))]
+[assembly: CommandClass(typeof(CadDrawingNumber.BeamSectionCommands))]
 
 namespace CadDrawingNumber;
 
@@ -33,7 +34,7 @@ public sealed class Plugin : IExtensionApplication
     {
         Application.DocumentManager.MdiActiveDocument?.Editor.WriteMessage(
             $"\nTYPC v{VersionString} 已加载。输入 TYPC 打开窗口；THBH 批量图号；" +
-            "BBLK 分堆成块；WZXX/TAXX 快速线型；TYPCV 查看版本。");
+            "BBLK 分堆成块；LJJS 梁截面校审；WZXX/TAXX 快速线型；TYPCV 查看版本。");
     }
 
     public void Terminate()

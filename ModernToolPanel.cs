@@ -21,6 +21,7 @@ public sealed class ModernToolPanel : UserControl
     private static readonly Color Accent02 = Color.FromArgb(114, 190, 87);
     private static readonly Color Accent03 = Color.FromArgb(224, 173, 67);
     private static readonly Color Accent04 = Color.FromArgb(224, 96, 96);
+    private static readonly Color Accent05 = Color.FromArgb(159, 133, 225);
 
     private const int ButtonHeight = 26;
 
@@ -74,6 +75,11 @@ public sealed class ModernToolPanel : UserControl
 
         AddGroup(content, "04 文字", Accent04,
             Tuple.Create("批量前后缀", "WZQF", "给选定文字、或按图块属性标记批量添加前后缀"));
+
+        AddGroup(content, "05 校审", Accent05,
+            Tuple.Create("梁截面校审", "LJJS", "点选梁线及平法标注图层，再框选校审范围"),
+            Tuple.Create("梁校审设置", "LJJSSZ", "设置图纸单位、最大梁宽及允许差"),
+            Tuple.Create("清除校审标记", "LJJSQC", "清除当前空间的梁截面校审标记"));
 
         content.SizeChanged += (_, _) => ResizeGroups(content);
 
