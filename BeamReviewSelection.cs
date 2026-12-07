@@ -45,6 +45,15 @@ internal sealed class BeamReviewWindow
             edges.Add(edge);
     }
 
+    internal bool Intersects(Point3d start, Point3d end)
+    {
+        var a = start.TransformBy(_worldToUcs);
+        var b = end.TransformBy(_worldToUcs);
+        double first = 0, last = 1;
+        return ClipAxis(a.X, b.X - a.X, Lower.X, Upper.X, ref first, ref last) &&
+            ClipAxis(a.Y, b.Y - a.Y, Lower.Y, Upper.Y, ref first, ref last);
+    }
+
     private static bool ClipAxis(double origin, double delta, double low, double high, ref double first, ref double last)
     {
         if (Math.Abs(delta) < 1e-10)
@@ -63,26 +72,34 @@ internal sealed class BeamReviewSelection
     private readonly BeamReviewWindow _window;
     private readonly HashSet<ObjectId> _edgeLayers;
     private readonly HashSet<ObjectId> _labelLayers;
+    private readonly HashSet<ObjectId> _supportLayers;
 
     internal readonly List<BeamEdge> Edges = new();
-    internal readonly List<BeamEdge> LeaderStrokes = new();
+    internal readonly List<BeamLeaderPath> LeaderStrokes = new();
     internal readonly List<SectionLabel> Labels = new();
+    internal readonly List<BeamSupport> Supports = new();
+    internal int SkippedSupports { get; private set; }
     internal int UnreadLabels { get; private set; }
     internal int SkippedArcs { get; private set; }
 
     internal BeamReviewSelection(Transaction transaction, BeamReviewWindow window,
-        HashSet<ObjectId> edgeLayers, HashSet<ObjectId> labelLayers)
+        HashSet<ObjectId> edgeLayers, HashSet<ObjectId> labelLayers, HashSet<ObjectId> supportLayers)
     {
         _transaction = transaction;
         _window = window;
         _edgeLayers = edgeLayers;
         _labelLayers = labelLayers;
+        _supportLayers = supportLayers;
     }
 
-    internal static HashSet<ObjectId>? PickLayers(Editor editor, Database database, BeamLayerPreview preview, bool beamEdges)
+    internal static HashSet<ObjectId>? PickLayers(Editor editor, Database database, BeamLayerPreview preview, bool beamEdges, bool supports = false)
     {
         var layers = new HashSet<ObjectId>();
-        string description = beamEdges ? "梁边线" : "梁截面文字或引线";
+        string description = supports ? "柱/墙支座闭合轮廓" : beamEdges ? "梁边线" : "梁截面文字或引线";
+        if (supports)
+            editor.WriteMessage("\n连续跨可补选柱/墙的闭合直线轮廓图层；回车跳过。跨界无法确定时将标为待核。");
+        else if (!beamEdges)
+            editor.WriteMessage("\n文字与引线不同层时，请分别点选文字和引线，将两类图层都加入本组。");
         while (true)
         {
             var options = new PromptNestedEntityOptions(
@@ -93,7 +110,7 @@ internal sealed class BeamReviewSelection
             var pick = editor.GetNestedEntity(options);
             if (pick.Status == PromptStatus.None)
             {
-                if (layers.Count > 0)
+                if (layers.Count > 0 || supports)
                     return layers;
                 editor.WriteMessage($"\n请至少选一个{description}图层，按 Esc 可取消。");
                 continue;
@@ -103,7 +120,7 @@ internal sealed class BeamReviewSelection
 
             using var transaction = database.TransactionManager.StartOpenCloseTransaction();
             if (transaction.GetObject(pick.ObjectId, OpenMode.ForRead) is not Entity entity ||
-                (beamEdges ? !IsEdge(entity) : !IsAnnotationSample(entity)))
+                (supports ? !IsSupport(entity) : beamEdges ? !IsEdge(entity) : !IsAnnotationSample(entity)))
             {
                 editor.WriteMessage($"\n请点选{description}。");
                 continue;
@@ -124,7 +141,7 @@ internal sealed class BeamReviewSelection
             if (layers.Add(layerSource.LayerId))
             {
                 string name = layerSource.Layer;
-                int count = preview.HighlightLayer(transaction, layerSource.LayerId, beamEdges);
+                int count = preview.HighlightLayer(transaction, layerSource.LayerId, beamEdges || supports);
                 transaction.Commit();
                 editor.UpdateScreen();
                 editor.WriteMessage($"\n已加入图层 {name}，高亮 {count} 个图元。");
@@ -140,18 +157,29 @@ internal sealed class BeamReviewSelection
         {
             if (_edgeLayers.Contains(layer))
                 ReadEdge(entity, transform);
+            if (_supportLayers.Contains(layer) && IsSupport(entity))
+                ReadSupport((Polyline)entity, transform);
             if (_labelLayers.Contains(layer))
             {
                 ReadLabel(entity, transform);
                 // Native LEADER is distinct from beam geometry even on a shared layer.
                 // Plain lines/polylines on a beam layer remain excluded to prevent self-matching.
                 if ((entity is Leader || !_edgeLayers.Contains(layer)) &&
-                    TryGetLeaderEnds(entity, out var start, out var end))
+                    TryGetLeaderPoints(entity, out var points))
                 {
-                    var a = start.TransformBy(transform);
-                    var b = end.TransformBy(transform);
-                    if (_window.Contains(a) && _window.Contains(b))
-                        LeaderStrokes.Add(new BeamEdge(a.X, a.Y, b.X, b.Y));
+                    var segments = new List<BeamEdge>();
+                    bool intersects = false;
+                    for (int i = 1; i < points.Count; i++)
+                    {
+                        var a = points[i - 1].TransformBy(transform);
+                        var b = points[i].TransformBy(transform);
+                        intersects |= _window.Intersects(a, b);
+                        segments.Add(new BeamEdge(a.X, a.Y, b.X, b.Y));
+                    }
+                    // Preserve real endpoints: clipping the tail would invent
+                    // an anchor, while dropping crossing paths loses callouts.
+                    if (intersects)
+                        LeaderStrokes.Add(new BeamLeaderPath(segments, entity is Leader));
                 }
             }
         });
@@ -160,23 +188,47 @@ internal sealed class BeamReviewSelection
     }
 
     internal static bool IsEdge(Entity entity) => entity is Line || entity is Polyline;
+    private static bool IsSupport(Entity entity)
+    {
+        if (entity is not Polyline path || !path.Closed || path.NumberOfVertices < 3) return false;
+        for (int i = 0; i < path.NumberOfVertices; i++)
+            if (Math.Abs(path.GetBulgeAt(i)) > 1e-10) return false;
+        return true;
+    }
+
+    private void ReadSupport(Polyline path, Matrix3d transform)
+    {
+        var outline = new List<BeamEdge>();
+        bool intersects = false;
+        for (int i = 0; i < path.NumberOfVertices; i++)
+        {
+            var a = path.GetPoint3dAt(i).TransformBy(transform);
+            var b = path.GetPoint3dAt((i + 1) % path.NumberOfVertices).TransformBy(transform);
+            intersects |= _window.Intersects(a, b);
+            outline.Add(new BeamEdge(a.X, a.Y, b.X, b.Y));
+        }
+        if (!intersects) return;
+        var support = BeamSupport.Create(outline);
+        if (support != null) Supports.Add(support);
+        else SkippedSupports++;
+    }
     internal static bool IsLabel(Entity entity) => entity is DBText || entity is MText || entity is MLeader;
 
     internal static bool IsAnnotationSample(Entity entity) => IsLabel(entity) ||
-        TryGetLeaderEnds(entity, out _, out _);
+        TryGetLeaderPoints(entity, out _);
 
-    private static bool TryGetLeaderEnds(Entity entity, out Point3d start, out Point3d end)
+    private static bool TryGetLeaderPoints(Entity entity, out List<Point3d> points)
     {
-        start = end = Point3d.Origin;
+        points = new List<Point3d>();
         if (entity is Line line)
         {
-            start = line.StartPoint;
-            end = line.EndPoint;
+            points.Add(line.StartPoint);
+            points.Add(line.EndPoint);
         }
-        else if (entity is Leader leader && leader.NumVertices >= 2)
+        else if (entity is Leader leader && !leader.IsSplined && leader.NumVertices >= 2)
         {
-            start = leader.VertexAt(0);
-            end = leader.VertexAt(leader.NumVertices - 1);
+            for (int i = 0; i < leader.NumVertices; i++)
+                points.Add(leader.VertexAt(i));
         }
         else if (entity is Polyline path && !path.Closed && path.NumberOfVertices >= 2 &&
                  path.NumberOfVertices <= 4)
@@ -184,10 +236,10 @@ internal sealed class BeamReviewSelection
             for (int i = 0; i < path.NumberOfVertices - 1; i++)
                 if (Math.Abs(path.GetBulgeAt(i)) > 1e-10)
                     return false;
-            start = path.GetPoint3dAt(0);
-            end = path.GetPoint3dAt(path.NumberOfVertices - 1);
+            for (int i = 0; i < path.NumberOfVertices; i++)
+                points.Add(path.GetPoint3dAt(i));
         }
-        return start.DistanceTo(end) > 0.001;
+        return points.Count >= 2 && points[0].DistanceTo(points[points.Count - 1]) > 0.001;
     }
 
     private void ReadEdge(Entity entity, Matrix3d transform)

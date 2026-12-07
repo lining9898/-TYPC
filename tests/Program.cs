@@ -1,0 +1,127 @@
+using CadDrawingNumber;
+using System.Text.Json;
+
+int checks = 0;
+void Expect(string name, WidthResult result, WidthStatus status, double width = 0)
+{
+    if (result.Status != status || status == WidthStatus.Measured && Math.Abs(result.Width - width) > 0.01)
+        throw new Exception($"{name}: expected {status}/{width}, got {result.Status}/{result.Width}");
+    checks++;
+}
+List<BeamEdge> Horizontal(params double[] ordinates) =>
+    ordinates.Select(y => new BeamEdge(-10000, y, 10000, y)).ToList();
+WidthResult Locate(List<BeamEdge> edges, double y = 0, double height = 300) =>
+    PlanWidth.Locate(edges, 0, y, 1, 0, 1500, height);
+
+Expect("size beyond reinforcing text rows", Locate(Horizontal(1100, 1500)), WidthStatus.Measured, 400);
+Expect("near pair wins regardless of enumeration order", Locate(Horizontal(1200, 1600, -400, -800)), WidthStatus.Measured, 400);
+Expect("reverse enumeration", Locate(Horizontal(-800, -400, 1600, 1200)), WidthStatus.Measured, 400);
+Expect("equally close beams stay ambiguous", Locate(Horizontal(-600, -200, 200, 600)), WidthStatus.Ambiguous);
+Expect("near tie stays ambiguous", Locate(Horizontal(-600, -200, 300, 700)), WidthStatus.Ambiguous);
+Expect("shared boundary cannot identify beam versus gap", Locate(Horizontal(-600, -200, 200, 600)), WidthStatus.Ambiguous);
+Expect("closer wrong-width beam is still measured", Locate(Horizontal(-600, -400, 1200, 1600)), WidthStatus.Measured, 200);
+Expect("three edges do not justify measuring the outer pair", Locate(Horizontal(-200, 0, 200), 100, 100), WidthStatus.Ambiguous);
+Expect("duplicate edges do not create ambiguity", Locate(Horizontal(100, 100, 500, 500)), WidthStatus.Measured, 400);
+Expect("search remains bounded by maximum width", Locate(Horizontal(1600, 2000)), WidthStatus.NoPair);
+Expect("search remains bounded by text height", Locate(Horizontal(700, 1100), height: 100), WidthStatus.NoPair);
+Expect("zero text height", Locate(Horizontal(100, 500), height: 0), WidthStatus.NoPair);
+Expect("single edge", Locate(Horizontal(100)), WidthStatus.NoPair);
+Expect("short edges outside longitudinal projection",
+    PlanWidth.Locate(new[] {new BeamEdge(10,100,20,100),new BeamEdge(10,500,20,500)},0,0,1,0,1500,300), WidthStatus.NoPair);
+Expect("reversed vertical edges",
+    PlanWidth.Locate(new[] {new BeamEdge(1100,10000,1100,-10000),new BeamEdge(1500,-10000,1500,10000)},0,0,0,1,1500,300),WidthStatus.Measured,400);
+Expect("explicit anchor at crossing stays ambiguous",
+    PlanWidth.Check(new[] {new BeamEdge(-1000,-200,1000,-200),new BeamEdge(-1000,200,1000,200),new BeamEdge(-150,-1000,-150,1000),new BeamEdge(150,-1000,150,1000)},0,0,1500),WidthStatus.Ambiguous);
+
+using var fixture = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Fixtures","beam-region.json")));
+var actualEdges = fixture.RootElement.GetProperty("Edges").EnumerateArray().Select(e =>
+    new BeamEdge(e[0].GetDouble(),e[1].GetDouble(),e[2].GetDouble(),e[3].GetDouble())).ToList();
+foreach (var label in fixture.RootElement.GetProperty("Labels").EnumerateArray())
+{
+    double x=label.GetProperty("X").GetDouble(), y=label.GetProperty("Y").GetDouble();
+    double angle=label.GetProperty("Rotation").GetDouble(), height=label.GetProperty("Height").GetDouble();
+    double ux=Math.Cos(angle), uy=Math.Sin(angle), width=label.GetProperty("ExpectedWidth").GetDouble();
+    // The independent DWG reader cannot calculate SHX text extents. Exercise
+    // insertion points and representative centers, without claiming CAD bounds.
+    foreach(double normalShift in new[]{0.0,0.35,0.5})
+        foreach(double baselineShift in new[]{0.0,2.0})
+            Expect($"DWG {label.GetProperty("Text").GetString()} shift {normalShift}/{baselineShift}",
+                PlanWidth.Locate(actualEdges,x-uy*height*normalShift+ux*height*baselineShift,
+                    y+ux*height*normalShift+uy*height*baselineShift,ux,uy,1500,height),WidthStatus.Measured,width);
+}
+BeamLeaderPath Stroke(params double[] points)
+{
+    var segments=new List<BeamEdge>();
+    for(int i=2;i<points.Length;i+=2)
+        segments.Add(new BeamEdge(points[i-2],points[i-1],points[i],points[i+1]));
+    return new BeamLeaderPath(segments);
+}
+var callout=new AnnotationBox(50,-850,350,-550);
+var crossEdges=Horizontal(-100,100);
+crossEdges.Add(new BeamEdge(-200,-4000,-200,4000));
+crossEdges.Add(new BeamEdge(200,-4000,200,4000));
+WidthResult Leader(IList<BeamEdge> edges, params BeamLeaderPath[] paths) =>
+    LeaderWidth.Locate(edges,paths,callout,1,0,300,1500);
+Expect("multi-row label alongside stroke interior",Leader(crossEdges,Stroke(0,0,0,-1400)),WidthStatus.Measured,200);
+Expect("leader orientation reversed",Leader(crossEdges,Stroke(0,-1400,0,0)),WidthStatus.Measured,200);
+Expect("wrong direction at crossing is excluded",Leader(crossEdges,Stroke(0,0,0,-1400)),WidthStatus.Measured,200);
+Expect("missing leaders stay unresolved",Leader(crossEdges),WidthStatus.NoPair);
+Expect("faraway stroke ignored",Leader(crossEdges,Stroke(2000,0,2000,-1400)),WidthStatus.NoPair);
+Expect("excessively long stroke ignored",Leader(crossEdges,Stroke(0,0,0,-5000)),WidthStatus.NoPair);
+Expect("both tips next to text are not a leader anchor",Leader(crossEdges,Stroke(0,-500,0,-900)),WidthStatus.NoPair);
+Expect("both ends in different beams stay ambiguous",Leader(Horizontal(-100,100,-1500,-1300),Stroke(0,0,0,-1400)),WidthStatus.Ambiguous);
+Expect("separate leaders to different beams stay ambiguous",Leader(Horizontal(-100,100,-1500,-1300),Stroke(0,0,0,-700),Stroke(0,-700,0,-1400)),WidthStatus.Ambiguous);
+Expect("duplicate leader paths do not create ambiguity",Leader(crossEdges,Stroke(0,0,0,-1400),Stroke(0,-1400,0,0)),WidthStatus.Measured,200);
+Expect("bent leader uses original terminal anchor",
+    LeaderWidth.Locate(Horizontal(-100,100),new[]{Stroke(0,0,0,-500,800,-500,800,-1000)},
+        new AnnotationBox(850,-900,1500,-600),1,0,300,1500),WidthStatus.Measured,200);
+Expect("bent leader must not create a virtual diagonal",
+    LeaderWidth.Locate(Horizontal(-100,100),new[]{Stroke(0,0,1000,0,1000,-1400,0,-1400)},
+        new AnnotationBox(-30,-800,30,-600),1,0,300,1500),WidthStatus.NoPair);
+Expect("no beam geometry never fabricates a result",Leader(new List<BeamEdge>(),Stroke(0,0,0,-1400)),WidthStatus.NoPair);
+Expect("nearby single edge never fabricates a result",Leader(Horizontal(100),Stroke(0,0,0,-1400)),WidthStatus.NoPair);
+Expect("real width mismatch remains measurable",Leader(Horizontal(-150,150),Stroke(0,0,0,-1400)),WidthStatus.Measured,300);
+Expect("native LEADER first vertex is the fixed anchor",
+    LeaderWidth.Locate(Horizontal(-100,100,-1500,-1300),new[]{new BeamLeaderPath(Stroke(0,0,0,-1400).Segments,true)},
+        callout,1,0,300,1500),WidthStatus.Measured,200);
+Expect("native leader permits text perpendicular to target beam",
+    LeaderWidth.Locate(new[]{new BeamEdge(-100,-1000,-100,1000),new BeamEdge(100,-1000,100,1000)},
+        new[]{new BeamLeaderPath(Stroke(0,0,1400,0).Segments,true)},
+        new AnnotationBox(600,50,900,350),1,0,300,1500),WidthStatus.Measured,200);
+
+using var leaderFixture=JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Fixtures","beam-leaders.json")));
+foreach(var label in leaderFixture.RootElement.EnumerateArray())
+{
+    var edges=label.GetProperty("Edges").EnumerateArray().Select(e=>new BeamEdge(e[0].GetDouble(),e[1].GetDouble(),e[2].GetDouble(),e[3].GetDouble())).ToList();
+    var leaders=label.GetProperty("Leaders").EnumerateArray().Select(e=>Stroke(e[0].GetDouble(),e[1].GetDouble(),e[2].GetDouble(),e[3].GetDouble())).ToList();
+    double rotation=label.GetProperty("Rotation").GetDouble(), height=label.GetProperty("Height").GetDouble();
+    double ux=Math.Cos(rotation),uy=Math.Sin(rotation),width=label.GetProperty("ExpectedWidth").GetDouble();
+    foreach(double textWidth in new[]{0.0,1800.0,2700.0})
+        foreach(double textHeight in new[]{0.0,0.7*height,height})
+        {
+            double[] xs={0,ux*textWidth,-uy*textHeight,ux*textWidth-uy*textHeight};
+            double[] ys={0,uy*textWidth,ux*textHeight,uy*textWidth+ux*textHeight};
+            var box=new AnnotationBox(xs.Min(),ys.Min(),xs.Max(),ys.Max());
+            Expect($"DWG leader {label.GetProperty("Text").GetString()} box {textWidth}/{textHeight}",
+                LeaderWidth.Locate(edges,leaders,box,ux,uy,height,1500),WidthStatus.Measured,width);
+            Expect($"DWG missing leader {label.GetProperty("Text").GetString()}",
+                LeaderWidth.Locate(edges,Array.Empty<BeamLeaderPath>(),box,ux,uy,height,1500),WidthStatus.NoPair);
+        }
+    // Uniform scale and mirror apply to geometry and text together.
+    foreach(double scale in new[]{0.1,10.0})
+        foreach(double mirror in new[]{-1.0,1.0})
+        {
+            BeamEdge Transform(BeamEdge e)=>new BeamEdge(e.X*scale*mirror,e.Y*scale,
+                (e.X+e.U*e.Length)*scale*mirror,(e.Y+e.V*e.Length)*scale);
+            Expect($"DWG scaled/mirrored {label.GetProperty("Text").GetString()} {scale}/{mirror}",
+                LeaderWidth.Locate(edges.Select(Transform).ToList(),leaders.Select(p=>new BeamLeaderPath(p.Segments.Select(Transform))).ToList(),
+                    new AnnotationBox(0,0,0,0),ux*mirror,uy,height*scale,1500*scale),WidthStatus.Measured,width*scale);
+        }
+    var anchor=LeaderWidth.Locate(edges,leaders,new AnnotationBox(0,0,0,0),ux,uy,height,1500);
+    var trace=SpanWidth.Trace(edges,Array.Empty<BeamSupport>(),anchor,1500,0.1);
+    if(trace.Spans.Count!=1 || trace.Spans[0].HasGap || trace.Spans[0].Samples.Any(r=>Math.Abs(r.Width-200)>0.01))
+        throw new Exception($"DWG {label.GetProperty("Text").GetString()} must validate its entire supported span at width 200");
+    checks++;
+}
+checks += SpanChecks.Run();
+Console.WriteLine($"PASS: {checks} beam matching checks (including DWG geometry, leaders, multi-span and local overrides).");

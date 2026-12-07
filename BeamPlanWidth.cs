@@ -115,7 +115,9 @@ namespace CadDrawingNumber
     internal static WidthResult Locate(IList<BeamEdge> edges, double x, double y,
         double ux, double uy, double maxWidth, double textHeight)
     {
-        double reach = Math.Min(maxWidth, 3 * textHeight);
+        // In-place sizes can sit beyond several rows of reinforcement text.
+        // Keep the search bounded, then resolve by geometric proximity below.
+        double reach = Math.Min(maxWidth, 6 * textHeight);
         if (!(reach > 0))
             return new WidthResult(WidthStatus.NoPair);
         const double textAngle = 0.087155743; // 5 degrees
@@ -131,7 +133,7 @@ namespace CadDrawingNumber
                 candidates.Add(edge);
         }
 
-        WidthResult? found = null;
+        var matches = new List<LocatedPair>();
         for (int i = 0; i < candidates.Count; i++)
         {
             BeamEdge a = candidates[i];
@@ -142,8 +144,8 @@ namespace CadDrawingNumber
                 if (!Parallel(a, b) || !Offset(a, b, x, y, out double db))
                     continue;
                 double low = Math.Min(da, db), high = Math.Max(da, db), width = high - low;
-                if (width <= PositionEpsilon || width > maxWidth ||
-                    Math.Max(0, Math.Max(low, -high)) > reach)
+                double distance = Math.Max(0, Math.Max(low, -high));
+                if (width <= PositionEpsilon || width > maxWidth || distance > reach)
                     continue;
                 // Non-adjacent edges are not a beam pair.
                 bool interior = false;
@@ -158,14 +160,55 @@ namespace CadDrawingNumber
                     continue;
                 double middle = (da + db) / 2;
                 double px = x - a.V * middle, py = y + a.U * middle;
-                if (found != null && (Math.Abs(found.X - px) > 0.01 ||
-                    Math.Abs(found.Y - py) > 0.01 || Math.Abs(found.Width - width) > 0.01))
-                    return new WidthResult(WidthStatus.Ambiguous);
-                found = new WidthResult(WidthStatus.Measured, width, px, py, a, b);
+                bool duplicate = false;
+                foreach (var match in matches)
+                    if (Math.Abs(match.Result.X - px) <= 0.01 &&
+                        Math.Abs(match.Result.Y - py) <= 0.01 &&
+                        Math.Abs(match.Result.Width - width) <= 0.01)
+                    {
+                        duplicate = true;
+                        break;
+                    }
+                if (!duplicate)
+                    matches.Add(new LocatedPair(
+                        new WidthResult(WidthStatus.Measured, width, px, py, a, b), distance));
             }
         }
-        return found ?? new WidthResult(WidthStatus.NoPair);
+        if (matches.Count == 0)
+            return new WidthResult(WidthStatus.NoPair);
+        matches.Sort((a, b) => a.Distance.CompareTo(b.Distance));
+        // Adjacent candidate bands sharing a boundary cannot be distinguished
+        // as beam versus gap by distance alone. Preserve the original caution.
+        for (int i = 1; i < matches.Count; i++)
+            if (SharesBoundary(matches[0].Result, matches[i].Result))
+                return new WidthResult(WidthStatus.Ambiguous);
+        // Do not let a distant pair obscure a clear nearby match. Close choices
+        // remain unresolved; the annotated width never participates in ranking.
+        if (matches.Count > 1 && matches[1].Distance - matches[0].Distance <=
+            Math.Max(0.01, 0.5 * textHeight))
+            return new WidthResult(WidthStatus.Ambiguous);
+        return matches[0].Result;
     }
+
+    private sealed class LocatedPair
+    {
+        internal readonly WidthResult Result;
+        internal readonly double Distance;
+
+        internal LocatedPair(WidthResult result, double distance)
+        {
+            Result = result;
+            Distance = distance;
+        }
+    }
+
+    private static bool SharesBoundary(WidthResult a, WidthResult b) =>
+        SameBoundary(a.First, b.First) || SameBoundary(a.First, b.Second) ||
+        SameBoundary(a.Second, b.First) || SameBoundary(a.Second, b.Second);
+
+    private static bool SameBoundary(BeamEdge? a, BeamEdge? b) =>
+        a != null && b != null && Parallel(a, b) &&
+        Math.Abs(a.U * (b.Y - a.Y) - a.V * (b.X - a.X)) <= PositionEpsilon;
 
     private static bool Offset(BeamEdge axis, BeamEdge edge, double x, double y, out double offset)
     {

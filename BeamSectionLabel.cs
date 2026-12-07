@@ -10,11 +10,13 @@ namespace CadDrawingNumber
     {
         private const string Number = @"[0-9]+(?:\.[0-9]+)?";
         private static readonly Regex Label = new Regex(
-            @"^(?:(?<id>[A-Za-z]{1,8}[-_]?[0-9]+[A-Za-z]?)(?:\s*\(\s*[0-9]+\s*[AaBb]?\s*\)\s*|\s+))?" +
+            @"^(?:(?<id>[A-Za-z]{1,8}[-_]?[0-9]+[A-Za-z]?)(?:\s*\(\s*(?<spans>[0-9]+)\s*(?<ends>[AaBb]?)\s*\)\s*|\s+))?" +
             @"(?<width>" + Number + @")\s*[xX×*]\s*(?<height>" + Number + @")\s*(?:mm|毫米)?$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         internal string Id = string.Empty;
+        internal int SpanCount;
+        internal string EndCode = string.Empty;
         internal decimal Width;
         internal decimal Height;
         internal double X;
@@ -83,6 +85,8 @@ namespace CadDrawingNumber
             return new SectionLabel
             {
                 Id = match.Groups["id"].Value.ToUpperInvariant(),
+                SpanCount = int.TryParse(match.Groups["spans"].Value, out int spans) ? spans : 0,
+                EndCode = match.Groups["ends"].Value.ToUpperInvariant(),
                 Width = width,
                 Height = height,
                 X = x,

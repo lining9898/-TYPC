@@ -1,0 +1,207 @@
+using System;
+using System.Collections.Generic;
+
+namespace CadDrawingNumber;
+
+internal sealed class BeamSupport
+{
+    internal readonly IList<BeamEdge> Outline;
+
+    private BeamSupport(IList<BeamEdge> outline) { Outline = outline; }
+
+    internal static BeamSupport? Create(IList<BeamEdge> outline)
+    {
+        if (outline.Count < 3) return null;
+        double turn = 0;
+        for (int i = 0; i < outline.Count; i++)
+        {
+            var a = outline[i]; var b = outline[(i + 1) % outline.Count];
+            double cross = a.U * b.V - a.V * b.U;
+            if (Math.Abs(cross) <= 1e-8) continue;
+            if (turn != 0 && turn * cross < 0) return null;
+            turn = cross;
+        }
+        return turn == 0 ? null : new BeamSupport(outline);
+    }
+
+    internal bool Range(double x, double y, double ux, double uy, out double low, out double high)
+    {
+        low = double.PositiveInfinity; high = double.NegativeInfinity;
+        foreach (var edge in Outline)
+        {
+            double ax = edge.X - x, ay = edge.Y - y;
+            double bx = ax + edge.U * edge.Length, by = ay + edge.V * edge.Length;
+            double da = ux * ay - uy * ax, db = ux * by - uy * bx;
+            if (da * db > 0) continue;
+            if (Math.Abs(da - db) < 1e-9) continue;
+            double t = da / (da - db);
+            double station = (ax + (bx - ax) * t) * ux + (ay + (by - ay) * t) * uy;
+            low = Math.Min(low, station); high = Math.Max(high, station);
+        }
+        return high - low > 0.001 && !double.IsInfinity(low);
+    }
+}
+
+internal sealed class BeamSpan
+{
+    internal readonly double Low, High;
+    internal readonly List<WidthResult> Samples = new List<WidthResult>();
+    internal bool HasGap;
+
+    internal BeamSpan(double low, double high) { Low = low; High = high; }
+    internal bool Contains(double station) => station > Low && station < High;
+}
+
+internal sealed class BeamSpanTrace
+{
+    internal readonly List<BeamSpan> Spans = new List<BeamSpan>();
+    internal int AnchorSpan = -1;
+    internal readonly double X, Y, U, V;
+
+    internal BeamSpanTrace(double x, double y, double u, double v)
+    { X = x; Y = y; U = u; V = v; }
+}
+
+internal sealed class LocalBeamWidth
+{
+    internal readonly WidthResult Position;
+    internal readonly decimal Width;
+    internal LocalBeamWidth(WidthResult position, decimal width) { Position = position; Width = width; }
+}
+
+internal enum SpanWidthBasis { Central, Local, Conflict }
+
+internal static class SpanWidth
+{
+    private sealed class Interval
+    {
+        internal double Low, High;
+        internal Interval(double low, double high) { Low = low; High = high; }
+    }
+
+    internal static BeamSpanTrace Trace(IList<BeamEdge> edges, IList<BeamSupport> supports,
+        WidthResult anchor, double maxWidth, double gapTolerance)
+    {
+        var axis = anchor.First;
+        double u = axis?.U ?? 1, v = axis?.V ?? 0;
+        if (u < -1e-8 || Math.Abs(u) <= 1e-8 && v < 0) { u = -u; v = -v; }
+        var trace = new BeamSpanTrace(anchor.X, anchor.Y, u, v);
+        if (anchor.Status != WidthStatus.Measured || axis == null) return trace;
+        var nodes = new List<Interval>();
+        foreach (var support in supports)
+            if (support.Range(trace.X, trace.Y, trace.U, trace.V, out double low, out double high))
+                nodes.Add(new Interval(low, high));
+
+        // Reciprocal, strictly nearest transverse boundaries can define a
+        // support. Ties remain unresolved. Longitudinal coverage is checked
+        // below, so a gap between parallel beams cannot silently bridge spans.
+        var crossings = new List<double>();
+        var aligned = new List<BeamEdge>();
+        foreach (var edge in edges)
+        {
+            double dot = edge.U * trace.U + edge.V * trace.V;
+            if (Math.Abs(edge.U * trace.V - edge.V * trace.U) <= 0.001745328)
+                aligned.Add(edge);
+            if (Math.Abs(dot) > 0.001745328) continue;
+            double den = trace.U * edge.V - trace.V * edge.U;
+            double station = (trace.U * (trace.Y - edge.Y) - trace.V * (trace.X - edge.X)) / den;
+            // CAD exports often leave hundredths of a millimeter between
+            // collinear fragments at a node; do not lose the transverse pair.
+            if (station < -gapTolerance || station > edge.Length + gapTolerance) continue;
+            double x = edge.X + station * edge.U, y = edge.Y + station * edge.V;
+            crossings.Add((x - trace.X) * trace.U + (y - trace.Y) * trace.V);
+        }
+        crossings.Sort();
+        var unique = new List<double>();
+        foreach (double crossing in crossings)
+            if (unique.Count == 0 || crossing - unique[unique.Count - 1] > gapTolerance)
+                unique.Add(crossing);
+        for (int i = 0; i + 1 < unique.Count; i++)
+        {
+            double width = unique[i + 1] - unique[i];
+            double before = i == 0 ? double.PositiveInfinity : unique[i] - unique[i - 1];
+            double after = i + 2 == unique.Count ? double.PositiveInfinity : unique[i + 2] - unique[i + 1];
+            if (width <= maxWidth && width + gapTolerance < before && width + gapTolerance < after)
+                nodes.Add(new Interval(unique[i], unique[i + 1]));
+        }
+        nodes.Sort((a, b) => a.Low.CompareTo(b.Low));
+        var merged = new List<Interval>();
+        foreach (var node in nodes)
+        {
+            if (merged.Count > 0 && node.Low <= merged[merged.Count - 1].High + gapTolerance)
+                merged[merged.Count - 1].High = Math.Max(merged[merged.Count - 1].High, node.High);
+            else merged.Add(new Interval(node.Low, node.High));
+        }
+        var all = new List<BeamSpan>();
+        int anchorIndex = -1;
+        for (int i = 1; i < merged.Count; i++)
+        {
+            var span = Measure(aligned, trace, merged[i - 1].High, merged[i].Low, maxWidth, gapTolerance);
+            if (span.Contains(0)) anchorIndex = all.Count;
+            all.Add(span);
+        }
+        if (anchorIndex < 0 || all[anchorIndex].Samples.Count == 0) return trace;
+        int first = anchorIndex, last = anchorIndex;
+        while (first > 0 && all[first - 1].Samples.Count > 0 && !all[first - 1].HasGap) first--;
+        while (last + 1 < all.Count && all[last + 1].Samples.Count > 0 && !all[last + 1].HasGap) last++;
+        for (int i = first; i <= last; i++) trace.Spans.Add(all[i]);
+        trace.AnchorSpan = anchorIndex - first;
+        return trace;
+    }
+
+    private static BeamSpan Measure(IList<BeamEdge> aligned, BeamSpanTrace trace,
+        double low, double high, double maxWidth, double gapTolerance)
+    {
+        var span = new BeamSpan(low, high);
+        var cuts = new List<double> { low, high };
+        foreach (var edge in aligned)
+        {
+            double start = (edge.X - trace.X) * trace.U + (edge.Y - trace.Y) * trace.V;
+            double end = start + edge.Length * (edge.U * trace.U + edge.V * trace.V);
+            if (start > low && start < high) cuts.Add(start);
+            if (end > low && end < high) cuts.Add(end);
+        }
+        cuts.Sort();
+        for (int i = 1; i < cuts.Count; i++)
+        {
+            if (cuts[i] - cuts[i - 1] <= gapTolerance) continue;
+            double station = (cuts[i] + cuts[i - 1]) / 2;
+            var result = PlanWidth.Check(aligned, trace.X + station * trace.U, trace.Y + station * trace.V, maxWidth);
+            if (result.Status == WidthStatus.Measured) span.Samples.Add(result);
+            else span.HasGap = true;
+        }
+        return span;
+    }
+
+    internal static bool Owns(BeamSpanTrace trace, BeamSpan span, WidthResult local, IList<BeamEdge> edges, double maxWidth)
+    {
+        if (local.Status != WidthStatus.Measured) return false;
+        double station = (local.X - trace.X) * trace.U + (local.Y - trace.Y) * trace.V;
+        if (!span.Contains(station)) return false;
+        var aligned = new List<BeamEdge>();
+        foreach (var edge in edges)
+            if (Math.Abs(edge.U * trace.V - edge.V * trace.U) <= 0.001745328)
+                aligned.Add(edge);
+        var probe = PlanWidth.Check(aligned, trace.X + station * trace.U, trace.Y + station * trace.V, maxWidth);
+        return probe.Status == WidthStatus.Measured && SameEdges(probe, local);
+    }
+
+    internal static SpanWidthBasis Resolve(BeamSpanTrace trace, BeamSpan span, IList<BeamEdge> edges,
+        IList<LocalBeamWidth> locals, double maxWidth, decimal centralWidth, out decimal expected)
+    {
+        expected = centralWidth;
+        bool found = false;
+        foreach (var local in locals)
+            if (Owns(trace, span, local.Position, edges, maxWidth))
+            {
+                if (found && expected != local.Width) return SpanWidthBasis.Conflict;
+                expected = local.Width;
+                found = true;
+            }
+        return found ? SpanWidthBasis.Local : SpanWidthBasis.Central;
+    }
+
+    private static bool SameEdges(WidthResult a, WidthResult b) =>
+        a.First != null && a.Second != null &&
+        (a.First == b.First && a.Second == b.Second || a.First == b.Second && a.Second == b.First);
+}

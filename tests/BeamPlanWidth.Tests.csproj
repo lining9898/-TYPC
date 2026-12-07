@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\BeamPlanWidth.cs" Link="BeamPlanWidth.cs" />
+    <Compile Include="..\BeamLeaderWidth.cs" Link="BeamLeaderWidth.cs" />
+    <Compile Include="..\BeamSpanWidth.cs" Link="BeamSpanWidth.cs" />
+    <None Update="Fixtures\beam-region.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures\beam-leaders.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures\beam-three-spans.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
