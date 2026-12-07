@@ -32,11 +32,19 @@ namespace CadDrawingNumber
     {
         internal readonly WidthStatus Status;
         internal readonly double Width;
+        internal readonly double X;
+        internal readonly double Y;
+        internal readonly BeamEdge? First;
+        internal readonly BeamEdge? Second;
 
-        internal WidthResult(WidthStatus status, double width = 0)
+        internal WidthResult(WidthStatus status, double width = 0, double x = 0, double y = 0, BeamEdge? first = null, BeamEdge? second = null)
         {
             Status = status;
             Width = width;
+            X = x;
+            Y = y;
+            First = first;
+            Second = second;
         }
     }
 
@@ -60,12 +68,12 @@ namespace CadDrawingNumber
             }
 
             BeamEdge? foundDirection = null;
-            double foundWidth = 0;
+            double foundWidth = 0; BeamEdge? first = null, second = null;
             foreach (var axis in candidates)
             {
                 double left = double.PositiveInfinity;
                 double right = double.PositiveInfinity;
-                bool onEdge = false;
+                bool onEdge = false; BeamEdge? leftEdge = null, rightEdge = null;
                 foreach (var edge in candidates)
                 {
                     if (!Parallel(axis, edge))
@@ -79,10 +87,9 @@ namespace CadDrawingNumber
                         axis.V * (edge.X + station * edge.U - x);
                     if (Math.Abs(distance) <= PositionEpsilon)
                         onEdge = true;
-                    else if (distance > 0)
-                        left = Math.Min(left, distance);
-                    else
-                        right = Math.Min(right, -distance);
+                    else if (distance > 0 && distance < left)
+                        { left = distance; leftEdge = edge; }
+                    else if (distance < 0 && -distance < right) { right = -distance; rightEdge = edge; }
                 }
                 if (onEdge || double.IsInfinity(left) || double.IsInfinity(right))
                     continue;
@@ -92,15 +99,81 @@ namespace CadDrawingNumber
                 if (foundDirection == null)
                 {
                     foundDirection = axis;
-                    foundWidth = width;
+                    foundWidth = width; first = leftEdge; second = rightEdge;
                 }
                 else if (!Parallel(foundDirection, axis) || Math.Abs(width - foundWidth) > 0.01)
                     return new WidthResult(WidthStatus.Ambiguous);
             }
             return foundDirection == null
                 ? new WidthResult(WidthStatus.NoPair)
-                : new WidthResult(WidthStatus.Measured, foundWidth);
+                : new WidthResult(WidthStatus.Measured, foundWidth, x, y, first, second);
         }
+
+
+    // A nearby text label has no explicit anchor. Use its baseline and longitudinal
+    // projection; never use the annotated width to pick a beam.
+    internal static WidthResult Locate(IList<BeamEdge> edges, double x, double y,
+        double ux, double uy, double maxWidth, double textHeight)
+    {
+        double reach = Math.Min(maxWidth, 3 * textHeight);
+        if (!(reach > 0))
+            return new WidthResult(WidthStatus.NoPair);
+        const double textAngle = 0.087155743; // 5 degrees
+        var candidates = new List<BeamEdge>();
+        foreach (var edge in edges)
+        {
+            double dx = x - edge.X, dy = y - edge.Y;
+            double station = dx * edge.U + dy * edge.V;
+            if (edge.Length > PositionEpsilon && station > PositionEpsilon &&
+                station < edge.Length - PositionEpsilon &&
+                Math.Abs(edge.U * uy - edge.V * ux) <= textAngle &&
+                Math.Abs(edge.U * dy - edge.V * dx) <= maxWidth + reach)
+                candidates.Add(edge);
+        }
+
+        WidthResult? found = null;
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            BeamEdge a = candidates[i];
+            double da = a.V * (x - a.X) - a.U * (y - a.Y);
+            for (int j = i + 1; j < candidates.Count; j++)
+            {
+                BeamEdge b = candidates[j];
+                if (!Parallel(a, b) || !Offset(a, b, x, y, out double db))
+                    continue;
+                double low = Math.Min(da, db), high = Math.Max(da, db), width = high - low;
+                if (width <= PositionEpsilon || width > maxWidth ||
+                    Math.Max(0, Math.Max(low, -high)) > reach)
+                    continue;
+                // Non-adjacent edges are not a beam pair.
+                bool interior = false;
+                foreach (var other in candidates)
+                    if (Parallel(a, other) && Offset(a, other, x, y, out double d) &&
+                        d > low + PositionEpsilon && d < high - PositionEpsilon)
+                    {
+                        interior = true;
+                        break;
+                    }
+                if (interior)
+                    continue;
+                double middle = (da + db) / 2;
+                double px = x - a.V * middle, py = y + a.U * middle;
+                if (found != null && (Math.Abs(found.X - px) > 0.01 ||
+                    Math.Abs(found.Y - py) > 0.01 || Math.Abs(found.Width - width) > 0.01))
+                    return new WidthResult(WidthStatus.Ambiguous);
+                found = new WidthResult(WidthStatus.Measured, width, px, py, a, b);
+            }
+        }
+        return found ?? new WidthResult(WidthStatus.NoPair);
+    }
+
+    private static bool Offset(BeamEdge axis, BeamEdge edge, double x, double y, out double offset)
+    {
+        double dot = axis.U * edge.U + axis.V * edge.V;
+        double t = ((x - edge.X) * axis.U + (y - edge.Y) * axis.V) / dot;
+        offset = axis.U * (edge.Y + t * edge.V - y) - axis.V * (edge.X + t * edge.U - x);
+        return t > PositionEpsilon && t < edge.Length - PositionEpsilon;
+    }
 
         private static bool Parallel(BeamEdge first, BeamEdge second)
         {

@@ -65,6 +65,7 @@ internal sealed class BeamReviewSelection
     private readonly HashSet<ObjectId> _labelLayers;
 
     internal readonly List<BeamEdge> Edges = new();
+    internal readonly List<BeamEdge> LeaderStrokes = new();
     internal readonly List<SectionLabel> Labels = new();
     internal int UnreadLabels { get; private set; }
     internal int SkippedArcs { get; private set; }
@@ -140,7 +141,16 @@ internal sealed class BeamReviewSelection
             if (_edgeLayers.Contains(layer))
                 ReadEdge(entity, transform);
             if (_labelLayers.Contains(layer))
+            {
                 ReadLabel(entity, transform);
+                if (!_edgeLayers.Contains(layer) && entity is Line stroke)
+                {
+                    var a = stroke.StartPoint.TransformBy(transform);
+                    var b = stroke.EndPoint.TransformBy(transform);
+                    if (_window.Contains(a) && _window.Contains(b))
+                        LeaderStrokes.Add(new BeamEdge(a.X, a.Y, b.X, b.Y));
+                }
+            }
         });
         foreach (ObjectId id in ids)
             walker.Visit(id);
@@ -177,11 +187,11 @@ internal sealed class BeamReviewSelection
         if (entity is DBText text)
         {
             Point3d point = text.IsDefaultAlignment ? text.Position : text.AlignmentPoint;
-            AddLabel(text.TextString, point, text.Height, transform, point, text);
+            AddLabel(text.TextString, point, text.Height, transform, point, text.Rotation, text);
         }
         else if (entity is MText multiText)
         {
-            AddLabel(multiText.Text, multiText.Location, multiText.TextHeight, transform, multiText.Location, multiText);
+            AddLabel(multiText.Text, multiText.Location, multiText.TextHeight, transform, multiText.Location, multiText.Rotation, multiText);
         }
         else if (entity is MLeader leader && leader.ContentType == ContentType.MTextContent)
         {
@@ -197,12 +207,12 @@ internal sealed class BeamReviewSelection
                     arrow = leader.GetFirstVertex(line);
                 }
             AddLabel(leaderText.Text, leader.TextLocation, leaderText.TextHeight, transform,
-                arrowCount == 1 ? arrow : null);
+                arrowCount == 1 ? arrow : null, leaderText.Rotation, explicitLeader: true);
         }
     }
 
     private void AddLabel(string content, Point3d point, double height, Matrix3d transform,
-        Point3d? localAnchor, Entity? textEntity = null)
+        Point3d? localAnchor, double rotation, Entity? textEntity = null, bool explicitLeader = false)
     {
         Point3d origin = point.TransformBy(transform);
         Point3d? anchor = localAnchor?.TransformBy(transform);
@@ -224,6 +234,11 @@ internal sealed class BeamReviewSelection
             bounds.TransformBy(transform);
             label.Bounds = bounds;
         }
+        var direction = new Vector3d(Math.Cos(rotation), Math.Sin(rotation), 0).TransformBy(transform);
+        double planar = Math.Sqrt(direction.X * direction.X + direction.Y * direction.Y);
+        label.AxisX = planar > 1e-10 ? direction.X / planar : 0;
+        label.AxisY = planar > 1e-10 ? direction.Y / planar : 0;
+        label.HasExplicitLeader = explicitLeader;
         Labels.Add(label);
     }
 }

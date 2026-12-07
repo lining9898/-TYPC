@@ -80,25 +80,38 @@ public sealed class BeamSectionCommands
             int differences = 0;
             int unresolved = 0;
             var markers = new List<Marker>();
+            double maxWidth = _maxWidth * _unitsPerMillimeter;
+            var located = new Dictionary<SectionLabel, WidthResult>();
+            foreach (var item in scope.Labels)
+                located.Add(item, LocateLabel(scope, item, maxWidth));
             foreach (var label in scope.Labels)
             {
-                string name = string.IsNullOrEmpty(label.Id) ? label.Size : $"{label.Id} {label.Size}";
+                bool local = label.Id.Length == 0;
+                string name = local ? $"原位 {label.Size}" : $"{label.Id} {label.Size}";
                 Point3d origin = new(label.X, label.Y, 0);
-                if (double.IsNaN(label.AnchorX))
-                {
-                    unresolved++;
-                    markers.Add(new Marker(origin, label, 30, $"{name}  梁宽待核：定位点不在框内或引线无法唯一定位"));
-                    continue;
-                }
-
-                Point3d anchor = new(label.AnchorX, label.AnchorY, 0);
-                WidthResult result = PlanWidth.Check(scope.Edges, anchor.X, anchor.Y, _maxWidth * _unitsPerMillimeter);
+                WidthResult result = located[label];
                 if (result.Status != WidthStatus.Measured)
                 {
                     unresolved++;
                     string reason = result.Status == WidthStatus.Ambiguous
-                        ? "定位点处有多组候选梁边" : "定位点两侧找不到匹配梁边";
-                    markers.Add(new Marker(anchor, label, 30, $"{name}  梁宽待核：{reason}"));
+                        ? "附近有多组候选梁边，无法唯一归属" : "没有找到能唯一归属的梁边或引线";
+                    markers.Add(new Marker(origin, label, 30, $"{name}  梁宽待核：{reason}"));
+                    continue;
+                }
+                Point3d anchor = new(result.X, result.Y, 0);
+                bool overrideWidth = false;
+                if (!local)
+                    foreach (var entry in located)
+                        if (entry.Key.Id.Length == 0 && entry.Key.Width != label.Width &&
+                            entry.Value.Status == WidthStatus.Measured && SameEdges(result, entry.Value))
+                        {
+                            overrideWidth = true;
+                            break;
+                        }
+                if (overrideWidth)
+                {
+                    unresolved++;
+                    markers.Add(new Marker(anchor, label, 30, $"{name}  梁宽待核：同组边线有不同宽度的原位尺寸，集中值适用梁跨需确认"));
                     continue;
                 }
 
@@ -168,6 +181,68 @@ public sealed class BeamSectionCommands
         {
             doc.Editor.WriteMessage($"\n清除校审标记中止：{error.Message}");
         }
+    }
+
+
+    private static WidthResult LocateLabel(BeamReviewSelection scope, SectionLabel label, double maxWidth)
+    {
+        if (label.HasExplicitLeader)
+            return double.IsNaN(label.AnchorX) ? new WidthResult(WidthStatus.NoPair) :
+                PlanWidth.Check(scope.Edges, label.AnchorX, label.AnchorY, maxWidth);
+
+        double x = label.X, y = label.Y;
+        if (label.Bounds is Extents3d bounds)
+        {
+            x = (bounds.MinPoint.X + bounds.MaxPoint.X) / 2;
+            y = (bounds.MinPoint.Y + bounds.MaxPoint.Y) / 2;
+        }
+
+        if (label.Id.Length > 0 && label.TextHeight > 0)
+        {
+            double near = 0.8 * label.TextHeight;
+            WidthResult? linked = null;
+            foreach (var line in scope.LeaderStrokes)
+            {
+                if (line.Length < near || line.Length > 12 * label.TextHeight)
+                    continue;
+                double endX = line.X + line.U * line.Length, endY = line.Y + line.V * line.Length;
+                bool headNear = TextDistance(label, line.X, line.Y) <= near;
+                bool tailNear = TextDistance(label, endX, endY) <= near;
+                if (headNear == tailNear)
+                    continue;
+                double ax = headNear ? endX : line.X, ay = headNear ? endY : line.Y;
+                var check = PlanWidth.Check(scope.Edges, ax, ay, maxWidth);
+                if (check.Status == WidthStatus.Ambiguous)
+                    return check;
+                if (check.Status != WidthStatus.Measured)
+                    continue;
+                if (linked != null && !SameEdges(linked, check))
+                    return new WidthResult(WidthStatus.Ambiguous);
+                linked = check;
+            }
+            if (linked != null)
+                return linked;
+        }
+        return PlanWidth.Locate(scope.Edges, x, y, label.AxisX, label.AxisY, maxWidth, label.TextHeight);
+    }
+
+    private static bool SameEdges(WidthResult a, WidthResult b) =>
+        a.First != null && a.Second != null &&
+        (a.First == b.First && a.Second == b.Second || a.First == b.Second && a.Second == b.First);
+
+    private static double TextDistance(SectionLabel label, double x, double y)
+    {
+        if (label.Bounds is Extents3d bounds)
+        {
+            x = Math.Max(0, Math.Max(bounds.MinPoint.X - x, x - bounds.MaxPoint.X));
+            y = Math.Max(0, Math.Max(bounds.MinPoint.Y - y, y - bounds.MaxPoint.Y));
+        }
+        else
+        {
+            x -= label.X;
+            y -= label.Y;
+        }
+        return Math.Sqrt(x * x + y * y);
     }
 
     private static PromptDoubleResult ReadNumber(Editor editor, string prompt, double fallback, bool allowZero) =>

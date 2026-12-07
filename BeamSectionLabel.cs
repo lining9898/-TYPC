@@ -22,6 +22,9 @@ namespace CadDrawingNumber
         internal double AnchorX;
         internal double AnchorY;
         internal double TextHeight;
+        internal double AxisX = 1;
+        internal double AxisY;
+        internal bool HasExplicitLeader;
         internal Extents3d? Bounds;
 
         internal static SectionLabel? ReadAnnotation(string content, double x, double y, double height)
@@ -34,7 +37,23 @@ namespace CadDrawingNumber
             var lines = content.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
             if (lines.Length < 2)
                 return null;
-            return Read(lines[0], x, y, height) ?? Read(lines[0].Trim() + " " + lines[1].Trim(), x, y, height);
+            var first = Read(lines[0], x, y, height) ??
+                Read(lines[0].Trim() + " " + lines[1].Trim(), x, y, height);
+            if (first != null)
+                return first;
+            // On an otherwise multiline callout, a single standalone size can
+            // appear below the reinforcing-bar text. Refuse conflicting sizes.
+            SectionLabel? size = null;
+            foreach (string line in lines)
+            {
+                var candidate = Read(line, x, y, height);
+                if (candidate == null || candidate.Id.Length != 0)
+                    continue;
+                if (size != null)
+                    return null;
+                size = candidate;
+            }
+            return size;
         }
 
         internal string Size
