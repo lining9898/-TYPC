@@ -82,7 +82,7 @@ internal sealed class BeamReviewSelection
     internal static HashSet<ObjectId>? PickLayers(Editor editor, Database database, BeamLayerPreview preview, bool beamEdges)
     {
         var layers = new HashSet<ObjectId>();
-        string description = beamEdges ? "梁边线" : "梁平法截面标注";
+        string description = beamEdges ? "梁边线" : "梁截面文字或引线";
         while (true)
         {
             var options = new PromptNestedEntityOptions(
@@ -103,7 +103,7 @@ internal sealed class BeamReviewSelection
 
             using var transaction = database.TransactionManager.StartOpenCloseTransaction();
             if (transaction.GetObject(pick.ObjectId, OpenMode.ForRead) is not Entity entity ||
-                (beamEdges ? !IsEdge(entity) : !IsLabel(entity)))
+                (beamEdges ? !IsEdge(entity) : !IsAnnotationSample(entity)))
             {
                 editor.WriteMessage($"\n请点选{description}。");
                 continue;
@@ -143,10 +143,13 @@ internal sealed class BeamReviewSelection
             if (_labelLayers.Contains(layer))
             {
                 ReadLabel(entity, transform);
-                if (!_edgeLayers.Contains(layer) && entity is Line stroke)
+                // Native LEADER is distinct from beam geometry even on a shared layer.
+                // Plain lines/polylines on a beam layer remain excluded to prevent self-matching.
+                if ((entity is Leader || !_edgeLayers.Contains(layer)) &&
+                    TryGetLeaderEnds(entity, out var start, out var end))
                 {
-                    var a = stroke.StartPoint.TransformBy(transform);
-                    var b = stroke.EndPoint.TransformBy(transform);
+                    var a = start.TransformBy(transform);
+                    var b = end.TransformBy(transform);
                     if (_window.Contains(a) && _window.Contains(b))
                         LeaderStrokes.Add(new BeamEdge(a.X, a.Y, b.X, b.Y));
                 }
@@ -158,6 +161,34 @@ internal sealed class BeamReviewSelection
 
     internal static bool IsEdge(Entity entity) => entity is Line || entity is Polyline;
     internal static bool IsLabel(Entity entity) => entity is DBText || entity is MText || entity is MLeader;
+
+    internal static bool IsAnnotationSample(Entity entity) => IsLabel(entity) ||
+        TryGetLeaderEnds(entity, out _, out _);
+
+    private static bool TryGetLeaderEnds(Entity entity, out Point3d start, out Point3d end)
+    {
+        start = end = Point3d.Origin;
+        if (entity is Line line)
+        {
+            start = line.StartPoint;
+            end = line.EndPoint;
+        }
+        else if (entity is Leader leader && leader.NumVertices >= 2)
+        {
+            start = leader.VertexAt(0);
+            end = leader.VertexAt(leader.NumVertices - 1);
+        }
+        else if (entity is Polyline path && !path.Closed && path.NumberOfVertices >= 2 &&
+                 path.NumberOfVertices <= 4)
+        {
+            for (int i = 0; i < path.NumberOfVertices - 1; i++)
+                if (Math.Abs(path.GetBulgeAt(i)) > 1e-10)
+                    return false;
+            start = path.GetPoint3dAt(0);
+            end = path.GetPoint3dAt(path.NumberOfVertices - 1);
+        }
+        return start.DistanceTo(end) > 0.001;
+    }
 
     private void ReadEdge(Entity entity, Matrix3d transform)
     {

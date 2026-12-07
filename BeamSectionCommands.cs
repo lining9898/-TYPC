@@ -55,7 +55,7 @@ public sealed class BeamSectionCommands
             }
 
             var filter = new SelectionFilter(new[] {
-                new TypedValue((int)DxfCode.Start, "LINE,LWPOLYLINE,TEXT,MTEXT,MULTILEADER,INSERT")
+                new TypedValue((int)DxfCode.Start, "LINE,LWPOLYLINE,LEADER,TEXT,MTEXT,MULTILEADER,INSERT")
             });
             var crossing = editor.SelectCrossingWindow(window.Lower, window.Upper, filter);
             if (crossing.Status != PromptStatus.OK)

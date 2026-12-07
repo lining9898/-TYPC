@@ -44,11 +44,15 @@ internal sealed class BeamLayerPreview : IDisposable
 
     private void IndexEntity(Entity entity, ObjectId layer, Matrix3d transform, List<ObjectId> containers)
     {
-        bool edge = BeamReviewSelection.IsEdge(entity);
-        if (!edge && !BeamReviewSelection.IsLabel(entity))
-            return;
+        if (BeamReviewSelection.IsEdge(entity))
+            IndexPath(_edges, entity, layer, containers);
+        if (BeamReviewSelection.IsAnnotationSample(entity))
+            IndexPath(_labels, entity, layer, containers);
+    }
 
-        var index = edge ? _edges : _labels;
+    private static void IndexPath(Dictionary<ObjectId, List<ObjectId[]>> index, Entity entity,
+        ObjectId layer, List<ObjectId> containers)
+    {
         if (!index.TryGetValue(layer, out var paths))
         {
             paths = new List<ObjectId[]>();
