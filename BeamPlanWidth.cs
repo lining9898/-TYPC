@@ -36,8 +36,9 @@ namespace CadDrawingNumber
         internal readonly double Y;
         internal readonly BeamEdge? First;
         internal readonly BeamEdge? Second;
+        internal readonly string Detail;
 
-        internal WidthResult(WidthStatus status, double width = 0, double x = 0, double y = 0, BeamEdge? first = null, BeamEdge? second = null)
+        internal WidthResult(WidthStatus status, double width = 0, double x = 0, double y = 0, BeamEdge? first = null, BeamEdge? second = null, string detail = "")
         {
             Status = status;
             Width = width;
@@ -45,6 +46,7 @@ namespace CadDrawingNumber
             Y = y;
             First = first;
             Second = second;
+            Detail = detail;
         }
     }
 

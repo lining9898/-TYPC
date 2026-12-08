@@ -107,6 +107,7 @@ internal sealed class BeamReviewSelection
             {
                 AllowNone = true
             };
+            options.Keywords.Add("Layers", "L", "图层列表(L)");
             var pick = editor.GetNestedEntity(options);
             if (pick.Status == PromptStatus.None)
             {
@@ -115,40 +116,99 @@ internal sealed class BeamReviewSelection
                 editor.WriteMessage($"\n请至少选一个{description}图层，按 Esc 可取消。");
                 continue;
             }
-            if (pick.Status != PromptStatus.OK)
+            if (pick.Status == PromptStatus.Cancel)
                 return null;
-
-            using var transaction = database.TransactionManager.StartOpenCloseTransaction();
-            if (transaction.GetObject(pick.ObjectId, OpenMode.ForRead) is not Entity entity ||
-                (supports ? !IsSupport(entity) : beamEdges ? !IsEdge(entity) : !IsAnnotationSample(entity)))
+            if (pick.Status != PromptStatus.OK && pick.Status != PromptStatus.Keyword)
             {
-                editor.WriteMessage($"\n请点选{description}。");
+                editor.WriteMessage("\n未能取得块内图元，可输入 L 从图层列表选择，或按 Esc 取消。");
                 continue;
             }
 
-            Entity layerSource = entity;
-            if (layerSource.Layer == "0" && entity is AttributeReference &&
-                transaction.GetObject(entity.OwnerId, OpenMode.ForRead) is BlockReference owner)
-                layerSource = owner;
-
-            foreach (ObjectId parent in pick.GetContainers() ?? new ObjectId[0])
+            using var transaction = database.TransactionManager.StartOpenCloseTransaction();
+            ObjectId layerId;
+            if (pick.Status == PromptStatus.Keyword)
             {
-                if (layerSource.Layer != "0")
-                    break;
-                if (transaction.GetObject(parent, OpenMode.ForRead) is BlockReference container)
-                    layerSource = container;
-            }
-            if (layers.Add(layerSource.LayerId))
-            {
-                string name = layerSource.Layer;
-                int count = preview.HighlightLayer(transaction, layerSource.LayerId, beamEdges || supports);
-                transaction.Commit();
-                editor.UpdateScreen();
-                editor.WriteMessage($"\n已加入图层 {name}，高亮 {count} 个图元。");
+                layerId = ChooseLayer(editor, database, transaction, ObjectId.Null, beamEdges, supports);
             }
             else
-                editor.WriteMessage($"\n图层 {layerSource.Layer} 已选，跳过重复选择。");
+            {
+                if (transaction.GetObject(pick.ObjectId, OpenMode.ForRead) is not Entity picked)
+                {
+                    editor.WriteMessage($"\n请点选{description}。");
+                    continue;
+                }
+                Entity entity = BeamPolylineGeometry.ResolvePickedEntity(transaction, picked);
+                if (entity is BlockReference block)
+                    layerId = ChooseLayer(editor, database, transaction, block.ObjectId, beamEdges, supports);
+                else
+                {
+                    if (!IsSample(entity, transaction, beamEdges, supports))
+                    {
+                        editor.WriteMessage($"\n选中对象为 {entity.GetType().Name}，不属于可读取的{description}；可输入 L 列出图层。");
+                        continue;
+                    }
+                    var containers = new List<LayerContainer<ObjectId, ObjectId>>();
+                    if (entity is AttributeReference && transaction.GetObject(entity.OwnerId, OpenMode.ForRead) is BlockReference owner)
+                        containers.Add(new LayerContainer<ObjectId, ObjectId>(owner.ObjectId, owner.OwnerId, owner.LayerId));
+                    foreach (ObjectId parent in pick.GetContainers() ?? new ObjectId[0])
+                        if (transaction.GetObject(parent, OpenMode.ForRead) is BlockReference container)
+                            containers.Add(new LayerContainer<ObjectId, ObjectId>(container.BlockTableRecord, container.OwnerId, container.LayerId));
+                    var layerTable = (LayerTable)transaction.GetObject(database.LayerTableId, OpenMode.ForRead);
+                    layerId = BeamNestedLayer.Resolve(entity.LayerId, entity.OwnerId, layerTable["0"], containers);
+                }
+            }
+            if (layerId.IsNull) continue;
+            string layerName = ((LayerTableRecord)transaction.GetObject(layerId, OpenMode.ForRead)).Name;
+            if (layers.Add(layerId))
+            {
+                int count = preview.HighlightLayer(transaction, layerId, beamEdges || supports);
+                transaction.Commit();
+                editor.UpdateScreen();
+                editor.WriteMessage($"\n已加入图层 {layerName}，高亮 {count} 个图元。");
+                if (count == 0)
+                    editor.WriteMessage("\n当前窗口未能高亮该层图元，图层仍已加入读取范围；可继续选其他层或回车确认。");
+            }
+            else
+                editor.WriteMessage($"\n图层 {layerName} 已选，跳过重复选择。");
         }
+    }
+
+    private static bool IsSample(Entity entity, Transaction transaction, bool beamEdges, bool supports) =>
+        supports ? IsSupport(entity, transaction) : beamEdges ? IsEdge(entity) : IsAnnotationSample(entity, transaction);
+
+    private static ObjectId ChooseLayer(Editor editor, Database database, Transaction transaction,
+        ObjectId root, bool beamEdges, bool supports)
+    {
+        var counts = new Dictionary<ObjectId, int>();
+        var walker = new BeamEntityWalker(transaction, (entity, layer, _, __) =>
+        {
+            if (!IsSample(entity, transaction, beamEdges, supports)) return;
+            counts.TryGetValue(layer, out int count);
+            counts[layer] = count + 1;
+        });
+        if (!root.IsNull) walker.Visit(root);
+        else
+        {
+            var space = (BlockTableRecord)transaction.GetObject(database.CurrentSpaceId, OpenMode.ForRead);
+            foreach (ObjectId id in space) walker.Visit(id);
+        }
+        if (counts.Count == 0)
+        {
+            editor.WriteMessage("\n未找到可读取的对应图元；请检查对象是否为代理对象、外部参照，或图层是否关闭/冻结。");
+            return ObjectId.Null;
+        }
+        var names = new Dictionary<ObjectId, string>();
+        foreach (ObjectId id in counts.Keys)
+            names[id] = ((LayerTableRecord)transaction.GetObject(id, OpenMode.ForRead)).Name;
+        var layers = new List<ObjectId>(counts.Keys);
+        layers.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(names[a], names[b]));
+        if (!root.IsNull && layers.Count == 1) return layers[0];
+        editor.WriteMessage(root.IsNull ? "\n可读取的图层（含嵌套图块）：" : "\n该图块内包含多个图层，请选择所需图层：");
+        for (int i = 0; i < layers.Count; i++)
+            editor.WriteMessage($"\n{i + 1}. {names[layers[i]]}（{counts[layers[i]]} 个图元）");
+        var result = editor.GetInteger(new PromptIntegerOptions("\n输入图层序号，回车返回点选: ")
+        { AllowNone = true, LowerLimit = 1, UpperLimit = layers.Count });
+        return result.Status == PromptStatus.OK ? layers[result.Value - 1] : ObjectId.Null;
     }
 
     internal void Read(IEnumerable<ObjectId> ids)
@@ -157,15 +217,15 @@ internal sealed class BeamReviewSelection
         {
             if (_edgeLayers.Contains(layer))
                 ReadEdge(entity, transform);
-            if (_supportLayers.Contains(layer) && IsSupport(entity))
-                ReadSupport((Polyline)entity, transform);
+            if (_supportLayers.Contains(layer) && IsSupport(entity, _transaction))
+                ReadSupport(entity, transform);
             if (_labelLayers.Contains(layer))
             {
                 ReadLabel(entity, transform);
                 // Native LEADER is distinct from beam geometry even on a shared layer.
                 // Plain lines/polylines on a beam layer remain excluded to prevent self-matching.
                 if ((entity is Leader || !_edgeLayers.Contains(layer)) &&
-                    TryGetLeaderPoints(entity, out var points))
+                    TryGetLeaderPoints(entity, _transaction, out var points))
                 {
                     var segments = new List<BeamEdge>();
                     bool intersects = false;
@@ -187,23 +247,22 @@ internal sealed class BeamReviewSelection
             walker.Visit(id);
     }
 
-    internal static bool IsEdge(Entity entity) => entity is Line || entity is Polyline;
-    private static bool IsSupport(Entity entity)
+    internal static bool IsEdge(Entity entity) => entity is Line || BeamPolylineGeometry.IsPolyline(entity);
+    private static bool IsSupport(Entity entity, Transaction transaction)
     {
-        if (entity is not Polyline path || !path.Closed || path.NumberOfVertices < 3) return false;
-        for (int i = 0; i < path.NumberOfVertices; i++)
-            if (Math.Abs(path.GetBulgeAt(i)) > 1e-10) return false;
-        return true;
+        return BeamPolylineGeometry.Read(entity, transaction, out var points, out var bulges, out bool closed) &&
+            closed && points.Count >= 3 && BeamPolylineGeometry.IsStraight(bulges);
     }
 
-    private void ReadSupport(Polyline path, Matrix3d transform)
+    private void ReadSupport(Entity entity, Matrix3d transform)
     {
+        if (!BeamPolylineGeometry.Read(entity, _transaction, out var points, out _, out _)) return;
         var outline = new List<BeamEdge>();
         bool intersects = false;
-        for (int i = 0; i < path.NumberOfVertices; i++)
+        for (int i = 0; i < points.Count; i++)
         {
-            var a = path.GetPoint3dAt(i).TransformBy(transform);
-            var b = path.GetPoint3dAt((i + 1) % path.NumberOfVertices).TransformBy(transform);
+            var a = points[i].TransformBy(transform);
+            var b = points[(i + 1) % points.Count].TransformBy(transform);
             intersects |= _window.Intersects(a, b);
             outline.Add(new BeamEdge(a.X, a.Y, b.X, b.Y));
         }
@@ -214,10 +273,10 @@ internal sealed class BeamReviewSelection
     }
     internal static bool IsLabel(Entity entity) => entity is DBText || entity is MText || entity is MLeader;
 
-    internal static bool IsAnnotationSample(Entity entity) => IsLabel(entity) ||
-        TryGetLeaderPoints(entity, out _);
+    internal static bool IsAnnotationSample(Entity entity, Transaction transaction) => IsLabel(entity) ||
+        TryGetLeaderPoints(entity, transaction, out _);
 
-    private static bool TryGetLeaderPoints(Entity entity, out List<Point3d> points)
+    private static bool TryGetLeaderPoints(Entity entity, Transaction transaction, out List<Point3d> points)
     {
         points = new List<Point3d>();
         if (entity is Line line)
@@ -230,14 +289,10 @@ internal sealed class BeamReviewSelection
             for (int i = 0; i < leader.NumVertices; i++)
                 points.Add(leader.VertexAt(i));
         }
-        else if (entity is Polyline path && !path.Closed && path.NumberOfVertices >= 2 &&
-                 path.NumberOfVertices <= 4)
+        else if (BeamPolylineGeometry.Read(entity, transaction, out var vertices, out var bulges, out bool closed) &&
+                 !closed && vertices.Count <= 4 && BeamPolylineGeometry.IsStraight(bulges))
         {
-            for (int i = 0; i < path.NumberOfVertices - 1; i++)
-                if (Math.Abs(path.GetBulgeAt(i)) > 1e-10)
-                    return false;
-            for (int i = 0; i < path.NumberOfVertices; i++)
-                points.Add(path.GetPoint3dAt(i));
+            points.AddRange(vertices);
         }
         return points.Count >= 2 && points[0].DistanceTo(points[points.Count - 1]) > 0.001;
     }
@@ -248,19 +303,19 @@ internal sealed class BeamReviewSelection
         {
             _window.AddEdge(line.StartPoint.TransformBy(transform), line.EndPoint.TransformBy(transform), Edges);
         }
-        else if (entity is Polyline path)
+        else if (BeamPolylineGeometry.Read(entity, _transaction, out var points, out var bulges, out bool closed))
         {
-            int vertices = path.NumberOfVertices;
-            int segments = path.Closed ? vertices : vertices - 1;
+            int vertices = points.Count;
+            int segments = closed ? vertices : vertices - 1;
             for (int i = 0; i < segments; i++)
             {
-                if (Math.Abs(path.GetBulgeAt(i)) > 1e-10)
+                if (Math.Abs(bulges[i]) > 1e-10)
                 {
                     SkippedArcs++;
                     continue;
                 }
-                _window.AddEdge(path.GetPoint3dAt(i).TransformBy(transform),
-                    path.GetPoint3dAt((i + 1) % vertices).TransformBy(transform), Edges);
+                _window.AddEdge(points[i].TransformBy(transform),
+                    points[(i + 1) % vertices].TransformBy(transform), Edges);
             }
         }
     }
@@ -303,7 +358,11 @@ internal sealed class BeamReviewSelection
         if (!_window.Contains(origin) && !useAnchor)
             return;
 
-        height = new Vector3d(0, height, 0).TransformBy(transform).Length;
+        var direction = new Vector3d(Math.Cos(rotation), Math.Sin(rotation), 0).TransformBy(transform);
+        var up = new Vector3d(-height * Math.Sin(rotation), height * Math.Cos(rotation), 0).TransformBy(transform);
+        var frame = new BeamAnnotationFrame(direction.X, direction.Y, up.X, up.Y);
+        if (!frame.Valid) { UnreadLabels++; return; }
+        height = frame.Height;
         SectionLabel? label = SectionLabel.ReadAnnotation(content, origin.X, origin.Y, height);
         if (label == null)
         {
@@ -317,12 +376,54 @@ internal sealed class BeamReviewSelection
             bounds.TransformBy(transform);
             label.Bounds = bounds;
         }
-        var direction = new Vector3d(Math.Cos(rotation), Math.Sin(rotation), 0).TransformBy(transform);
-        double planar = Math.Sqrt(direction.X * direction.X + direction.Y * direction.Y);
-        label.AxisX = planar > 1e-10 ? direction.X / planar : 0;
-        label.AxisY = planar > 1e-10 ? direction.Y / planar : 0;
+        label.TextRegion = TextRegion(textEntity, point, rotation, transform);
+        label.AxisX = frame.U;
+        label.AxisY = frame.V;
         label.HasExplicitLeader = explicitLeader;
         Labels.Add(label);
+    }
+
+    private static AnnotationBox? TextRegion(Entity? entity, Point3d point, double rotation, Matrix3d transform)
+    {
+        try
+        {
+            var corners = new List<Point3d>();
+            if (entity is DBText text && Math.Abs(text.Normal.Z) > 0.999999)
+            {
+                // Flatten a transient clone before measuring glyph extents.
+                // Rotating an already axis-aligned bounding box inflates it.
+                using var clone = (DBText)text.Clone();
+                var flatten = Matrix3d.Rotation(-rotation, text.Normal, point);
+                clone.TransformBy(flatten);
+                var bounds = clone.GeometricExtents;
+                var restore = flatten.Inverse();
+                corners.Add(bounds.MinPoint.TransformBy(restore));
+                corners.Add(new Point3d(bounds.MaxPoint.X, bounds.MinPoint.Y, bounds.MinPoint.Z).TransformBy(restore));
+                corners.Add(bounds.MaxPoint.TransformBy(restore));
+                corners.Add(new Point3d(bounds.MinPoint.X, bounds.MaxPoint.Y, bounds.MinPoint.Z).TransformBy(restore));
+            }
+            else if (entity is MText multi)
+            {
+                var bounds = multi.GetBoundingPoints();
+                if (bounds.Count < 4) return null;
+                // AutoCAD returns top-left, top-right, bottom-left, bottom-right.
+                corners.Add(bounds[0]); corners.Add(bounds[1]); corners.Add(bounds[3]); corners.Add(bounds[2]);
+            }
+            else return null;
+            var xy = new double[8];
+            for (int i = 0; i < 4; i++)
+            {
+                var world = corners[i].TransformBy(transform);
+                xy[2 * i] = world.X; xy[2 * i + 1] = world.Y;
+            }
+            return AnnotationBox.FromCorners(xy);
+        }
+        catch (Autodesk.AutoCAD.Runtime.Exception)
+        {
+            // Some proxy/font combinations cannot calculate extents. Keep the
+            // existing bounds/point fallback rather than aborting the review.
+            return null;
+        }
     }
 }
 

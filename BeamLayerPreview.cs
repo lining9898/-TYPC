@@ -26,7 +26,8 @@ internal sealed class BeamLayerPreview : IDisposable
         if (!_indexed)
         {
             var space = (BlockTableRecord)transaction.GetObject(_database.CurrentSpaceId, OpenMode.ForRead);
-            var walker = new BeamEntityWalker(transaction, IndexEntity);
+            var walker = new BeamEntityWalker(transaction, (entity, id, transform, containers) =>
+                IndexEntity(transaction, entity, id, transform, containers));
             foreach (ObjectId id in space)
                 walker.Visit(id);
             _indexed = true;
@@ -42,11 +43,11 @@ internal sealed class BeamLayerPreview : IDisposable
         return _highlighted.Count - before;
     }
 
-    private void IndexEntity(Entity entity, ObjectId layer, Matrix3d transform, List<ObjectId> containers)
+    private void IndexEntity(Transaction transaction, Entity entity, ObjectId layer, Matrix3d transform, List<ObjectId> containers)
     {
         if (BeamReviewSelection.IsEdge(entity))
             IndexPath(_edges, entity, layer, containers);
-        if (BeamReviewSelection.IsAnnotationSample(entity))
+        if (BeamReviewSelection.IsAnnotationSample(entity, transaction))
             IndexPath(_labels, entity, layer, containers);
     }
 

@@ -9,6 +9,8 @@
     <Compile Include="..\BeamPlanWidth.cs" Link="BeamPlanWidth.cs" />
     <Compile Include="..\BeamLeaderWidth.cs" Link="BeamLeaderWidth.cs" />
     <Compile Include="..\BeamSpanWidth.cs" Link="BeamSpanWidth.cs" />
+    <Compile Include="..\BeamNestedLayer.cs" Link="BeamNestedLayer.cs" />
+    <Compile Include="..\BeamAnnotationFrame.cs" Link="BeamAnnotationFrame.cs" />
     <None Update="Fixtures\beam-region.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures\beam-leaders.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures\beam-three-spans.json" CopyToOutputDirectory="PreserveNewest" />

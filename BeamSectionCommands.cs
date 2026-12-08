@@ -59,7 +59,7 @@ public sealed class BeamSectionCommands
             }
 
             var filter = new SelectionFilter(new[] {
-                new TypedValue((int)DxfCode.Start, "LINE,LWPOLYLINE,LEADER,TEXT,MTEXT,MULTILEADER,INSERT")
+                new TypedValue((int)DxfCode.Start, "LINE,LWPOLYLINE,POLYLINE,LEADER,TEXT,MTEXT,MULTILEADER,INSERT")
             });
             var crossing = editor.SelectCrossingWindow(window.Lower, window.Upper, filter);
             if (crossing.Status != PromptStatus.OK)
@@ -101,6 +101,7 @@ public sealed class BeamSectionCommands
                     unresolved++;
                     string reason = result.Status == WidthStatus.Ambiguous
                         ? "附近有多组候选梁边，无法唯一归属"
+                        : result.Detail.Length > 0 ? result.Detail
                         : label.Id.Length > 0 && !label.HasExplicitLeader
                             ? "未找到能唯一定位梁边的引线，请核对引线图层与框选范围"
                             : "没有找到能唯一归属的梁边或引线";
@@ -199,9 +200,9 @@ public sealed class BeamSectionCommands
 
         if (label.Id.Length > 0)
         {
-            var text = label.Bounds is Extents3d box
+            var text = label.TextRegion ?? (label.Bounds is Extents3d box
                 ? new AnnotationBox(box.MinPoint.X, box.MinPoint.Y, box.MaxPoint.X, box.MaxPoint.Y)
-                : new AnnotationBox(label.X, label.Y, label.X, label.Y);
+                : new AnnotationBox(label.X, label.Y, label.X, label.Y));
             WidthResult linked = LeaderWidth.Locate(scope.Edges, scope.LeaderStrokes,
                 text, label.AxisX, label.AxisY, label.TextHeight, maxWidth);
             // A central callout can be far from its beam. Missing/unusable

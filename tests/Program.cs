@@ -88,6 +88,25 @@ Expect("native leader permits text perpendicular to target beam",
     LeaderWidth.Locate(new[]{new BeamEdge(-100,-1000,-100,1000),new BeamEdge(100,-1000,100,1000)},
         new[]{new BeamLeaderPath(Stroke(0,0,1400,0).Segments,true)},
         new AnnotationBox(600,50,900,350),1,0,300,1500),WidthStatus.Measured,200);
+double obliqueU=0.5,obliqueV=Math.Sqrt(3)/2;
+var obliqueBox=AnnotationBox.FromCorners(new[]{0.0,0.0,1800*obliqueU,1800*obliqueV,
+    1800*obliqueU-300*obliqueV,1800*obliqueV+300*obliqueU,-300*obliqueV,300*obliqueU});
+var obliqueEdges=new[]{
+    new BeamEdge(600-100*obliqueV-3000*obliqueU,400+100*obliqueU-3000*obliqueV,600-100*obliqueV+3000*obliqueU,400+100*obliqueU+3000*obliqueV),
+    new BeamEdge(600+100*obliqueV-3000*obliqueU,400-100*obliqueU-3000*obliqueV,600+100*obliqueV+3000*obliqueU,400-100*obliqueU+3000*obliqueV)};
+var obliqueLeader=new[]{Stroke(600,400,300,700)};
+Expect("inflated axis-aligned text box reproduces lost oblique leader",
+    LeaderWidth.Locate(obliqueEdges,obliqueLeader,new AnnotationBox(-300*obliqueV,0,900,1800*obliqueV+150),obliqueU,obliqueV,300,1500),WidthStatus.NoPair);
+Expect("actual rotated text outline preserves oblique leader anchor",
+    LeaderWidth.Locate(obliqueEdges,obliqueLeader,obliqueBox,obliqueU,obliqueV,300,1500),WidthStatus.Measured,200);
+if(obliqueBox.Distance(300,700)!=0 || obliqueBox.Distance(600,400)<=240 || obliqueBox.Distance(new BeamEdge(600,400,300,700))!=0)
+    throw new Exception("rotated text outline point and segment distances");
+checks++;
+var clockwiseBox=AnnotationBox.FromCorners(new[]{0.0,0.0,0,300,1800,300,1800,0});
+if(clockwiseBox.Distance(900,150)!=0 || Math.Abs(clockwiseBox.Distance(-100,150)-100)>1e-8 ||
+   clockwiseBox.Distance(new BeamEdge(-100,150,1900,150))!=0)
+    throw new Exception("mirrored/clockwise text outline must retain inside and crossing detection");
+checks++;
 
 using var leaderFixture=JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Fixtures","beam-leaders.json")));
 foreach(var label in leaderFixture.RootElement.EnumerateArray())
@@ -124,4 +143,5 @@ foreach(var label in leaderFixture.RootElement.EnumerateArray())
     checks++;
 }
 checks += SpanChecks.Run();
-Console.WriteLine($"PASS: {checks} beam matching checks (including DWG geometry, leaders, multi-span and local overrides).");
+checks += NestedLayerChecks.Run();
+Console.WriteLine($"PASS: {checks} checks (DWG geometry, leaders, spans, local overrides, nested layers and text outlines).");

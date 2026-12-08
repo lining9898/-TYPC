@@ -28,6 +28,7 @@ namespace CadDrawingNumber
         internal double AxisY;
         internal bool HasExplicitLeader;
         internal Extents3d? Bounds;
+        internal AnnotationBox? TextRegion;
 
         internal static SectionLabel? ReadAnnotation(string content, double x, double y, double height)
         {

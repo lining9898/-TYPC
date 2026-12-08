@@ -6,15 +6,50 @@ namespace CadDrawingNumber;
 internal readonly struct AnnotationBox
 {
     internal readonly double MinX, MinY, MaxX, MaxY;
+    private readonly double[]? _corners;
 
     internal AnnotationBox(double minX, double minY, double maxX, double maxY)
     {
         MinX = Math.Min(minX, maxX); MinY = Math.Min(minY, maxY);
         MaxX = Math.Max(minX, maxX); MaxY = Math.Max(minY, maxY);
+        _corners = null;
+    }
+
+    private AnnotationBox(double[] corners)
+    {
+        _corners = (double[])corners.Clone();
+        MinX = MaxX = corners[0]; MinY = MaxY = corners[1];
+        for (int i = 2; i < 8; i += 2)
+        {
+            MinX = Math.Min(MinX, corners[i]); MaxX = Math.Max(MaxX, corners[i]);
+            MinY = Math.Min(MinY, corners[i + 1]); MaxY = Math.Max(MaxY, corners[i + 1]);
+        }
+    }
+
+    internal static AnnotationBox FromCorners(double[] corners)
+    {
+        if (corners.Length != 8) throw new ArgumentException("Expected four text corners.");
+        return new AnnotationBox(corners);
     }
 
     internal double Distance(double x, double y)
     {
+        if (_corners != null)
+        {
+            bool positive = false, negative = false;
+            double distance = double.PositiveInfinity, area = 0;
+            for (int i = 0; i < 8; i += 2)
+            {
+                int j = (i + 2) % 8;
+                var side = new BeamEdge(_corners[i], _corners[i + 1], _corners[j], _corners[j + 1]);
+                double cross = side.U * (y - side.Y) - side.V * (x - side.X);
+                positive |= cross > 1e-8; negative |= cross < -1e-8;
+                area += _corners[i] * _corners[j + 1] - _corners[j] * _corners[i + 1];
+                distance = Math.Min(distance, CornerDistance(side, x, y));
+            }
+            if (Math.Abs(area) > 1e-8 && !(positive && negative)) return 0;
+            return distance;
+        }
         double dx = Math.Max(0, Math.Max(MinX - x, x - MaxX));
         double dy = Math.Max(0, Math.Max(MinY - y, y - MaxY));
         return Math.Sqrt(dx * dx + dy * dy);
@@ -23,6 +58,25 @@ internal readonly struct AnnotationBox
     internal double Distance(BeamEdge line)
     {
         double endX = line.X + line.U * line.Length, endY = line.Y + line.V * line.Length;
+        if (_corners != null)
+        {
+            double polygonDistance = Math.Min(Distance(line.X, line.Y), Distance(endX, endY));
+            for (int i = 0; i < 8; i += 2)
+            {
+                int j = (i + 2) % 8;
+                var side = new BeamEdge(_corners[i], _corners[i + 1], _corners[j], _corners[j + 1]);
+                double den = line.U * side.V - line.V * side.U;
+                if (Math.Abs(den) > 1e-10)
+                {
+                    double dx = side.X - line.X, dy = side.Y - line.Y;
+                    double alongLine = (dx * side.V - dy * side.U) / den;
+                    double alongSide = (dx * line.V - dy * line.U) / den;
+                    if (alongLine >= 0 && alongLine <= line.Length && alongSide >= 0 && alongSide <= side.Length) return 0;
+                }
+                polygonDistance = Math.Min(polygonDistance, CornerDistance(line, side.X, side.Y));
+            }
+            return polygonDistance;
+        }
         double first = 0, last = line.Length;
         if (Clip(line.X, line.U, MinX, MaxX, ref first, ref last) &&
             Clip(line.Y, line.V, MinY, MaxY, ref first, ref last))
@@ -80,6 +134,8 @@ internal static class LeaderWidth
     {
         if (!(textHeight > 0))
             return new WidthResult(WidthStatus.NoPair);
+        if (leaders.Count == 0)
+            return new WidthResult(WidthStatus.NoPair, detail: "所选图层与范围内未读到引线，请补选引线图层");
         var aligned = new List<BeamEdge>();
         foreach (var edge in edges)
             if (Math.Abs(edge.U * uy - edge.V * ux) <= 0.087155743) // 5 degrees
@@ -87,10 +143,12 @@ internal static class LeaderWidth
 
         double near = 0.8 * textHeight;
         WidthResult? found = null;
+        int validLength = 0, nearText = 0, checkedEnds = 0;
         foreach (var path in leaders)
         {
             if (path.Segments.Count == 0 || path.Length < near || path.Length > 12 * textHeight)
                 continue;
+            validLength++;
             bool close = false;
             foreach (var segment in path.Segments)
                 if (text.Distance(segment) <= near)
@@ -100,6 +158,7 @@ internal static class LeaderWidth
                 }
             if (!close)
                 continue;
+            nearText++;
             var line = path.Segments[0];
             var tail = path.Segments[path.Segments.Count - 1];
             double endX = tail.X + tail.U * tail.Length, endY = tail.Y + tail.V * tail.Length;
@@ -115,6 +174,7 @@ internal static class LeaderWidth
                 if (path.FirstIsAnchor ? end != 0 : (end == 0 && headNear) || (end == 1 && tailNear))
                     continue;
                 double x = end == 0 ? line.X : endX, y = end == 0 ? line.Y : endY;
+                checkedEnds++;
                 WidthResult candidate = PlanWidth.Check(path.FirstIsAnchor ? edges : aligned, x, y, maxWidth);
                 if (candidate.Status == WidthStatus.Ambiguous)
                     return candidate;
@@ -125,7 +185,13 @@ internal static class LeaderWidth
                 found = candidate;
             }
         }
-        return found ?? new WidthResult(WidthStatus.NoPair);
+        if (found != null) return found;
+        string reason = validLength == 0 ? "已读到引线，但长度不符合当前字高的搜索范围"
+            : nearText == 0 ? "已读到引线，但未找到靠近该文字的路径，请核对引线图层"
+            : checkedEnds == 0 ? "引线两端均靠近文字，无法确定指向梁的端点"
+            : aligned.Count == 0 ? "未读到与标注方向一致的梁边，请核对梁线图层及嵌套图块"
+            : "引线端点处未找到完整梁边对，请核对梁边图层、范围与引线端点";
+        return new WidthResult(WidthStatus.NoPair, detail: reason);
     }
 
     private static bool SameEdges(WidthResult a, WidthResult b) =>
