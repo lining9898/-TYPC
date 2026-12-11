@@ -114,15 +114,16 @@ namespace CadDrawingNumber
 
     // A nearby text label has no explicit anchor. Use its baseline and longitudinal
     // projection; never use the annotated width to pick a beam.
-    internal static WidthResult Locate(IList<BeamEdge> edges, double x, double y,
-        double ux, double uy, double maxWidth, double textHeight)
-    {
-        // In-place sizes can sit beyond several rows of reinforcement text.
-        // Keep the search bounded, then resolve by geometric proximity below.
-        double reach = Math.Min(maxWidth, 6 * textHeight);
-        if (!(reach > 0))
-            return new WidthResult(WidthStatus.NoPair);
-        const double textAngle = 0.087155743; // 5 degrees
+        internal static WidthResult Locate(IList<BeamEdge> edges, double x, double y,
+            double ux, double uy, double maxWidth, double textHeight,
+            double? reachOverride = null, double? angleTolerance = null)
+        {
+            // In-place sizes can sit beyond several rows of reinforcement text.
+            // Keep the search bounded, then resolve by geometric proximity below.
+            double reach = Math.Min(maxWidth, reachOverride ?? 6 * textHeight);
+            if (!(reach > 0))
+                return new WidthResult(WidthStatus.NoPair);
+            double textAngle = angleTolerance ?? 0.087155743; // 5 degrees by default
         var candidates = new List<BeamEdge>();
         foreach (var edge in edges)
         {

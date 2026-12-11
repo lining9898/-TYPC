@@ -12,16 +12,16 @@ internal sealed class BeamSupport
     internal static BeamSupport? Create(IList<BeamEdge> outline)
     {
         if (outline.Count < 3) return null;
-        double turn = 0;
+        // Range() intersects the beam axis with every outline edge, so concave
+        // supports (L/T shaped walls, irregular columns) are usable. Only reject
+        // completely collinear, zero-area outlines.
         for (int i = 0; i < outline.Count; i++)
         {
             var a = outline[i]; var b = outline[(i + 1) % outline.Count];
-            double cross = a.U * b.V - a.V * b.U;
-            if (Math.Abs(cross) <= 1e-8) continue;
-            if (turn != 0 && turn * cross < 0) return null;
-            turn = cross;
+            if (Math.Abs(a.U * b.V - a.V * b.U) > 1e-8)
+                return new BeamSupport(outline);
         }
-        return turn == 0 ? null : new BeamSupport(outline);
+        return null;
     }
 
     internal bool Range(double x, double y, double ux, double uy, out double low, out double high)
@@ -66,7 +66,9 @@ internal sealed class LocalBeamWidth
 {
     internal readonly WidthResult Position;
     internal readonly decimal Width;
-    internal LocalBeamWidth(WidthResult position, decimal width) { Position = position; Width = width; }
+    internal readonly SectionLabel? Label;
+    internal LocalBeamWidth(WidthResult position, decimal width, SectionLabel? label = null)
+    { Position = position; Width = width; Label = label; }
 }
 
 internal enum SpanWidthBasis { Central, Local, Conflict }

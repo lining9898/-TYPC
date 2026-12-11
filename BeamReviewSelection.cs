@@ -54,6 +54,28 @@ internal sealed class BeamReviewWindow
             ClipAxis(a.Y, b.Y - a.Y, Lower.Y, Upper.Y, ref first, ref last);
     }
 
+    // Extents are in WCS. Transform all eight corners to UCS before comparing,
+    // so a rotated UCS still produces the same window region.
+    internal bool Intersects(Extents3d extents)
+    {
+        double minX = double.PositiveInfinity, maxX = double.NegativeInfinity;
+        double minY = double.PositiveInfinity, maxY = double.NegativeInfinity;
+        for (int ix = 0; ix < 2; ix++)
+            for (int iy = 0; iy < 2; iy++)
+                for (int iz = 0; iz < 2; iz++)
+                {
+                    var corner = new Point3d(
+                        ix == 0 ? extents.MinPoint.X : extents.MaxPoint.X,
+                        iy == 0 ? extents.MinPoint.Y : extents.MaxPoint.Y,
+                        iz == 0 ? extents.MinPoint.Z : extents.MaxPoint.Z).TransformBy(_worldToUcs);
+                    minX = Math.Min(minX, corner.X); maxX = Math.Max(maxX, corner.X);
+                    minY = Math.Min(minY, corner.Y); maxY = Math.Max(maxY, corner.Y);
+                }
+        const double epsilon = 1e-7;
+        return minX <= Upper.X + epsilon && maxX >= Lower.X - epsilon &&
+               minY <= Upper.Y + epsilon && maxY >= Lower.Y - epsilon;
+    }
+
     private static bool ClipAxis(double origin, double delta, double low, double high, ref double first, ref double last)
     {
         if (Math.Abs(delta) < 1e-10)
@@ -81,6 +103,7 @@ internal sealed class BeamReviewSelection
     internal int SkippedSupports { get; private set; }
     internal int UnreadLabels { get; private set; }
     internal int SkippedArcs { get; private set; }
+    internal int NestedBeamEdges { get; private set; }
 
     internal BeamReviewSelection(Transaction transaction, BeamReviewWindow window,
         HashSet<ObjectId> edgeLayers, HashSet<ObjectId> labelLayers, HashSet<ObjectId> supportLayers)
@@ -213,10 +236,15 @@ internal sealed class BeamReviewSelection
 
     internal void Read(IEnumerable<ObjectId> ids)
     {
-        var walker = new BeamEntityWalker(_transaction, (entity, layer, transform, _) =>
+        var walker = new BeamEntityWalker(_transaction, (entity, layer, transform, containers) =>
         {
             if (_edgeLayers.Contains(layer))
+            {
+                int before = Edges.Count;
                 ReadEdge(entity, transform);
+                if (containers.Count > 0)
+                    NestedBeamEdges += Edges.Count - before;
+            }
             if (_supportLayers.Contains(layer) && IsSupport(entity, _transaction))
                 ReadSupport(entity, transform);
             if (_labelLayers.Contains(layer))
