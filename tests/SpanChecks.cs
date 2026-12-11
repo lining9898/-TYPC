@@ -41,6 +41,8 @@ internal static class SpanChecks
         var other=SpanWidth.Resolve(trace,trace.Spans[1],neighboring,new[]{unrelated},1500,200,out decimal unchanged);
         Assert(other==SpanWidthBasis.Central && unchanged==200,"a parallel neighboring beam must not provide a local override");
         Assert(SpanWidth.Trace(edges,Array.Empty<BeamSupport>(),anchor,1500,0.1).Spans.Count==0,"missing support boundaries must not imply complete multi-span review");
+        Assert(anchor.Status == WidthStatus.Measured && Math.Abs(anchor.Width - 300) < 0.01,
+            "missing supports leave the local anchor width available");
         var transverse=new List<BeamEdge>(edges);
         foreach(double x in new[]{-100.0,100,2900,3100,5900,6100,8900,9100})
         {
@@ -49,6 +51,12 @@ internal static class SpanChecks
         }
         var automatic=SpanWidth.Trace(transverse,Array.Empty<BeamSupport>(),anchor,1500,0.1);
         Assert(automatic.Spans.Count==3 && automatic.Spans.All(s=>!s.HasGap),"transverse beam supports survive tiny export gaps");
+        var extraCrossing = new List<BeamEdge>(transverse) {
+            new BeamEdge(4350,-1000,4350,1000), new BeamEdge(4650,-1000,4650,1000) };
+        var measured = PlanWidth.Locate(extraCrossing, 4500, 0, 1, 0, 1500, 200);
+        var crossingTrace = SpanWidth.Trace(extraCrossing, Array.Empty<BeamSupport>(), measured, 1500, 0.1);
+        Assert(crossingTrace.Spans.Count == 3 && crossingTrace.AnchorSpan == 1,
+            "an intersecting beam cannot split uninterrupted edges into extra spans");
         var partial=SpanWidth.Trace(edges,supports.Take(3).ToArray(),anchor,1500,0.1);
         Assert(partial.Spans.Count==2,"partial selection cannot be reported as all three spans");
         var missing=new List<BeamEdge>(edges.Take(4));
@@ -64,7 +72,8 @@ internal static class SpanChecks
         var changed=SpanWidth.Trace(variable,supports,anchor,1500,0.1);
         Assert(changed.Spans.Count==3 && changed.Spans[2].Samples.Select(r=>Math.Round(r.Width)).Distinct().Count()==2,"within-span width changes must remain visible for review");
         var concave=BeamSupport.Create(new[]{new BeamEdge(0,0,200,0),new BeamEdge(200,0,200,100),new BeamEdge(200,100,100,100),new BeamEdge(100,100,100,200),new BeamEdge(100,200,0,200),new BeamEdge(0,200,0,0)});
-        Assert(concave==null,"nonconvex support outlines cannot silently become rectangular nodes");
+        Assert(concave != null && concave.Range(0, 150, 1, 0, out double low, out double high) && low == 0 && high == 100,
+            "an L-shaped support uses its axis intersection rather than its rectangular bounds");
         foreach(double scale in new[]{0.1,10.0})
         {
             BeamEdge Transform(BeamEdge e)=>new BeamEdge(-e.Y*scale,e.X*scale,-(e.Y+e.V*e.Length)*scale,(e.X+e.U*e.Length)*scale);

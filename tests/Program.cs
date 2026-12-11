@@ -72,6 +72,21 @@ Expect("both tips next to text are not a leader anchor",Leader(crossEdges,Stroke
 Expect("both ends in different beams stay ambiguous",Leader(Horizontal(-100,100,-1500,-1300),Stroke(0,0,0,-1400)),WidthStatus.Ambiguous);
 Expect("separate leaders to different beams stay ambiguous",Leader(Horizontal(-100,100,-1500,-1300),Stroke(0,0,0,-700),Stroke(0,-700,0,-1400)),WidthStatus.Ambiguous);
 Expect("duplicate leader paths do not create ambiguity",Leader(crossEdges,Stroke(0,0,0,-1400),Stroke(0,-1400,0,0)),WidthStatus.Measured,200);
+WidthResult NearTip(IList<BeamEdge> edges, BeamLeaderPath leader) =>
+    LeaderWidth.Locate(edges, new[] { leader }, callout, 1, 0, 300, 1500, 150);
+Expect("leader tip on beam edge", NearTip(crossEdges, Stroke(0,-1400,0,-100)), WidthStatus.Measured, 200);
+Expect("short leader gap with crossing beam", NearTip(crossEdges, Stroke(0,-1400,0,-140)), WidthStatus.Measured, 200);
+var offCenter = NearTip(crossEdges, Stroke(0,-1400,0,-80));
+Expect("leader inside the beam", offCenter, WidthStatus.Measured, 200);
+if (Math.Abs(offCenter.Y) > 0.01) throw new Exception("span tracing should start at the beam centerline");
+Expect("leader gap beyond reach", NearTip(crossEdges, Stroke(0,-1400,0,-280)), WidthStatus.NoPair);
+Expect("leader points away from nearby pair",
+    LeaderWidth.AtTip(Horizontal(-100,100), Horizontal(-100,100), 0,-140,1,0,0,-1,1500,150), WidthStatus.NoPair);
+Expect("shared boundary at leader tip is ambiguous",
+    NearTip(Horizontal(-300,-100,100), Stroke(0,-1400,0,-100)), WidthStatus.Ambiguous);
+var vertical = new[] { new BeamEdge(-100,-1400,-100,1200), new BeamEdge(100,-1400,100,1200) };
+Expect("leader terminal direction recovers a beam across the text direction",
+    LeaderWidth.AtTip(vertical, Array.Empty<BeamEdge>(), -130,0,1,0,1,0,1500,150), WidthStatus.Measured, 200);
 Expect("bent leader uses original terminal anchor",
     LeaderWidth.Locate(Horizontal(-100,100),new[]{Stroke(0,0,0,-500,800,-500,800,-1000)},
         new AnnotationBox(850,-900,1500,-600),1,0,300,1500),WidthStatus.Measured,200);

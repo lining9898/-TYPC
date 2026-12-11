@@ -126,11 +126,10 @@ internal sealed class BeamLeaderPath
 
 internal static class LeaderWidth
 {
-    // Plain central-callout strokes follow the same text/beam orientation
-    // assumption as PlanWidth.Locate. Native MLeader arrows use the separate
-    // direction-independent anchor path in BeamSectionCommands.
+    // Start with the text axis for plain strokes. An explicit CAD arrow can
+    // test its endpoint without a direction restriction.
     internal static WidthResult Locate(IList<BeamEdge> edges, IList<BeamLeaderPath> leaders,
-        AnnotationBox text, double ux, double uy, double textHeight, double maxWidth)
+        AnnotationBox text, double ux, double uy, double textHeight, double maxWidth, double tipReach = 0)
     {
         if (!(textHeight > 0))
             return new WidthResult(WidthStatus.NoPair);
@@ -175,12 +174,15 @@ internal static class LeaderWidth
                     continue;
                 double x = end == 0 ? line.X : endX, y = end == 0 ? line.Y : endY;
                 checkedEnds++;
-                WidthResult candidate = PlanWidth.Check(path.FirstIsAnchor ? edges : aligned, x, y, maxWidth);
+                var tip = end == 0 ? line : tail;
+                double sign = end == 0 ? -1 : 1;
+                var candidate = AtTip(edges, path.FirstIsAnchor ? edges : aligned, x, y, ux, uy,
+                    sign * tip.U, sign * tip.V, maxWidth, tipReach);
                 if (candidate.Status == WidthStatus.Ambiguous)
                     return candidate;
                 if (candidate.Status != WidthStatus.Measured)
                     continue;
-                if (found != null && !SameEdges(found, candidate))
+                if (found != null && !found.HasSameEdges(candidate))
                     return new WidthResult(WidthStatus.Ambiguous);
                 found = candidate;
             }
@@ -194,7 +196,15 @@ internal static class LeaderWidth
         return new WidthResult(WidthStatus.NoPair, detail: reason);
     }
 
-    private static bool SameEdges(WidthResult a, WidthResult b) =>
-        a.First != null && a.Second != null &&
-        (a.First == b.First && a.Second == b.Second || a.First == b.Second && a.Second == b.First);
+    internal static WidthResult AtTip(IList<BeamEdge> edges, IList<BeamEdge> preciseEdges, double x, double y,
+        double ux, double uy, double towardX, double towardY, double maxWidth, double reach)
+    {
+        var precise = PlanWidth.Check(preciseEdges, x, y, maxWidth, centerOnBeam: true);
+        if (precise.Status != WidthStatus.NoPair || !(reach > 0)) return precise;
+        var near = PlanWidth.NearLeaderTip(edges, x, y, ux, uy, towardX, towardY, maxWidth, reach);
+        if (near.Status != WidthStatus.NoPair || towardX == 0 && towardY == 0) return near;
+        // The terminal segment may be perpendicular to the beam even when
+        // the text baseline is not parallel to it.
+        return PlanWidth.NearLeaderTip(edges, x, y, -towardY, towardX, towardX, towardY, maxWidth, reach);
+    }
 }

@@ -145,6 +145,7 @@ public sealed class BeamSectionCommands
             int unresolved = 0;
             int covered = 0;
             var markers = new List<Marker>();
+            var rangeNotes = new List<string>();
             double maxWidth = _maxWidth * _unitsPerMillimeter;
             var located = new Dictionary<SectionLabel, WidthResult>();
             foreach (var item in scope.Labels)
@@ -178,7 +179,7 @@ public sealed class BeamSectionCommands
                         markers.Add(new Marker(origin, label, 30, $"{name}  梁宽待核：{reason}"));
                         continue;
                     }
-                    ReviewSpans(scope, label, result, located, maxWidth, markers,
+                    ReviewSpans(scope, label, result, located, maxWidth, markers, rangeNotes,
                         ref passed, ref differences, ref unresolved, ref covered, adoptedLocals);
                 }
                 catch (System.Exception error)
@@ -198,7 +199,6 @@ public sealed class BeamSectionCommands
                 try
                 {
                     WidthResult result = located[label];
-                    Point3d anchor = new(result.X, result.Y, 0);
                     if (result.Status != WidthStatus.Measured)
                     {
                         unresolved++;
@@ -206,18 +206,10 @@ public sealed class BeamSectionCommands
                             ? "附近有多组候选梁边，无法唯一归属"
                             : result.Detail.Length > 0 ? result.Detail
                             : "没有找到能唯一归属的梁边或引线";
-                        markers.Add(new Marker(anchor, label, 30, $"{name}  梁宽待核：{reason}"));
+                        markers.Add(new Marker(new Point3d(label.X, label.Y, 0), label, 30, $"{name}  梁宽待核：{reason}"));
                         continue;
                     }
-                    double width = result.Width / _unitsPerMillimeter;
-                    if (Math.Abs(width - (double)label.Width) <= _tolerance + 1e-8)
-                    {
-                        passed++;
-                        continue;
-                    }
-                    differences++;
-                    markers.Add(new Marker(anchor, label, 1,
-                        $"{name}  梁宽不一致：图面 {width:0.##} mm / 标注 {label.Width:0.##} mm"));
+                    CompareAtPoint(label, result, name, markers, ref passed, ref differences);
                 }
                 catch (System.Exception error)
                 {
@@ -233,7 +225,9 @@ public sealed class BeamSectionCommands
             editor.Regen();
             foreach (var marker in markers)
                 editor.WriteMessage($"\n{marker.Text}  ({marker.Point.X:0.##}, {marker.Point.Y:0.##})");
-            editor.WriteMessage($"\n梁宽校审完成（含逐跨检查项）：一致 {passed} 项，不一致 {differences} 项，待复核 {unresolved} 项；原位覆盖集中值 {covered} 跨。");
+            foreach (string note in rangeNotes)
+                editor.WriteMessage($"\n{note}");
+            editor.WriteMessage($"\n梁宽校审完成（含局部和逐跨检查项）：一致 {passed} 项，不一致 {differences} 项，宽度待复核 {unresolved} 项。连续范围待核 {rangeNotes.Count} 项，原位覆盖集中值 {covered} 跨。");
         }
         catch (System.Exception error)
         {
@@ -242,8 +236,8 @@ public sealed class BeamSectionCommands
     }
 
     // Width-only review: compare the section size written in the drawing with
-    // the measured distance between the two beam edge lines. No span count,
-    // support outline or leader endpoint is required, and labels that cannot be
+    // the measured distance between the two beam edge lines. No span count or
+    // support outline is required, and labels that cannot be
     // located are reported on the command line instead of cluttering the drawing.
     [CommandMethod("LJKZ", CommandFlags.Modal)]
     [CommandMethod("BEAMWIDTHCHECK", CommandFlags.Modal)]
@@ -311,65 +305,17 @@ public sealed class BeamSectionCommands
                 string name = label.Id.Length == 0 ? $"原位 {label.Size}" : $"{label.Id} {label.Size}";
                 try
                 {
-                WidthResult result = LocateLabel(scope, label, maxWidth);
-                string? diagnostic = null;
-                if (result.Status == WidthStatus.Ambiguous)
-                {
-                    diagnostic = "附近有多组候选梁边，无法唯一归属";
-                }
-                else if (result.Status == WidthStatus.NoPair)
-                {
-                    if (label.Id.Length > 0)
+                    WidthResult result = LocateLabel(scope, label, maxWidth);
+                    if (result.Status != WidthStatus.Measured)
                     {
-                        // A centralized callout without a usable leader must never be
-                        // silently assigned to a nearby beam.
-                        diagnostic = result.Detail.Length > 0
-                            ? result.Detail
-                            : "集中标注没有可靠引线，不与附近梁自动匹配";
+                        unresolved++;
+                        string diagnostic = result.Status == WidthStatus.Ambiguous
+                            ? "附近有多组候选梁边，无法唯一归属"
+                            : result.Detail.Length > 0 ? result.Detail : "附近未找到成对梁边";
+                        unresolvedNotes.Add($"{name}：{diagnostic} ({label.X:0.##}, {label.Y:0.##})");
+                        continue;
                     }
-                    else
-                    {
-                        Point3d center = label.Bounds is Extents3d box
-                            ? new Point3d((box.MinPoint.X + box.MaxPoint.X) / 2,
-                                          (box.MinPoint.Y + box.MaxPoint.Y) / 2, 0)
-                            : new Point3d(label.X, label.Y, 0);
-                        WidthResult fallback = PlanWidth.Locate(scope.Edges, center.X, center.Y,
-                            label.AxisX, label.AxisY, maxWidth, label.TextHeight);
-                        if (fallback.Status == WidthStatus.Measured)
-                        {
-                            result = fallback;
-                        }
-                        else if (fallback.Status == WidthStatus.Ambiguous)
-                        {
-                            diagnostic = "附近有多组候选梁边，无法唯一归属";
-                        }
-                        else
-                        {
-                            // A looser direction match is only a hint: report it,
-                            // but never turn it into a pass/fail width result.
-                            WidthResult relaxed = PlanWidth.Locate(scope.Edges, center.X, center.Y,
-                                label.AxisX, label.AxisY, maxWidth, label.TextHeight, maxWidth, 0.26);
-                            diagnostic = relaxed.Status == WidthStatus.Measured
-                                ? "方向宽松匹配，需人工确认"
-                                : "附近未找到成对梁边";
-                        }
-                    }
-                }
-                if (result.Status != WidthStatus.Measured)
-                {
-                    unresolved++;
-                    unresolvedNotes.Add($"{name}：{diagnostic ?? (result.Detail.Length > 0 ? result.Detail : "附近未找到成对梁边")}");
-                    continue;
-                }
-                double width = result.Width / _unitsPerMillimeter;
-                if (Math.Abs(width - (double)label.Width) <= _tolerance + 1e-8)
-                {
-                    passed++;
-                    continue;
-                }
-                differences++;
-                markers.Add(new Marker(new Point3d(result.X, result.Y, 0), label, 1,
-                    $"{name} 梁宽不一致：图面 {width:0.##} mm / 标注 {label.Width:0.##} mm", true));
+                    CompareAtPoint(label, result, name, markers, ref passed, ref differences);
                 }
                 catch (System.Exception error)
                 {
@@ -457,9 +403,15 @@ public sealed class BeamSectionCommands
 
     private static WidthResult LocateLabel(BeamReviewSelection scope, SectionLabel label, double maxWidth)
     {
+        // Allow a short drafting gap at a leader tip, scaled to the drawing.
+        double tipReach = Math.Min(150 * _unitsPerMillimeter, label.TextHeight / 2);
         if (label.HasExplicitLeader)
-            return double.IsNaN(label.AnchorX) ? new WidthResult(WidthStatus.NoPair) :
-                PlanWidth.Check(scope.Edges, label.AnchorX, label.AnchorY, maxWidth);
+        {
+            if (double.IsNaN(label.AnchorX))
+                return new WidthResult(WidthStatus.NoPair, detail: "多重引线没有框内唯一箭头");
+            return LeaderWidth.AtTip(scope.Edges, scope.Edges, label.AnchorX, label.AnchorY,
+                label.AxisX, label.AxisY, label.AnchorDirectionX, label.AnchorDirectionY, maxWidth, tipReach);
+        }
 
         double x = label.X, y = label.Y;
         if (label.Bounds is Extents3d bounds)
@@ -474,45 +426,67 @@ public sealed class BeamSectionCommands
                 ? new AnnotationBox(box.MinPoint.X, box.MinPoint.Y, box.MaxPoint.X, box.MaxPoint.Y)
                 : new AnnotationBox(label.X, label.Y, label.X, label.Y));
             WidthResult linked = LeaderWidth.Locate(scope.Edges, scope.LeaderStrokes,
-                text, label.AxisX, label.AxisY, label.TextHeight, maxWidth);
+                text, label.AxisX, label.AxisY, label.TextHeight, maxWidth, tipReach);
             // A central callout can be far from its beam. Missing/unusable
             // leaders must not silently fall back to an unrelated nearby beam.
             return linked;
         }
-        return PlanWidth.Locate(scope.Edges, x, y, label.AxisX, label.AxisY, maxWidth, label.TextHeight);
+        var local = PlanWidth.Locate(scope.Edges, x, y, label.AxisX, label.AxisY, maxWidth, label.TextHeight);
+        if (local.Status == WidthStatus.NoPair &&
+            PlanWidth.Locate(scope.Edges, x, y, label.AxisX, label.AxisY, maxWidth, label.TextHeight,
+                maxWidth, 0.26).Status == WidthStatus.Measured)
+            return new WidthResult(WidthStatus.NoPair, detail: "扩大距离和方向范围后找到候选梁，需人工确认");
+        return local;
+    }
+
+    private static void CompareAtPoint(SectionLabel label, WidthResult result, string name, List<Marker> markers,
+        ref int passed, ref int differences)
+    {
+        double width = result.Width / _unitsPerMillimeter;
+        if (Math.Abs(width - (double)label.Width) <= _tolerance + 1e-8)
+            passed++;
+        else
+        {
+            differences++;
+            markers.Add(new Marker(new Point3d(result.X, result.Y, 0), label, 1,
+                $"{name} 梁宽不一致：图面 {width:0.##} mm / 标注 {label.Width:0.##} mm", true));
+        }
     }
 
     private static void ReviewSpans(BeamReviewSelection scope, SectionLabel label, WidthResult anchor,
-        Dictionary<SectionLabel, WidthResult> located, double maxWidth, List<Marker> markers,
+        Dictionary<SectionLabel, WidthResult> located, double maxWidth, List<Marker> markers, List<string> rangeNotes,
         ref int passed, ref int differences, ref int unresolved, ref int covered,
         HashSet<SectionLabel> adoptedLocals)
     {
-        var trace = SpanWidth.Trace(scope.Edges, scope.Supports, anchor, maxWidth, 0.1 * _unitsPerMillimeter);
         string name = $"{label.Id} {label.Size}";
-        if (label.SpanCount < 1)
+        var trace = label.SpanCount > 0
+            ? SpanWidth.Trace(scope.Edges, scope.Supports, anchor, maxWidth, 0.1 * _unitsPerMillimeter)
+            : null;
+        if (trace == null || trace.AnchorSpan < 0 || label.SpanCount > 1 && trace.Spans.Count != label.SpanCount)
         {
-            unresolved++;
-            markers.Add(new Marker(new Point3d(anchor.X, anchor.Y, 0), label, 30,
-                $"{name} 梁宽待核：未识别集中标注跨数，不能确定整梁适用范围"));
-            return;
-        }
-        if (trace.Spans.Count == 0 || label.SpanCount > 1 && trace.Spans.Count != label.SpanCount)
-        {
-            var ranges = new List<string>();
-            foreach (var span in trace.Spans)
-                ranges.Add($"({span.Low:0.##}~{span.High:0.##})");
-            unresolved++;
-            markers.Add(new Marker(new Point3d(anchor.X, anchor.Y, 0), label, 30,
-                $"{name} 梁宽待核：标注 {label.SpanCount} 跨，图面可追踪 {trace.Spans.Count} 跨；" +
-                $"追踪跨度 [{string.Join("，", ranges)}]；跳过无效支座 {scope.SkippedSupports} 个；请补选支座轮廓并框入整根梁"));
-            return;
-        }
-        if (label.SpanCount <= 1 &&
-            (trace.AnchorSpan < 0 || trace.AnchorSpan >= trace.Spans.Count))
-        {
-            unresolved++;
-            markers.Add(new Marker(new Point3d(anchor.X, anchor.Y, 0), label, 30,
-                $"{name} 梁宽待核：未能确定标注所在跨"));
+            string reason = trace == null ? "标注未提供可用跨数" :
+                $"标注 {label.SpanCount} 跨，图面可追踪 {trace.Spans.Count} 跨";
+            if (label.EndCode.Length > 0)
+                reason += $"，含 {label.EndCode} 端部标记，悬挑段未核定";
+            double width = anchor.Width / _unitsPerMillimeter;
+            string point = $"({anchor.X:0.##}, {anchor.Y:0.##})";
+            bool possibleOverride = false;
+            foreach (var entry in located)
+            {
+                if (entry.Key.Id.Length != 0) continue;
+                bool inAnchorSpan = trace != null && trace.AnchorSpan >= 0 &&
+                    SpanWidth.Owns(trace, trace.Spans[trace.AnchorSpan], entry.Value, scope.Edges, maxWidth);
+                if (inAnchorSpan || anchor.HasSameEdges(entry.Value) ||
+                    (entry.Value.Status != WidthStatus.Measured && LocalNearAnchorEdges(anchor, entry.Key, maxWidth)))
+                {
+                    possibleOverride = true;
+                    break;
+                }
+            }
+            rangeNotes.Add($"{name} 连续范围待核：{reason}。引线处实测 {width:0.##} mm" +
+                (possibleOverride ? "，有原位尺寸可能适用，宽度基准待确认。" : "，已做局部对照。") + $" {point}");
+            if (possibleOverride) unresolved++;
+            else CompareAtPoint(label, anchor, $"{name} 引线处", markers, ref passed, ref differences);
             return;
         }
         var spans = label.SpanCount <= 1
@@ -524,14 +498,15 @@ public sealed class BeamSectionCommands
                 foreach (var span in spans)
                     if (SpanWidth.Owns(trace, span, other.Value, scope.Edges, maxWidth))
                     {
+                        rangeNotes.Add($"{name} 连续范围待核：路径上另有 {other.Key.Id} {other.Key.Size} 集中标注，" +
+                            $"适用范围待确认。引线处实测 {anchor.Width / _unitsPerMillimeter:0.##} mm " +
+                            $"({anchor.X:0.##}, {anchor.Y:0.##})");
                         unresolved++;
-                        markers.Add(new Marker(new Point3d(anchor.X, anchor.Y, 0), label, 30,
-                            $"{name} 梁宽待核：连续路径上另有 {other.Key.Id} {other.Key.Size} 集中标注，适用范围或数值需确认"));
                         return;
                     }
         var locals = new List<LocalBeamWidth>();
         foreach (var entry in located)
-            if (entry.Key.Id.Length == 0) locals.Add(new LocalBeamWidth(entry.Value, entry.Key.Width, entry.Key));
+            if (entry.Key.Id.Length == 0) locals.Add(new LocalBeamWidth(entry.Value, entry.Key.Width));
         for (int i = 0; i < spans.Count; i++)
         {
             var span = spans[i];
@@ -546,17 +521,14 @@ public sealed class BeamSectionCommands
             var sample = span.Samples[span.Samples.Count / 2];
             point = new Point3d(sample.X, sample.Y, 0);
             var basis = SpanWidth.Resolve(trace, span, scope.Edges, locals, maxWidth, label.Width, out decimal expected);
-            if (basis == SpanWidthBasis.Local) covered++;
-            foreach (var local in locals)
-                if (local.Label != null && SpanWidth.Owns(trace, span, local.Position, scope.Edges, maxWidth))
-                    adoptedLocals.Add(local.Label);
             string issue = basis == SpanWidthBasis.Conflict
                 ? "同一跨有不同宽度的原位尺寸，局部适用范围需确认" : string.Empty;
             foreach (var entry in located)
                 if (entry.Key.Id.Length == 0 && entry.Value.Status != WidthStatus.Measured)
                 {
                     double dx = entry.Key.X - trace.X, dy = entry.Key.Y - trace.Y;
-                    if (span.Contains(dx * trace.U + dy * trace.V) &&
+                    if (Math.Abs(entry.Key.AxisX * trace.V - entry.Key.AxisY * trace.U) <= 0.087155743 &&
+                        span.Contains(dx * trace.U + dy * trace.V) &&
                         Math.Abs(trace.U * dy - trace.V * dx) <= maxWidth)
                         issue = "附近存在未定位的原位尺寸，覆盖范围需确认";
                 }
@@ -570,6 +542,13 @@ public sealed class BeamSectionCommands
                 markers.Add(new Marker(point, label, 30, $"{spanName} 梁宽待核：{issue}", true));
                 continue;
             }
+            if (basis == SpanWidthBasis.Local)
+            {
+                covered++;
+                foreach (var entry in located)
+                    if (entry.Key.Id.Length == 0 && SpanWidth.Owns(trace, span, entry.Value, scope.Edges, maxWidth))
+                        adoptedLocals.Add(entry.Key);
+            }
             double width = sample.Width / _unitsPerMillimeter;
             if (Math.Abs(width - (double)expected) <= _tolerance + 1e-8) passed++;
             else
@@ -582,10 +561,21 @@ public sealed class BeamSectionCommands
         }
         if (label.EndCode.Length > 0)
         {
-            unresolved++;
-            markers.Add(new Marker(new Point3d(anchor.X, anchor.Y, 0), label, 30,
-                $"{name} 梁宽待核：含 {label.EndCode} 端部标记，端部悬挑范围需另行确认"));
+            rangeNotes.Add($"{name} 连续范围待核：含 {label.EndCode} 端部标记，悬挑段未核定 " +
+                $"({anchor.X:0.##}, {anchor.Y:0.##})");
         }
+    }
+
+    private static bool LocalNearAnchorEdges(WidthResult anchor, SectionLabel local, double maxWidth)
+    {
+        if (anchor.First is not BeamEdge edge || anchor.Second is not BeamEdge other ||
+            Math.Abs(local.AxisX * edge.V - local.AxisY * edge.U) > 0.087155743)
+            return false;
+        double dx = local.X - edge.X, dy = local.Y - edge.Y;
+        double station = dx * edge.U + dy * edge.V;
+        double otherStation = (local.X - other.X) * other.U + (local.Y - other.Y) * other.V;
+        return station >= 0 && station <= edge.Length && otherStation >= 0 && otherStation <= other.Length &&
+            Math.Abs(edge.U * dy - edge.V * dx) <= Math.Min(maxWidth, 6 * local.TextHeight);
     }
 
     private static PromptDoubleResult ReadNumber(Editor editor, string prompt, double fallback, bool allowZero) =>

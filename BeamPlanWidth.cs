@@ -48,6 +48,9 @@ namespace CadDrawingNumber
             Second = second;
             Detail = detail;
         }
+
+        internal bool HasSameEdges(WidthResult other) => First != null && Second != null &&
+            (First == other.First && Second == other.Second || First == other.Second && Second == other.First);
     }
 
     internal static class PlanWidth
@@ -55,7 +58,8 @@ namespace CadDrawingNumber
         private const double ParallelSine = 0.001745328; // 0.1 degrees
         private const double PositionEpsilon = 0.001;
 
-        internal static WidthResult Check(IList<BeamEdge> edges, double x, double y, double searchDistance)
+        internal static WidthResult Check(IList<BeamEdge> edges, double x, double y, double searchDistance,
+            bool centerOnBeam = false)
         {
             var candidates = new List<BeamEdge>();
             foreach (var edge in edges)
@@ -70,7 +74,8 @@ namespace CadDrawingNumber
             }
 
             BeamEdge? foundDirection = null;
-            double foundWidth = 0; BeamEdge? first = null, second = null;
+            double foundWidth = 0, centerOffset = 0;
+            BeamEdge? first = null, second = null;
             foreach (var axis in candidates)
             {
                 double left = double.PositiveInfinity;
@@ -102,18 +107,23 @@ namespace CadDrawingNumber
                 {
                     foundDirection = axis;
                     foundWidth = width; first = leftEdge; second = rightEdge;
+                    centerOffset = (left - right) / 2;
                 }
                 else if (!Parallel(foundDirection, axis) || Math.Abs(width - foundWidth) > 0.01)
                     return new WidthResult(WidthStatus.Ambiguous);
             }
-            return foundDirection == null
-                ? new WidthResult(WidthStatus.NoPair)
-                : new WidthResult(WidthStatus.Measured, foundWidth, x, y, first, second);
+            if (foundDirection == null) return new WidthResult(WidthStatus.NoPair);
+            if (centerOnBeam)
+            {
+                x -= foundDirection.V * centerOffset;
+                y += foundDirection.U * centerOffset;
+            }
+            return new WidthResult(WidthStatus.Measured, foundWidth, x, y, first, second);
         }
 
 
-    // A nearby text label has no explicit anchor. Use its baseline and longitudinal
-    // projection; never use the annotated width to pick a beam.
+        // Probe in both normal directions at the annotation station. The
+        // annotated width never participates in choosing a pair of edges.
         internal static WidthResult Locate(IList<BeamEdge> edges, double x, double y,
             double ux, double uy, double maxWidth, double textHeight,
             double? reachOverride = null, double? angleTolerance = null)
@@ -192,6 +202,22 @@ namespace CadDrawingNumber
             return new WidthResult(WidthStatus.Ambiguous);
         return matches[0].Result;
     }
+
+        internal static WidthResult NearLeaderTip(IList<BeamEdge> edges, double x, double y,
+            double ux, double uy, double towardX, double towardY, double maxWidth, double reach)
+        {
+            var result = Locate(edges, x, y, ux, uy, maxWidth, reach, reach);
+            if (result.Status != WidthStatus.Measured) return result;
+
+            double dx = result.X - x, dy = result.Y - y;
+            double distance = Math.Sqrt(dx * dx + dy * dy);
+            double toEdge = distance - result.Width / 2;
+            // A point on a beam edge needs no extension. Across a gap the
+            // last segment must actually point toward the measured pair.
+            if (toEdge > PositionEpsilon && (towardX * dx + towardY * dy) * reach < toEdge * distance)
+                return new WidthResult(WidthStatus.NoPair);
+            return result;
+        }
 
     private sealed class LocatedPair
     {

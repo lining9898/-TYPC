@@ -23,6 +23,8 @@ namespace CadDrawingNumber
         internal double Y;
         internal double AnchorX;
         internal double AnchorY;
+        internal double AnchorDirectionX;
+        internal double AnchorDirectionY;
         internal double TextHeight;
         internal double AxisX = 1;
         internal double AxisY;

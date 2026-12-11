@@ -365,20 +365,25 @@ internal sealed class BeamReviewSelection
             if (leaderText == null)
                 return;
             Point3d? arrow = null;
+            Point3d? nextVertex = null;
             int arrowCount = 0;
             foreach (int group in leader.GetLeaderIndexes())
                 foreach (int line in leader.GetLeaderLineIndexes(group))
                 {
                     arrowCount++;
                     arrow = leader.GetFirstVertex(line);
+                    if (arrowCount == 1 && leader.VerticesCount(line) > 1)
+                        nextVertex = leader.GetVertex(line, 1);
                 }
             AddLabel(leaderText.Text, leader.TextLocation, leaderText.TextHeight, transform,
-                arrowCount == 1 ? arrow : null, leaderText.Rotation, explicitLeader: true);
+                arrowCount == 1 ? arrow : null, leaderText.Rotation, explicitLeader: true,
+                nextVertex: nextVertex);
         }
     }
 
     private void AddLabel(string content, Point3d point, double height, Matrix3d transform,
-        Point3d? localAnchor, double rotation, Entity? textEntity = null, bool explicitLeader = false)
+        Point3d? localAnchor, double rotation, Entity? textEntity = null, bool explicitLeader = false,
+        Point3d? nextVertex = null)
     {
         Point3d origin = point.TransformBy(transform);
         Point3d? anchor = localAnchor?.TransformBy(transform);
@@ -399,6 +404,13 @@ internal sealed class BeamReviewSelection
         }
         label.AnchorX = useAnchor ? anchor!.Value.X : double.NaN;
         label.AnchorY = useAnchor ? anchor!.Value.Y : double.NaN;
+        if (useAnchor && nextVertex.HasValue)
+        {
+            var tail = nextVertex.Value.TransformBy(transform);
+            var terminal = new BeamEdge(tail.X, tail.Y, label.AnchorX, label.AnchorY);
+            label.AnchorDirectionX = terminal.U;
+            label.AnchorDirectionY = terminal.V;
+        }
         if (textEntity?.Bounds is Extents3d bounds)
         {
             bounds.TransformBy(transform);

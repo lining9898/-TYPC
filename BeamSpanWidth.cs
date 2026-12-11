@@ -66,9 +66,8 @@ internal sealed class LocalBeamWidth
 {
     internal readonly WidthResult Position;
     internal readonly decimal Width;
-    internal readonly SectionLabel? Label;
-    internal LocalBeamWidth(WidthResult position, decimal width, SectionLabel? label = null)
-    { Position = position; Width = width; Label = label; }
+    internal LocalBeamWidth(WidthResult position, decimal width)
+    { Position = position; Width = width; }
 }
 
 internal enum SpanWidthBasis { Central, Local, Conflict }
@@ -123,8 +122,18 @@ internal static class SpanWidth
             double width = unique[i + 1] - unique[i];
             double before = i == 0 ? double.PositiveInfinity : unique[i] - unique[i - 1];
             double after = i + 2 == unique.Count ? double.PositiveInfinity : unique[i + 2] - unique[i + 1];
-            if (width <= maxWidth && width + gapTolerance < before && width + gapTolerance < after)
-                nodes.Add(new Interval(unique[i], unique[i + 1]));
+            if (width > maxWidth || width + gapTolerance >= before || width + gapTolerance >= after)
+                continue;
+            double low = unique[i], high = unique[i + 1];
+            double middle = (low + high) / 2;
+            var probe = PlanWidth.Check(aligned, trace.X + middle * trace.U, trace.Y + middle * trace.V, maxWidth);
+            // An ordinary crossing cannot split two uninterrupted longitudinal
+            // edges. A selected support outline still takes precedence.
+            if (probe.Status == WidthStatus.Measured &&
+                Covers(probe.First!, trace, low, high, gapTolerance) &&
+                Covers(probe.Second!, trace, low, high, gapTolerance))
+                continue;
+            nodes.Add(new Interval(low, high));
         }
         nodes.Sort((a, b) => a.Low.CompareTo(b.Low));
         var merged = new List<Interval>();
@@ -149,6 +158,13 @@ internal static class SpanWidth
         for (int i = first; i <= last; i++) trace.Spans.Add(all[i]);
         trace.AnchorSpan = anchorIndex - first;
         return trace;
+    }
+
+    private static bool Covers(BeamEdge edge, BeamSpanTrace trace, double low, double high, double tolerance)
+    {
+        double start = (edge.X - trace.X) * trace.U + (edge.Y - trace.Y) * trace.V;
+        double end = start + edge.Length * (edge.U * trace.U + edge.V * trace.V);
+        return Math.Min(start, end) < low - tolerance && Math.Max(start, end) > high + tolerance;
     }
 
     private static BeamSpan Measure(IList<BeamEdge> aligned, BeamSpanTrace trace,
@@ -185,7 +201,7 @@ internal static class SpanWidth
             if (Math.Abs(edge.U * trace.V - edge.V * trace.U) <= 0.001745328)
                 aligned.Add(edge);
         var probe = PlanWidth.Check(aligned, trace.X + station * trace.U, trace.Y + station * trace.V, maxWidth);
-        return probe.Status == WidthStatus.Measured && SameEdges(probe, local);
+        return probe.Status == WidthStatus.Measured && probe.HasSameEdges(local);
     }
 
     internal static SpanWidthBasis Resolve(BeamSpanTrace trace, BeamSpan span, IList<BeamEdge> edges,
@@ -203,7 +219,4 @@ internal static class SpanWidth
         return found ? SpanWidthBasis.Local : SpanWidthBasis.Central;
     }
 
-    private static bool SameEdges(WidthResult a, WidthResult b) =>
-        a.First != null && a.Second != null &&
-        (a.First == b.First && a.Second == b.Second || a.First == b.Second && a.Second == b.First);
 }
