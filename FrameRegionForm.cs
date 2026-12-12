@@ -9,12 +9,14 @@ internal sealed class FrameRegionForm : Form
 {
     private readonly TextBox[] values=new TextBox[5];
     private readonly string[] original;
+    private readonly Label hint=new Label{Text="只框选文字内容，未设置或未读到文字的字段保留原值。",ForeColor=TypcBlue.Muted};
+    internal readonly string[] Boxes={"","","","",""};
     internal readonly Func<PrintSheet,TitleLabel,bool>?[] Regions=new Func<PrintSheet,TitleLabel,bool>?[5];
     internal int Field {get;private set;}
 
     internal FrameRegionForm(PrintSheet sample,int count)
     {
-        original=new[]{sample.Subproject,sample.Title,sample.Number,sample.TitlePaper,sample.DrawingScale};
+        original=new[]{sample.Subproject,sample.Title,sample.Number,sample.TitlePaper.Length==0?sample.Paper:sample.TitlePaper,sample.EffectiveScale};
         Text="设置图名、图号及比例";
         ClientSize=new Size(620,372);
         FormBorderStyle=FormBorderStyle.FixedDialog;StartPosition=FormStartPosition.CenterParent;
@@ -37,17 +39,30 @@ internal sealed class FrameRegionForm : Form
             Put(values[i],99,y+3,315);
             Button("框选区域",426,y,100).Click+=(_,__)=>{Field=row;DialogResult=DialogResult.Retry;};
             Button("撤回",534,y,66).Click+=(_,__)=>{
-                Regions[row]=null;values[row].Text=original[row];values[row].BackColor=Color.White;
+                Boxes[row]="";Regions[row]=null;values[row].Text=original[row];values[row].BackColor=Color.White;
             };
         }
-        Put(new Label{Text="只框选文字内容，其他同类图纸将分别读取对应位置。未设置或未读到文字的字段保留原值。",ForeColor=TypcBlue.Muted},20,275,580,38);
+        Put(hint,20,275,580,38);
         var skip=Button("本次不设置",369,324,116);skip.DialogResult=DialogResult.Cancel;CancelButton=skip;
         var ok=Button("确认同步",494,324,106);ok.DialogResult=DialogResult.OK;
         ok.BackColor=TypcBlue.Accent;ok.ForeColor=Color.White;
     }
 
-    internal void SetRegion(Func<PrintSheet,TitleLabel,bool> region,string preview)
+    internal void Restore(PlotMemory memory,PrintSheet sample,Func<Func<PrintSheet,TitleLabel,bool>,string> read)
     {
+        for(int i=0;i<Boxes.Length;i++)
+        {
+            var region=memory.Region(sample,i,out string encoded);
+            if(region==null)continue;
+            Field=i;
+            SetRegion(region,read(region),encoded);
+            hint.Text="已恢复上次框选位置，显示的是当前样框读取结果。请核对后确认同步。";
+        }
+    }
+
+    internal void SetRegion(Func<PrintSheet,TitleLabel,bool> region,string preview,string encoded="")
+    {
+        Boxes[Field]=encoded;
         Regions[Field]=region;
         values[Field].Text=preview.Length>0?preview:"未读到文字，请重新框选";
         values[Field].BackColor=preview.Length>0?TypcBlue.Tint:Color.LemonChiffon;

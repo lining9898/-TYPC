@@ -10,6 +10,8 @@ namespace CadDrawingNumber;
 
 internal sealed class BatchPlotForm : Form
 {
+    private readonly PlotMemory memory;
+    private readonly string defaultPrefix;
     internal readonly TitleRules Rules=new TitleRules();
     internal string[] LayerNames=new string[0];
     private readonly ComboBox mode=new ComboBox(), device=new ComboBox(), media=new ComboBox(),
@@ -58,8 +60,11 @@ internal sealed class BatchPlotForm : Form
         return names.FirstOrDefault(n=>n.IndexOf("full_bleed_A0_",StringComparison.OrdinalIgnoreCase)>=0)??"";
     }
     internal BatchPlotForm(List<PrintSheet> sheets,string[] devices,string[] styles,
-        Func<string,string[]> papers,string directory,string name,bool onlyIndex=false)
+        Func<string,string[]> papers,string directory,string name,bool onlyIndex=false,PlotMemory? preferences=null)
     {
+        memory=preferences??new PlotMemory();
+        defaultPrefix=name;
+        memory.ReadRules(Rules);
         source=sheets;getMedia=papers;printOrder=PrintSheet.Sort(source,0);
         Text=ModernToolPanel.TitleText+"   |   批量打印";
         ClientSize=new Size(788,598);FormBorderStyle=FormBorderStyle.FixedDialog;
@@ -97,9 +102,9 @@ internal sealed class BatchPlotForm : Form
         };
         list.View=View.Details;list.CheckBoxes=true;list.FullRowSelect=true;list.GridLines=false;
         list.LabelEdit=false;list.MultiSelect=false;list.HideSelection=false;
-        list.Columns.Add("顺序",60);list.Columns.Add("图号",92);list.Columns.Add("图名",143);
-        list.Columns.Add("图纸比例",78);list.Columns.Add("图幅",85);list.Columns.Add("纸张 (mm)",104);
-        list.Columns.Add("输出文件名",175);list.Columns.Add("子项",102);list.Columns.Add("图签图幅",90);list.Columns.Add("来源",128);list.Columns.Add("图框宽 × 高",128);list.Columns.Add("左下角坐标",140);
+        list.Columns.Add("顺序",57);list.Columns.Add("图号",76);list.Columns.Add("图名",116);
+        list.Columns.Add("图纸比例",72);list.Columns.Add("图幅",72);list.Columns.Add("纸张 (mm)",92);
+        list.Columns.Add("名义出图比例",94);list.Columns.Add("输出文件名",148);list.Columns.Add("子项",102);list.Columns.Add("图签图幅",90);list.Columns.Add("来源",128);list.Columns.Add("图框宽 × 高",128);list.Columns.Add("左下角坐标",140);
         Put(list,20,96,748,195);
         Shown+=(_,__)=>UpdateCount();
         list.ItemChecked+=(_,e)=>{
@@ -124,7 +129,10 @@ internal sealed class BatchPlotForm : Form
         Btn("打印设置",258,299,86,()=>{
             if(Pages.Length==0){MessageBox.Show(this,"请先勾选同版式的图框。");return;}
             using var settings=new TitleOptionsForm(Rules,LayerNames);
-            if(settings.ShowDialog(this)==DialogResult.OK)DialogResult=DialogResult.Retry;
+            if(settings.ShowDialog(this)==DialogResult.OK){
+                memory.StoreRules(Rules);memory.Save();
+                DialogResult=DialogResult.Retry;
+            }
         });
         Btn("置顶",360,299,55,()=>Shift(int.MinValue));
         Btn("上移",419,299,55,()=>Shift(-1));
@@ -153,7 +161,7 @@ internal sealed class BatchPlotForm : Form
             if(Pages.Length==0){MessageBox.Show(this,"请先勾选需要处理的图框。");return;}
             DialogResult=DialogResult.Ignore;
         });
-        Put(new Label{Text="右键图纸设置图名图号，仅同步勾选的同类图框。红色文件名表示重名。",ForeColor=TypcBlue.Muted},145,508,620,26);
+        Put(new Label{Text="右键设置图名图号。* 为推定图幅，双击可改。红色文件名表示重名。",ForeColor=TypcBlue.Muted},145,508,620,26);
         Put(index,20,544,320,31);
         Btn("生成目录",316,544,101,()=>{mode.SelectedIndex=3;Confirm();});
         var preview=Btn("打印预览",425,544,105,()=>{
@@ -207,7 +215,33 @@ internal sealed class BatchPlotForm : Form
                 .OrderByDescending(d=>d.Equals("DWG To PDF.pc3",StringComparison.OrdinalIgnoreCase)).ToArray());
             if(device.Items.Count>0)device.SelectedIndex=0;
         };
-        mode.SelectedIndex=onlyIndex?3:0;SwitchList(onlyIndex);
+        mode.SelectedIndex=onlyIndex?3:memory.Num("output",0,0,2);
+        if(!onlyIndex)
+        {
+            int savedDevice=device.FindStringExact(memory.Get("device"));
+            if(savedDevice>=0)
+            {
+                device.SelectedIndex=savedDevice;
+                int savedPaper=media.FindStringExact(memory.Get("paper"));
+                if(savedPaper>=0)media.SelectedIndex=savedPaper;
+            }
+            else if(Mode==2)device.SelectedIndex=-1;
+            int savedStyle=style.FindStringExact(memory.Get("style"));
+            if(savedStyle>=0)style.SelectedIndex=savedStyle;
+            index.Checked=memory.Get("makeIndex")=="1";
+        }
+        if(Directory.Exists(memory.Get("folder")))folder.Text=memory.Get("folder");
+        if(memory.Get("prefix").Length>0)prefix.Text=memory.Get("prefix");
+        string pattern=memory.Get("template",template.Text);
+        int position=template.FindStringExact(pattern);
+        template.SelectedIndex=position<0?template.Items.Add(pattern):position;
+        firstNumber.Value=memory.Num("first",1,1,99999);
+        printDirection=memory.Num("sort",0,0,5);
+        printOrder=PrintSheet.Sort(source,printDirection);
+        indexDirection=memory.Num("indexSort",-1,0,5);
+        if(indexDirection>=0)indexOrder=PrintSheet.Sort(source,indexDirection);
+        media.SelectedIndexChanged+=(_,__)=>{if(!filling&&media.SelectedIndex>=0)RefreshList();};
+        SwitchList(onlyIndex);
     }
 
     private void EditTitle()
@@ -220,10 +254,11 @@ internal sealed class BatchPlotForm : Form
         var number=new TextBox{Text=page.Number,Left=70,Top=18,Width=340};
         var title=new TextBox{Text=page.Title,Left=70,Top=58,Width=340};
         var scale=new TextBox{Text=page.DrawingScale,Left=70,Top=98,Width=340};
+        if(scale.Text.Length==0)box.Text="图纸比例留空时自动换算  "+page.FrameScale;
         var size=new ComboBox{Left=70,Top=138,Width=340,DropDownStyle=ComboBoxStyle.DropDownList};
-        size.Items.Add("待核");
+        size.Items.Add("自动识别");
         foreach(var candidate in page.Candidates)size.Items.Add($"{candidate.Label}   {candidate.Short} × {candidate.Long} mm");
-        size.SelectedIndex=page.Format==null?0:Array.IndexOf(page.Candidates,page.Format)+1;
+        size.SelectedIndex=page.Format==null||page.NeedsChoice?0:Array.IndexOf(page.Candidates,page.Format)+1;
         size.Enabled=page.Candidates.Length>1;
         box.Controls.Add(new Label{Text="图幅",Top=140,Left=16,Width=48});
         box.Controls.Add(size);
@@ -232,7 +267,7 @@ internal sealed class BatchPlotForm : Form
             new Label{Text="图名",Top=60,Left=16,Width=48},title,new Label{Text="比例",Top=100,Left=16,Width=48},scale,save});
         box.AcceptButton=save;
         if(box.ShowDialog(this)!=DialogResult.OK)return;
-        if(size.SelectedIndex>0)page.Format=page.Candidates[size.SelectedIndex-1];
+        if(size.Enabled)page.Format=size.SelectedIndex>0?page.Candidates[size.SelectedIndex-1]:null;
         item.SubItems[1].Text=page.Number=number.Text.Trim();
         item.SubItems[2].Text=page.Title=title.Text.Trim();
         item.SubItems[3].Text=page.DrawingScale=scale.Text.Trim();
@@ -292,12 +327,13 @@ internal sealed class BatchPlotForm : Form
     {
         if(printDirection==5)printOrder=PrintSheet.Sort(source,5);
         if(indexOrder!=null&&indexDirection==5)indexOrder=PrintSheet.Sort(source,5);
+        PrintSheet.DetectFormats(source);
         list.BeginUpdate();filling=true;
         try
         {
             list.Items.Clear();
             foreach(var s in VisibleRows(editingIndex?indexOrder??printOrder:printOrder))
-                list.Items.Add(new ListViewItem(new[]{"",s.Number,s.Title,s.DrawingScale,s.NeedsChoice?"双击选幅":s.Paper.Split(' ')[0],s.Dimensions,"",s.Subproject,s.TitlePaper,s.Name,
+                list.Items.Add(new ListViewItem(new[]{"",s.Number,s.Title,s.EffectiveScale,s.Paper.Split(' ')[0]+(s.NeedsChoice?" *":""),s.Dimensions,s.OutputScale(Mode==3||Media==Auto?"":Media),"",s.Subproject,s.TitlePaper,s.Name,
                     $"{s.Width:0.#} × {s.Height:0.#}",$"{s.Left:0}, {s.Bottom:0}"})
                     {Tag=s,Checked=s.Selected});
         }
@@ -322,10 +358,10 @@ internal sealed class BatchPlotForm : Form
         {
             var page=(PrintSheet)item.Tag;
             string value=page.Selected?(StartNumber+n++).ToString("00"):"—";
-            item.SubItems[6].Text=positions.TryGetValue(page,out int pos)?
+            item.SubItems[7].Text=positions.TryGetValue(page,out int pos)?
                 (Mode==0?FileFor(page,pos):Mode==1?Prefix+".pdf":""):"";
             item.UseItemStyleForSubItems=false;
-            var filename=item.SubItems[6];
+            var filename=item.SubItems[7];
             bool clash=duplicates.Contains(filename.Text);
             filename.BackColor=clash?Color.FromArgb(255,221,221):Color.White;
             filename.ForeColor=clash?Color.DarkRed:TypcBlue.Ink;
@@ -334,10 +370,25 @@ internal sealed class BatchPlotForm : Form
         filling=false;
         summary.Text=$"已选 {n} / {list.Items.Count} 张";
     }
+    private void Remember()
+    {
+        if(Mode!=3)
+        {
+            memory.Set("output",Mode);memory.Set("device",Device);
+            memory.Set("paper",Media);memory.Set("style",Style);
+            memory.Set("makeIndex",MakeIndex?1:0);
+        }
+        memory.Set("folder",Folder);memory.Set("prefix",Prefix==defaultPrefix?"":Prefix);
+        memory.Set("template",template.Text);memory.Set("first",StartNumber);
+        memory.Set("sort",printDirection==4?0:printDirection);
+        memory.Set("indexSort",indexOrder==null||indexDirection==4?-1:indexDirection);
+        memory.StoreRules(Rules);
+        if(!memory.Save())MessageBox.Show(this,"无法保存本机配置，本次输出仍可继续。");
+    }
+
     private void Confirm()
     {
         string error=Pages.Length==0?"请勾选图纸。":
-            Pages.Any(s=>s.NeedsChoice)?"同一外框匹配多个图幅，请双击标有“双击选幅”的行核对。":
             Mode!=3&&(Device.Length==0||Media.Length==0)?"请选择可用设备和纸张。":
             Mode!=3&&Pages.Any(s=>PaperFor(s).Length==0)?"设备没有匹配纸张或图框未识别，请检查对应行、换设备或手选纸张。":
             (Mode!=2||MakeIndex)&&(!Directory.Exists(Folder)||!PrintSheet.ValidPrefix(Prefix))?"请检查输出目录和文件前缀。":"";
@@ -345,6 +396,7 @@ internal sealed class BatchPlotForm : Form
             error="输出文件名重复，请在文件命名中加入 [序号]。";
         if(error.Length!=0){MessageBox.Show(this,error,"批量打印");return;}
         if(Mode==2 && MessageBox.Show(this,$"确认将 {Pages.Length} 张图纸发送到 {Device}？","确认打印",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+        Remember();
         DialogResult=DialogResult.OK;
     }
 }

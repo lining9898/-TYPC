@@ -86,6 +86,24 @@ internal static class TypcMenuChecks
         Test(!regular.SameFrame(new PrintSheet("A1",0,0,594,841)),"exclude rotated");
         Test(!regular.SameFrame(new PrintSheet("other",0,0,841,594)),"exclude other frame");
         Test(!new PrintSheet("矩形 · 01",0,0,841,594).SameFrame(new PrintSheet("矩形 · 01",0,0,1682,1188)),"same layer rectangle size check");
+        Test(extended.Paper=="A1+1/4"&&extended.FrameScale=="1:100","automatic extended size and scale");
+        Test(extended.IndexRow(1)[3]=="1:100"&&extended.NamedPdf("[比例]","",1)=="1_100.pdf","calculated scale output");
+        Test(extended.OutputScale("ISO_A3_(420.00_x_297.00_MM)")=="1:250.24","fit by limiting edge");
+        var ambiguous=new PrintSheet("同名",0,0,84100,29700);
+        PrintSheet.DetectFormats(new[]{ambiguous,extended});
+        Test(ambiguous.Paper=="A3+1"&&ambiguous.NeedsChoice,"batch scale estimate");
+        ambiguous.DrawingScale="1：50";
+        PrintSheet.DetectFormats(new[]{ambiguous});
+        Test(ambiguous.Paper=="A1+1"&&!ambiguous.NeedsChoice,"explicit scale resolves tie");
+        ambiguous.TitlePaper="A3+1";
+        PrintSheet.DetectFormats(new[]{ambiguous});
+        Test(ambiguous.Paper=="A3+1"&&ambiguous.FrameScale=="1:100"&&ambiguous.EffectiveScale=="1：50","preserve title scale");
+        var settings=new PlotMemory(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+        settings.StoreRegions(regular,new[]{PlotMemory.Box(regular,780,20,800,40)});
+        var enlarged=new PrintSheet("A1",0,0,84100,59400);
+        var saved=settings.Region(enlarged,0,out _);
+        Test(saved!=null&&saved(enlarged,new TitleLabel(79100,3000,"当前","0","",0)),"remember geometry across scale");
+        Test(settings.Region(extended,0,out _)==null,"different frames never reuse regions");
         return n;
     }
 }

@@ -147,7 +147,7 @@ public sealed class BatchPlotCommands
         {
             if(id.ObjectClass.Name!="AcDbBlockReference" && id.ObjectClass.Name!="AcDbPolyline")continue;
             if(!(tr.GetObject(id,OpenMode.ForRead) is Entity e)||e.OwnerId!=db.CurrentSpaceId||!e.Visible)continue;
-            string label,no="",title="",scale="";
+            string label,no="",title="",scale="",paperTag="";
             if(e is BlockReference block)
             {
                 label="块 · "+BlockNameSupport.GetEffectiveName(block,tr);
@@ -158,6 +158,7 @@ public sealed class BatchPlotCommands
                     if(!(tr.GetObject(att,OpenMode.ForRead) is AttributeReference a))continue;
                     string tag=a.Tag.ToUpperInvariant().Replace("_","").Replace("-","").Replace(" ","");
                     if(tag=="图号"||tag=="图纸编号"||tag=="DWGNO"||tag=="SHEETNO")no=a.TextString.Trim();
+                    if(tag=="图幅"||tag=="图纸幅面"||tag=="图纸规格"||tag=="图签图幅"||tag=="SIZE"||tag=="PAPERSIZE")paperTag=a.TextString.Trim();
                     if(tag=="比例"||tag=="图纸比例"||tag=="SCALE"||tag=="DWGSCALE")scale=a.TextString.Trim();
                     if(tag=="图名"||tag=="图纸名称"||tag=="DWGNAME"||tag=="TITLE")title=a.TextString.Trim();
                 }
@@ -170,7 +171,7 @@ public sealed class BatchPlotCommands
             var a1=box.MinPoint;var b=box.MaxPoint;
             if(b.X-a1.X>1e-6&&b.Y-a1.Y>1e-6)
             {
-                var sheet=new PrintSheet(label,a1.X,a1.Y,b.X,b.Y){Number=no,Title=title,DrawingScale=scale,Handle=id.Handle.Value};
+                var sheet=new PrintSheet(label,a1.X,a1.Y,b.X,b.Y){Number=no,Title=title,DrawingScale=scale,TitlePaper=paperTag,Handle=id.Handle.Value};
                 if(e is BlockReference br)
                     sheet.Orientation=$"{Math.Round(br.Rotation,5)}:{Math.Sign(br.ScaleFactors.X)}:{Math.Sign(br.ScaleFactors.Y)}";
                 sheets.Add(sheet);
@@ -281,6 +282,8 @@ public sealed class BatchPlotCommands
         string Read(PrintSheet page,Func<PrintSheet,TitleLabel,bool> region)=>
             string.Join(" ",labels[page].Where(t=>region(page,t)).OrderByDescending(t=>t.Y)
                 .ThenBy(t=>t.X).Select(t=>t.Text).Distinct());
+        var memory=new PlotMemory(name:"regions");
+        form.Restore(memory,sample,region=>Read(sample,region));
         while(true)
         {
             form.DialogResult=System.Windows.Forms.DialogResult.None;
@@ -297,8 +300,10 @@ public sealed class BatchPlotCommands
             if(x1<sample.Left||x2>sample.Right||y1<sample.Bottom||y2>sample.Top||x1==x2||y1==y2)
             {ed.WriteMessage("\n请在高亮样框内框选文字。");continue;}
             var region=TitleRules.Region(sample,x1,y1,x2,y2);
-            form.SetRegion(region,Read(sample,region));
+            form.SetRegion(region,Read(sample,region),PlotMemory.Box(sample,x1,y1,x2,y2));
         }
+        memory.StoreRegions(sample,form.Boxes);
+        if(!memory.Save())ed.WriteMessage("\n本次图签位置未能保存。");
         foreach(var page in pages)
         {
             for(int i=0;i<fields.Length;i++)

@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\BatchPlotPlan.cs" />
+    <Compile Include="..\PlotMemory.cs" />
     <Compile Include="..\TitleRules.cs" />
     <Compile Include="..\DrawingIndex.cs" />
     <Compile Include="..\TypcToolCatalog.cs" Link="TypcToolCatalog.cs" />

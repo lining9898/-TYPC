@@ -10,7 +10,7 @@ internal sealed class PrintSheet
     internal readonly string Name;
     internal readonly double Left, Bottom, Right, Top;
     internal string Number="", Title="", DrawingScale="", Subproject="", TitlePaper="";
-    internal long Handle;
+    internal long Handle {get;set;}
     internal string Orientation="";
     internal bool SameFrame(PrintSheet other)
     {
@@ -21,13 +21,43 @@ internal sealed class PrintSheet
             Math.Abs(Width*other.Height/(Height*other.Width)-1)<0.005;
     }
     internal readonly SheetFormat[] Candidates;
-    internal SheetFormat? Format;
-    internal bool NeedsChoice=>Candidates.Length>1&&Format==null;
+    private SheetFormat? automatic,manual;
+    internal SheetFormat? Format {get=>manual??automatic;set=>manual=value;}
+    internal bool Inferred {get;private set;}
+    internal bool NeedsChoice=>Candidates.Length>1 && manual==null && Inferred;
+    internal string EffectiveScale=>string.IsNullOrWhiteSpace(DrawingScale)?FrameScale:DrawingScale;
+    internal string FrameScale=>Format==null?"":"1:"+Denominator(Format);
+    private int Denominator(SheetFormat f)=>SheetFormat.NearestScale(Width,Height,f);
+
+    internal string OutputScale(string medium)
+    {
+        if(medium.Length==0)return FrameScale;
+        if(!SheetFormat.MediaSize(medium,out double a,out double b))return "待核";
+        double ratio=Math.Max(Math.Max(Width,Height)/Math.Max(a,b),Math.Min(Width,Height)/Math.Min(a,b));
+        return "1:"+ratio.ToString("0.##",System.Globalization.CultureInfo.InvariantCulture);
+    }
+    internal static void DetectFormats(IEnumerable<PrintSheet> sheets)
+    {
+        var rows=sheets.ToArray();
+        foreach(var s in rows.Where(s=>s.Candidates.Length>1))
+        {
+            string paper=s.TitlePaper.ToUpperInvariant().Replace(" ","").Replace("＋","+");
+            var scale=System.Text.RegularExpressions.Regex.Match(s.DrawingScale,@"^\s*1\s*[:：∶/]\s*(\d+)\s*$");
+            int.TryParse(scale.Groups[1].Value,out int denominator);
+            s.automatic=s.Candidates.FirstOrDefault(f=>f.Label==paper)??
+                s.Candidates.FirstOrDefault(f=>s.Denominator(f)==denominator);
+            s.Inferred=s.automatic==null;
+        }
+        var counts=rows.Where(s=>s.Format!=null).GroupBy(s=>s.Denominator(s.Format!)).ToDictionary(g=>g.Key,g=>g.Count());
+        foreach(var s in rows.Where(s=>s.NeedsChoice))
+            s.automatic=s.Candidates.OrderByDescending(f=>counts.TryGetValue(s.Denominator(f),out int n)?n:0)
+                .ThenBy(f=>Math.Abs(Math.Log(s.Denominator(f)/100.0))).First();
+    }
     internal string Paper=>Format?.Label??"";
     internal string Dimensions=>Format==null?"待核":Width>=Height?
         $"{Format.Long}×{Format.Short}":$"{Format.Short}×{Format.Long}";
     internal string Caption=>string.Join("-",new[]{Number,Title}.Where(x=>x.Length>0));
-    internal string[] IndexRow(int page)=>new[]{page.ToString(),Number,Title,DrawingScale,Paper.Length>0?Paper:"非标 / 待核"};
+    internal string[] IndexRow(int page)=>new[]{page.ToString(),Number,Title,EffectiveScale,Paper.Length>0?Paper:"非标 / 待核"};
     internal bool Selected = true;
     internal double Width => Right - Left;
     internal double Height => Top - Bottom;
@@ -35,7 +65,8 @@ internal sealed class PrintSheet
     {
         Name=name; Left=left; Bottom=bottom; Right=right; Top=top;
         Candidates=SheetFormat.Matches(Width,Height);
-        Format=Candidates.Length==1?Candidates[0]:null;
+        automatic=Candidates.Length==1?Candidates[0]:null;
+        if(Candidates.Length>1)DetectFormats(new[]{this});
     }
 
     internal static List<PrintSheet> InWindow(IEnumerable<PrintSheet> sheets,
@@ -69,7 +100,7 @@ internal sealed class PrintSheet
         string stem=System.Text.RegularExpressions.Regex.Replace(template,@"\[(图号|图名|序号|前缀|图幅|比例|子项|图签图幅)\]",m=>m.Groups[1].Value switch
         {
             "子项"=>Subproject,"图签图幅"=>TitlePaper,
-            "图号"=>Number,"图名"=>Title,"前缀"=>prefix,"图幅"=>Paper,"比例"=>DrawingScale,
+            "图号"=>Number,"图名"=>Title,"前缀"=>prefix,"图幅"=>Paper,"比例"=>EffectiveScale,
             _=>page.ToString("00")
         });
         stem=SafeTitle(stem).Trim('_','-',' ');
@@ -175,16 +206,27 @@ internal sealed class SheetFormat
         }
         return best.ToArray();
     }
+    internal static int NearestScale(double width,double height,SheetFormat format)
+    {
+        double ratio=Math.Max(width,height)/format.Long;
+        return Scales.OrderBy(n=>Math.Abs(n-ratio)).First();
+    }
+    internal static bool MediaSize(string name,out double a,out double b)
+    {
+        var m=System.Text.RegularExpressions.Regex.Match(name,
+            @"(?<![\d.])(\d{3,4}(?:\.\d+)?)\s*_?[xX×*]_?\s*(\d{3,4}(?:\.\d+)?)(?![\d.])");
+        a=b=0;
+        if(!m.Success)return false;
+        a=double.Parse(m.Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture);
+        b=double.Parse(m.Groups[2].Value,System.Globalization.CultureInfo.InvariantCulture);
+        return a>0&&b>0;
+    }
     internal string Match(IEnumerable<string> names)
     {
         string fallback="";
         foreach(var name in names)
         {
-            var m=System.Text.RegularExpressions.Regex.Match(name,
-                @"(?<![\d.])(\d{3,4}(?:\.\d+)?)\s*_?[xX×*]_?\s*(\d{3,4}(?:\.\d+)?)(?![\d.])");
-            if(!m.Success)continue;
-            double a=double.Parse(m.Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture);
-            double b=double.Parse(m.Groups[2].Value,System.Globalization.CultureInfo.InvariantCulture);
+            if(!MediaSize(name,out double a,out double b))continue;
             if(Math.Abs(Math.Min(a,b)-Short)>0.5 || Math.Abs(Math.Max(a,b)-Long)>0.5)continue;
             if(name.IndexOf("full_bleed",StringComparison.OrdinalIgnoreCase)>=0)return name;
             if(fallback.Length==0)fallback=name;
