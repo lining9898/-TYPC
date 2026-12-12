@@ -18,7 +18,7 @@ internal sealed class TypcHomePanel : UserControl
     private readonly FlowLayoutPanel _cards = new FlowLayoutPanel();
     private readonly ToolTip _tip = new ToolTip();
     private string _area = "";
-    private bool _allFavorites, _resetting;
+    private bool _allFavorites, _resetting, _widthMenu, _prompt;
 
     internal Label Header { get; }
     internal int ContentHeight { get; private set; }
@@ -68,11 +68,11 @@ internal sealed class TypcHomePanel : UserControl
         _search.AccessibleName="搜索工具或命令";
         _search.Enter+=(_,__)=>{if(_search.ForeColor==TypcBlue.Muted){_resetting=true;_search.Clear();_search.ForeColor=TypcBlue.Ink;_resetting=false;}};
         _search.Leave+=(_,__)=>{if(_search.TextLength==0)SetSearchHint();};
-        _search.TextChanged+=(_,__)=>{if(!_resetting)Reload();};
+        _search.TextChanged+=(_,__)=>{if(!_resetting){_widthMenu=false;Reload();}};
         _search.KeyDown+=(_,e)=>{
             var matches=TypcToolCatalog.Search(Query());
-            if(e.KeyCode==Keys.Enter && matches.Length==1){e.SuppressKeyPress=true;ModernToolPanel.RunCad(matches[0]);}
-            if(e.KeyCode==Keys.Escape){e.SuppressKeyPress=true;SetSearchHint();Reload();}
+            if(e.KeyCode==Keys.Enter && matches.Length==1){e.SuppressKeyPress=true;OpenTool(matches[0]);}
+            if(e.KeyCode==Keys.Escape){e.SuppressKeyPress=true;_widthMenu=false;SetSearchHint();Reload();}
         };
         var searchShell=new Panel{Dock=DockStyle.Fill,Margin=new Padding(0,0,0,4),
             Padding=new Padding(25,6,7,3),BackColor=TypcBlue.Tint};
@@ -87,11 +87,16 @@ internal sealed class TypcHomePanel : UserControl
         var titleRow=new Panel{Dock=DockStyle.Fill,Margin=Padding.Empty};
         _title.Dock=DockStyle.Left;_title.AutoSize=false;_title.Width=115;_title.Font=new Font(Font,FontStyle.Bold);_title.TextAlign=ContentAlignment.MiddleLeft;
         _manage.Dock=DockStyle.Right;_manage.Width=75;_manage.LinkColor=TypcBlue.Accent;_manage.TextAlign=ContentAlignment.MiddleRight;_manage.Text="管理常用";
-        _manage.LinkClicked+=(_,__)=>{_allFavorites=!_allFavorites;Reload();};
+        _manage.LinkClicked+=(_,__)=>{
+            if(_widthMenu)_widthMenu=false;
+            else if(_groups.SelectedIndex>0){_groups.SelectedIndex=0;return;}
+            else _allFavorites=!_allFavorites;
+            Reload();
+        };
         titleRow.Controls.Add(_title);titleRow.Controls.Add(_manage);_content.Controls.Add(titleRow,0,1);
         _groups.Dock=DockStyle.Top;_groups.Margin=new Padding(0,1,0,5);_groups.DropDownStyle=ComboBoxStyle.DropDownList;
         _groups.AccessibleName="二级工具分组";
-        _groups.SelectedIndexChanged+=(_,__)=>{if(!_resetting)Reload();};
+        _groups.SelectedIndexChanged+=(_,__)=>{if(!_resetting){_widthMenu=false;Reload();}};
         _content.Controls.Add(_groups,0,2);
         _cards.Dock=DockStyle.Fill;_cards.AutoScroll=true;_cards.WrapContents=true;
         _cards.Padding=Padding.Empty;_cards.Margin=Padding.Empty;_cards.SizeChanged+=(_,__)=>ResizeCards();
@@ -115,7 +120,7 @@ internal sealed class TypcHomePanel : UserControl
     }
     private void ShowArea(string area)
     {
-        _area=area;_allFavorites=false;SetSearchHint();
+        _area=area;_widthMenu=false;_allFavorites=false;SetSearchHint();
         _resetting=true;_groups.Items.Clear();
         if(area.Length>0)_groups.Items.Add("全部分组");
         foreach(string group in TypcToolCatalog.Groups(area))_groups.Items.Add(group);
@@ -125,28 +130,108 @@ internal sealed class TypcHomePanel : UserControl
         Reload();
     }
 
-    private void Reload()
+    internal void OpenWidthMenu()
     {
-        string q=Query().Trim();
-        bool hasGroup=q.Length==0&&_area.Length>0;
-        _content.RowStyles[2].Height=hasGroup?33:0;
-        _groups.Visible=hasGroup;
-        _manage.Visible=q.Length==0&&_area.Length==0;
-        _manage.Text=_allFavorites?"完成":"管理常用";
-        _title.Text=q.Length>0?"搜索结果":_area.Length>0?_area:"常用工具";
-        TypcTool[] chosen=q.Length>0?TypcToolCatalog.Search(q):_area.Length==0
-            ?( _allFavorites?TypcToolCatalog.All:TypcToolCatalog.All.Where(x=>ModernToolPanel.IsFavorite(x.Code)).OrderBy(x=>TypcToolCatalog.FavoriteOrder(x.Code)).ToArray() )
-            :TypcToolCatalog.All.Where(x=>x.Area==_area && (_groups.SelectedIndex==0 || x.Group==(_groups.SelectedItem as string))).ToArray();
+        if(_prompt)return;
+        if(_allFavorites)ShowArea("图纸校审");
+        _widthMenu=true;
+        Reload();
+    }
+
+    private void OpenTool(TypcTool tool)
+    {
+        if(tool.Code=="LJJSDB"&&!_widthMenu)OpenWidthMenu();
+        else ModernToolPanel.RunCad(tool);
+    }
+
+    internal bool ShowOptions(string step,string[] labels,Func<int,bool> choose)
+    {
+        if(_prompt || IsDisposed)return false;
+        _prompt=true;
+        _nav.Enabled=false;
+        _search.Enabled=false;
+        _groups.Visible=_manage.Visible=false;
+        _content.RowStyles[2].Height=0;
+        _title.Width=270;
+        _title.Text=step;
+        _title.AutoEllipsis=true;
+        _tip.SetToolTip(_title,step);
+        _status.Text="点击选择或在 CAD 命令行输入   ·   Esc 取消";
         _cards.SuspendLayout();
         try
         {
             while(_cards.Controls.Count>0)_cards.Controls[0].Dispose();
+            for(int i=0;i<labels.Length;i++)
+            {
+                int index=i;
+                var option=new TypcGlyphButton(labels[i],"command",false)
+                    {Height=43,Margin=new Padding(0,0,6,6)};
+                _tip.SetToolTip(option,labels[i]);
+                option.Click+=(_,__)=>{
+                    if(!_prompt || option.IsDisposed || !_cards.Enabled)return;
+                    _cards.Enabled=false;
+                    if(!choose(index) && !IsDisposed)_cards.Enabled=true;
+                };
+                _cards.Controls.Add(option);
+            }
+            ResizeCards();
+        }
+        finally {_cards.ResumeLayout();}
+        ContentHeight=45+31+33+36+Math.Min(6,(labels.Length+1)/2)*49+17;
+        ContentHeightChanged?.Invoke(this,EventArgs.Empty);
+        return true;
+    }
+
+    internal void EndOptions()
+    {
+        if(!_prompt || IsDisposed)return;
+        _prompt=false;
+        _nav.Enabled=_search.Enabled=_cards.Enabled=true;
+        _title.Width=115;
+        _tip.SetToolTip(_title,null);
+        _status.Text="点击运行命令　·　右键设置常用";
+        Reload();
+    }
+
+    private void Reload()
+    {
+        if(_prompt)return;
+        string q=Query().Trim();
+        bool hasGroup=!_widthMenu&&q.Length==0&&_groups.Items.Count>2;
+        bool groupList=hasGroup&&_groups.SelectedIndex==0;
+        bool back=_widthMenu||(hasGroup&&!groupList);
+        _content.RowStyles[2].Height=hasGroup?33:0;
+        _groups.Visible=hasGroup;
+        _manage.Visible=back||(q.Length==0&&_area.Length==0);
+        _manage.Text=back?"返回上级":_allFavorites?"完成":"管理常用";
+        _title.Text=_widthMenu?"梁宽校审":q.Length>0?"搜索结果":_area.Length>0?_area:"常用工具";
+        _status.Text=groupList?"点击分组查看功能":_widthMenu?"选择梁宽校审操作":_area=="图纸校审"&&q.Length==0?"点击梁宽校审查看操作":"点击运行命令　·　右键设置常用";
+        TypcTool[] chosen=groupList?new TypcTool[0]:_widthMenu?TypcToolCatalog.WidthActions:q.Length>0?TypcToolCatalog.Search(q):_area.Length==0
+            ?( _allFavorites?TypcToolCatalog.All:TypcToolCatalog.All.Where(x=>ModernToolPanel.IsFavorite(x.Code)).OrderBy(x=>TypcToolCatalog.FavoriteOrder(x.Code)).ToArray() )
+            :TypcToolCatalog.Roots.Where(x=>x.Area==_area && (_groups.SelectedIndex==0 || x.Group==(_groups.SelectedItem as string))).ToArray();
+        _cards.SuspendLayout();
+        try
+        {
+            while(_cards.Controls.Count>0)_cards.Controls[0].Dispose();
+            if(groupList)
+            {
+                for(int i=1;i<_groups.Items.Count;i++)
+                {
+                    int index=i;
+                    string name=(string)_groups.Items[i];
+                    var first=TypcToolCatalog.Roots.First(t=>t.Area==_area&&t.Group==name);
+                    var entry=new TypcGlyphButton(name,TypcToolCatalog.Glyph(first.Code),false)
+                        {Height=43,Margin=new Padding(0,0,6,6)};
+                    entry.Click+=(_,__)=>_groups.SelectedIndex=index;
+                    _cards.Controls.Add(entry);
+                }
+            }
             foreach(var tool in chosen)
             {
-                var card=new TypcGlyphButton(tool.Label,TypcToolCatalog.Glyph(tool.Code),false)
+                var card=new TypcGlyphButton(_widthMenu?TypcToolCatalog.ActionLabel(tool):tool.Label,TypcToolCatalog.Glyph(tool.Code),false)
                     {Active=tool.Code=="LJJSDB",Height=43,Margin=new Padding(0,0,6,6),Tag=tool.Code};
                 card.Click+=(_,__)=>{
-                    if(!_allFavorites){ModernToolPanel.RunCad(tool);return;}
+                    if(!_allFavorites){OpenTool(tool);return;}
                     ModernToolPanel.ToggleFavorite(tool.Code);
                     _status.Text=ModernToolPanel.IsFavorite(tool.Code)?"已加入常用　·　"+tool.Label:"已移出常用　·　"+tool.Label;
                     card.Active=ModernToolPanel.IsFavorite(tool.Code);card.Invalidate();
@@ -163,10 +248,10 @@ internal sealed class TypcHomePanel : UserControl
                 _tip.SetToolTip(card,tool.Hint+"  "+tool.Code);
                 _cards.Controls.Add(card);
             }
-            if(chosen.Length==0)_cards.Controls.Add(new Label{AutoSize=true,Text=q.Length>0?"没有匹配的命令":"暂无常用工具",ForeColor=TypcBlue.Muted});
+            if(_cards.Controls.Count==0)_cards.Controls.Add(new Label{AutoSize=true,Text=q.Length>0?"没有匹配的命令":"暂无常用工具",ForeColor=TypcBlue.Muted});
             ResizeCards();
         } finally {_cards.ResumeLayout();}
-        int rows=Math.Min(6,Math.Max(1,(chosen.Length+1)/2));
+        int rows=Math.Min(6,Math.Max(1,(_cards.Controls.Count+1)/2));
         ContentHeight=45+31+33+36+(hasGroup?33:0)+rows*49+17;
         ContentHeightChanged?.Invoke(this,EventArgs.Empty);
     }

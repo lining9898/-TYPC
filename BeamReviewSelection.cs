@@ -151,7 +151,7 @@ internal sealed class BeamReviewSelection
                 AllowNone = true
             };
             options.Keywords.Add("Layers", "L", "图层列表(L)");
-            var pick = editor.GetNestedEntity(options);
+            var pick = ToolboxPrompt.Nested(editor,options);
             if (pick.Status == PromptStatus.None)
             {
                 if (layers.Count > 0 || role != BeamReviewRole.Edge || allowEmpty)

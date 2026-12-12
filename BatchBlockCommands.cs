@@ -69,7 +69,7 @@ public sealed class BatchBlockCommands
             entOpts.Keywords.Add("N", "N", "输入名称(N)");
             entOpts.Keywords.Add("R", "R", "反选模式(R)");
 
-            PromptEntityResult entRes = editor.GetEntity(entOpts);
+            PromptEntityResult entRes = ToolboxPrompt.Entity(editor,entOpts);
             if (entRes.Status == PromptStatus.None ||
                 entRes.Status == PromptStatus.Cancel)
                 break;
@@ -385,7 +385,7 @@ public sealed class BatchBlockCommands
         Matrix3d toBlock = Matrix3d.Identity;
         string blockName = string.Empty;
 
-        PromptEntityResult entRes = editor.GetEntity(entOpts);
+        PromptEntityResult entRes = ToolboxPrompt.Entity(editor,entOpts);
 
         if (entRes.Status == PromptStatus.Keyword &&
             string.Equals(entRes.StringResult, "N", StringComparison.OrdinalIgnoreCase))
@@ -445,7 +445,7 @@ public sealed class BatchBlockCommands
         sourceOptions.Keywords.Add("D", "D", "删除(D)");
         sourceOptions.Keywords.Add("K", "K", "保留(K)");
         sourceOptions.Keywords.Default = "D";
-        PromptResult sourceResult = editor.GetKeywords(sourceOptions);
+        PromptResult sourceResult = ToolboxPrompt.Keywords(editor,sourceOptions);
         if (sourceResult.Status == PromptStatus.Cancel)
             return;
         bool eraseOriginal = !string.Equals(
@@ -825,7 +825,7 @@ public sealed class BatchBlockCommands
         basePointOptions.Keywords.Add("L", "L", "左下角(L)");
         basePointOptions.Keywords.Add("C", "C", "中心(C)");
         basePointOptions.Keywords.Default = _basePointMode == BasePointMode.Center ? "C" : "L";
-        PromptResult basePointResult = editor.GetKeywords(basePointOptions);
+        PromptResult basePointResult = ToolboxPrompt.Keywords(editor,basePointOptions);
         if (basePointResult.Status == PromptStatus.Cancel)
             return false;
         if (basePointResult.Status == PromptStatus.OK)
@@ -846,7 +846,7 @@ public sealed class BatchBlockCommands
         sourceOptions.Keywords.Add("K", "K", "仅建块定义(K)");
         sourceOptions.Keywords.Default =
             _sourceObjectMode == SourceObjectMode.KeepOriginals ? "K" : "T";
-        PromptResult sourceResult = editor.GetKeywords(sourceOptions);
+        PromptResult sourceResult = ToolboxPrompt.Keywords(editor,sourceOptions);
         if (sourceResult.Status == PromptStatus.Cancel)
             return false;
         if (sourceResult.Status == PromptStatus.OK)

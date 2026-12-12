@@ -26,6 +26,14 @@ public sealed class DrawingNumberPaletteCommands
 
     internal static void ShowHome() => Show(ref _home, true);
 
+    internal static TypcHomePanel? Home => _home?.Visible == true ? _home.HomePanel : null;
+
+    internal static void ShowWidthMenu()
+    {
+        ShowHome();
+        Home?.OpenWidthMenu();
+    }
+
     private static void Show(ref FloatingToolWindow? window, bool home)
     {
         if (window != null && !window.IsDisposed)
@@ -48,6 +56,7 @@ public sealed class DrawingNumberPaletteCommands
 
 internal sealed class FloatingToolWindow : Form
 {
+    internal TypcHomePanel? HomePanel { get; }
     private readonly string _settings;
     private bool _manualSize;
 
@@ -77,7 +86,7 @@ internal sealed class FloatingToolWindow : Form
             BackColor = TypcBlue.Tint;
             MinimumSize = new Size(408, 300);
             EnableResize();
-            var panel = new TypcHomePanel();
+            var panel = HomePanel = new TypcHomePanel();
             panel.Header.Controls.Add(close);
             EnableDrag(panel.Header);
             ClientSize = new Size(430, panel.ContentHeight + Padding.Vertical);

@@ -16,14 +16,14 @@ internal static class TypcToolCatalog
 {
     // Add feature metadata here. UI renders the resulting hierarchy, not hard-coded button grids.
     internal static readonly TypcTool[] All = {
-        new("制图工具","图纸编号","批量图号","THBH","框选范围，顺序编排图号"),
-        new("制图工具","图块处理","分堆成块","BBLK","按聚簇距离自动分组"),
-        new("制图工具","图块处理","图元加块","ADDBLK","把图元加入已有图块"),
-        new("制图工具","图块处理","同名选择","SELBLK","选中相同名称的图块"),
-        new("制图工具","文字处理","批量前后缀","WZQF","为文字或图块属性增添前后缀"),
-        new("制图工具","线型管理","文字线型","WZXX","创建带文字的自定义线型"),
-        new("制图工具","线型管理","图案线型","TAXX","创建点线及常用图案线型"),
-        new("制图工具","线型管理","线型管理","LINETYPE","打开 CAD 线型管理器"),
+        new("通用工具","图纸编号","批量图号","THBH","框选范围，顺序编排图号"),
+        new("通用工具","图块处理","分堆成块","BBLK","按聚簇距离自动分组"),
+        new("通用工具","图块处理","图元加块","ADDBLK","把图元加入已有图块"),
+        new("通用工具","图块处理","同名选择","SELBLK","选中相同名称的图块"),
+        new("通用工具","文字处理","批量前后缀","WZQF","为文字或图块属性增添前后缀"),
+        new("通用工具","线型管理","文字线型","WZXX","创建带文字的自定义线型"),
+        new("通用工具","线型管理","图案线型","TAXX","创建点线及常用图案线型"),
+        new("通用工具","线型管理","线型管理","LINETYPE","打开 CAD 线型管理器"),
         new("图纸校审","梁校审","梁宽校审","LJJSDB","选层、抽测和标记梁宽差异"),
         new("图纸校审","梁校审","结果定位","LJJSJG","查看、定位和导出校审结果"),
         new("图纸校审","梁校审","单点复核","LJJSFH","手动选两侧梁边，复核一个测点"),
@@ -31,6 +31,19 @@ internal static class TypcToolCatalog
         new("图纸校审","梁校审","框选清除标记","LJJSQF","只清除框内校审标记"),
         new("图纸校审","梁校审","清除当前空间标记","LJJSQC","仅清除当前空间校审标记"),
     };
+    internal static readonly TypcTool[] WidthActions = All
+        .Where(t=>t.Area=="图纸校审" && t.Group=="梁校审").ToArray();
+    internal static readonly TypcTool[] Roots = All
+        .Where(t=>t.Code=="LJJSDB" || !WidthActions.Contains(t)).ToArray();
+
+    internal static string ActionLabel(TypcTool tool) => tool.Code switch
+    {
+        "LJJSDB" => "开始校审",
+        "LJJSSZ" => "校审设置",
+        "LJJSQC" => "清当前空间标记",
+        _ => tool.Label
+    };
+
     internal static readonly string[] DefaultFavorites={"LJJSDB","LJJSJG","THBH","BBLK","WZQF","WZXX"};
     internal static int FavoriteOrder(string code)
     {

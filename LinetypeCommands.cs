@@ -107,7 +107,7 @@ public sealed class LinetypeCommands
         patternOptions.Keywords.Add("T", "T", "轨道(T)");
         patternOptions.Keywords.Add("I", "I", "保温棉(I)");
         patternOptions.Keywords.Default = GetPatternKeyword(_patternShape);
-        PromptResult patternResult = editor.GetKeywords(patternOptions);
+        PromptResult patternResult = ToolboxPrompt.Keywords(editor,patternOptions);
         if (patternResult.Status == PromptStatus.Cancel)
             return;
         if (patternResult.Status == PromptStatus.OK)
@@ -264,7 +264,7 @@ public sealed class LinetypeCommands
         applyOptions.Keywords.Add("C", "C", "设为当前(C)");
         applyOptions.Keywords.Add("K", "K", "仅创建(K)");
         applyOptions.Keywords.Default = "A";
-        PromptResult applyResult = editor.GetKeywords(applyOptions);
+        PromptResult applyResult = ToolboxPrompt.Keywords(editor,applyOptions);
         if (applyResult.Status == PromptStatus.Cancel)
             return;
 

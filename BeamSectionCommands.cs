@@ -465,7 +465,7 @@ public sealed partial class BeamSectionCommands
                 "\n确认这两条边和有效宽度只对应此处？[确认(Y)/取消(N)] <N>: ") { AllowNone = true };
             confirm.Keywords.Add("Yes", "Y", "确认(Y)");
             confirm.Keywords.Add("No", "N", "取消(N)");
-            var decision = editor.GetKeywords(confirm);
+            var decision = ToolboxPrompt.Keywords(editor,confirm);
             if (decision.Status != PromptStatus.OK || decision.StringResult != "Yes") return;
 
             bool mismatch = Math.Abs(width - desired.Value) > _tolerance + 1e-9;

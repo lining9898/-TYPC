@@ -46,7 +46,7 @@ public sealed class DrawingNumberCommands
         sourceOptions.Keywords.Add("P", "P", "占位符(P)");
         sourceOptions.Keywords.Add("A", "A", "图框属性(A)");
         sourceOptions.Keywords.Default = "L";
-        PromptResult sourceResult = editor.GetKeywords(sourceOptions);
+        PromptResult sourceResult = ToolboxPrompt.Keywords(editor,sourceOptions);
         if (sourceResult.Status == PromptStatus.Cancel)
             return;
 
@@ -332,7 +332,7 @@ public sealed class DrawingNumberCommands
             orderOptions.Keywords.Add("B", "B", "下到上(B)");
             orderOptions.Keywords.Default = "L";
 
-            PromptResult orderResult = editor.GetKeywords(orderOptions);
+            PromptResult orderResult = ToolboxPrompt.Keywords(editor,orderOptions);
             if (orderResult.Status == PromptStatus.Cancel)
                 return;
 
@@ -537,7 +537,7 @@ public sealed class DrawingNumberCommands
             }
             tagOpts.Keywords.Default = tags[0].Replace(" ", "_");
 
-            PromptResult tagResult = editor.GetKeywords(tagOpts);
+            PromptResult tagResult = ToolboxPrompt.Keywords(editor,tagOpts);
             if (tagResult.Status != PromptStatus.OK)
                 return;
             selectedTag = tagResult.StringResult.Replace("_", " ");

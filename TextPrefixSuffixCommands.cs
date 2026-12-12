@@ -34,7 +34,7 @@ public sealed class TextPrefixSuffixCommands
         targetOptions.Keywords.Add("A", "A", "图块属性(A)");
         targetOptions.Keywords.Default = "W";
 
-        PromptResult targetResult = editor.GetKeywords(targetOptions);
+        PromptResult targetResult = ToolboxPrompt.Keywords(editor,targetOptions);
         if (targetResult.Status == PromptStatus.Cancel)
             return;
         bool attributeMode = targetResult.Status == PromptStatus.OK &&
@@ -52,7 +52,7 @@ public sealed class TextPrefixSuffixCommands
         modeOptions.Keywords.Add("S", "S", "后缀(S)");
         modeOptions.Keywords.Add("B", "B", "都加(B)");
         modeOptions.Keywords.Default = "B";
-        PromptResult modeResult = editor.GetKeywords(modeOptions);
+        PromptResult modeResult = ToolboxPrompt.Keywords(editor,modeOptions);
         if (modeResult.Status == PromptStatus.Cancel)
             return;
 

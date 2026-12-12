@@ -110,7 +110,7 @@ public sealed class ModernToolPanel : UserControl
         void Select(string group)
         {
             foreach(var b in controls)b.BackColor=(string)b.Tag==group?Active:Soft;
-            Fill(items,TypcToolCatalog.All.Where(x=>x.Area==area&&x.Group==group),area+" / "+group,358);
+            Fill(items,TypcToolCatalog.Roots.Where(x=>x.Area==area&&x.Group==group),area+" / "+group,358);
         }
         foreach(var group in groups)
         {
@@ -195,7 +195,12 @@ public sealed class ModernToolPanel : UserControl
     private void Run(TypcTool tool)
     {
         Dismiss();
-        RunCad(tool);
+        if(tool.Code=="LJJSDB") DrawingNumberPaletteCommands.ShowWidthMenu();
+        else
+        {
+            if(DrawingNumberPaletteCommands.Home==null)DrawingNumberPaletteCommands.ShowHome();
+            RunCad(tool);
+        }
     }
 
     internal static void RunCad(TypcTool tool)
