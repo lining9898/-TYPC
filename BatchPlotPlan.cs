@@ -9,32 +9,36 @@ internal sealed class PrintSheet
 {
     internal readonly string Name;
     internal readonly double Left, Bottom, Right, Top;
-    internal string Number="", Title="";
+    internal string Number="", Title="", DrawingScale="";
+    internal long Handle;
+    internal string Orientation="";
+    internal bool SameFrame(PrintSheet other)
+    {
+        if(!Name.Equals(other.Name,StringComparison.OrdinalIgnoreCase)||Orientation!=other.Orientation)return false;
+        if(Name.StartsWith("矩形",StringComparison.Ordinal))
+            return Math.Abs(other.Width-Width)<Width*0.0001 && Math.Abs(other.Height-Height)<Height*0.0001;
+        return (Width>=Height)==(other.Width>=other.Height) &&
+            Math.Abs(Width*other.Height/(Height*other.Width)-1)<0.005;
+    }
+    internal readonly SheetFormat[] Candidates;
+    internal SheetFormat? Format;
+    internal bool NeedsChoice=>Candidates.Length>1&&Format==null;
+    internal string Paper=>Format?.Label??"";
+    internal string Dimensions=>Format==null?"待核":Width>=Height?
+        $"{Format.Long}×{Format.Short}":$"{Format.Short}×{Format.Long}";
     internal string Caption=>string.Join("-",new[]{Number,Title}.Where(x=>x.Length>0));
-    internal string[] IndexRow(int page)=>new[]{page.ToString(),Number,Title,Paper.Length>0?Paper:"非标 / 待核"};
+    internal string[] IndexRow(int page)=>new[]{page.ToString(),Number,Title,DrawingScale,Paper.Length>0?Paper:"非标 / 待核"};
     internal bool Selected = true;
     internal double Width => Right - Left;
     internal double Height => Top - Bottom;
     internal PrintSheet(string name,double left,double bottom,double right,double top)
     {
         Name=name; Left=left; Bottom=bottom; Right=right; Top=top;
+        Candidates=SheetFormat.Matches(Width,Height);
+        Format=Candidates.Length==1?Candidates[0]:null;
     }
 
-    internal string Paper
-    {
-        get
-        {
-            double w=Math.Max(Width,Height),h=Math.Min(Width,Height);
-            int[] lengths={1189,841,594,420,297,210};
-            foreach(double scale in new double[]{1,2,5,10,20,25,30,40,50,60,75,80,100,125,150,200,250,300,400,500,1000})
-                for(int i=0;i<5;i++)
-                    if(Math.Abs(w/scale-lengths[i])<=2 && Math.Abs(h/scale-lengths[i+1])<=2)
-                        return "A"+i;
-            return "";
-        }
-    }
-
-    internal bool LikelyFrame=>Paper.Length>0 || Caption.Length>0 || Name.Contains("图框") ||
+    internal bool LikelyFrame=>Candidates.Length>0 || Caption.Length>0 || Name.Contains("图框") ||
         Name.IndexOf("TITLEBLOCK",StringComparison.OrdinalIgnoreCase)>=0;
     internal static void Suggest(List<PrintSheet> sheets)
     {
@@ -58,6 +62,17 @@ internal sealed class PrintSheet
             .Take(90).ToArray()).Trim().TrimEnd('.');
     }
 
+    internal string NamedPdf(string template,string prefix,int page)
+    {
+        string stem=System.Text.RegularExpressions.Regex.Replace(template,@"\[(图号|图名|序号|前缀|图幅|比例)\]",m=>m.Groups[1].Value switch
+        {
+            "图号"=>Number,"图名"=>Title,"前缀"=>prefix,"图幅"=>Paper,"比例"=>DrawingScale,
+            _=>page.ToString("00")
+        });
+        stem=SafeTitle(stem).Trim('_','-',' ');
+        return (stem.Length==0?page.ToString("00"):stem)+".pdf";
+    }
+
     internal string OutputName(string prefix,int page)
     {
         string title=SafeTitle(Caption);
@@ -67,6 +82,9 @@ internal sealed class PrintSheet
     // Group nearly aligned frames before sorting within a row or column.
     internal static List<PrintSheet> Sort(IEnumerable<PrintSheet> sheets,int direction)
     {
+        if(direction==5)return sheets.OrderBy(s=>s.Number.Length==0).ThenBy(s=>
+            System.Text.RegularExpressions.Regex.Replace(s.Number,@"[0-9]+",m=>m.Value.PadLeft(20,'0')),
+            StringComparer.OrdinalIgnoreCase).ToList();
         bool rows=direction<2;
         var pending=(rows?sheets.OrderByDescending(s=>s.Top):sheets.OrderBy(s=>s.Left)).ToList();
         var result=new List<PrintSheet>();
@@ -94,4 +112,80 @@ internal sealed class PrintSheet
     internal static bool ValidPrefix(string prefix) =>
         !string.IsNullOrWhiteSpace(prefix) && prefix.IndexOfAny(Path.GetInvalidFileNameChars())<0 &&
         prefix.IndexOfAny("\\/:*?\"<>|".ToCharArray())<0 && prefix!="." && prefix!="..";
+}
+
+// GB/T 50001-2017, tables 3.1.1 and 3.1.3. Dimensions refer to the
+// outside sheet, not the printed border or title block.
+internal sealed class SheetFormat
+{
+    internal readonly int Short,Long;
+    internal readonly string Label;
+    private SheetFormat(int shortEdge,int longEdge,string label)
+    {Short=shortEdge;Long=longEdge;Label=label;}
+
+    private static readonly int[] Scales={1,2,5,10,15,20,25,30,40,50,60,75,80,100,125,150,200,250,300,400,500,600,800,1000,1500,2000,2500,5000,10000};
+    internal static readonly SheetFormat[] Formats=Build();
+    private static SheetFormat[] Build()
+    {
+        var result=new List<SheetFormat>();
+        void Add(string name,int width,int length,params int[] extended)
+        {
+            result.Add(new SheetFormat(width,length,name));
+            for(int i=0;i<extended.Length;i++)
+            {
+                int q=(i+1)*(name=="A3"?2:1);
+                string extra=q%4==0?(q/4).ToString():q%2==0?(q/2)+"/2":q+"/4";
+                result.Add(new SheetFormat(width,extended[i],name+"+"+extra));
+            }
+        }
+        Add("A0",841,1189,1486,1783,2080,2378);
+        Add("A1",594,841,1051,1261,1471,1682,1892,2102);
+        Add("A2",420,594,743,891,1041,1189,1338,1486,1635,1783,1932,2080);
+        Add("A3",297,420,630,841,1051,1261,1471,1682,1892);
+        Add("A4",210,297);
+        result.Add(new SheetFormat(841,891,"特殊 841×891"));
+        result.Add(new SheetFormat(1189,1261,"特殊 1189×1261"));
+        return result.ToArray();
+    }
+    internal static SheetFormat? Identify(double width,double height)
+    {
+        var choices=Matches(width,height);
+        return choices.Length==1?choices[0]:null;
+    }
+    internal static SheetFormat[] Matches(double width,double height)
+    {
+        double a=Math.Min(width,height),b=Math.Max(width,height);
+        var best=new List<SheetFormat>();
+        double error=double.MaxValue;
+        foreach(int scale in Scales)
+        {
+            double x=a/scale,y=b/scale;
+            if(x<208 || x>1191)continue;
+            foreach(var f in Formats)
+            {
+                double dx=Math.Abs(x-f.Short),dy=Math.Abs(y-f.Long);
+                if(dx>2||dy>2)continue;
+                double score=dx*dx+dy*dy;
+                if(score<error-1e-8){best.Clear();error=score;}
+                if(Math.Abs(score-error)<1e-8)best.Add(f);
+            }
+        }
+        return best.ToArray();
+    }
+    internal string Match(IEnumerable<string> names)
+    {
+        string fallback="";
+        foreach(var name in names)
+        {
+            var m=System.Text.RegularExpressions.Regex.Match(name,
+                @"(?<![\d.])(\d{3,4}(?:\.\d+)?)\s*_?[xX×*]_?\s*(\d{3,4}(?:\.\d+)?)(?![\d.])");
+            if(!m.Success)continue;
+            double a=double.Parse(m.Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture);
+            double b=double.Parse(m.Groups[2].Value,System.Globalization.CultureInfo.InvariantCulture);
+            if(Math.Abs(Math.Min(a,b)-Short)>0.5 || Math.Abs(Math.Max(a,b)-Long)>0.5)continue;
+            if(name.IndexOf("full_bleed",StringComparison.OrdinalIgnoreCase)>=0)return name;
+            if(fallback.Length==0)fallback=name;
+        }
+        return fallback;
+    }
 }

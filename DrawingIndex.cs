@@ -9,11 +9,11 @@ namespace CadDrawingNumber;
 
 internal static class DrawingIndex
 {
-    internal static readonly string[] Headings={"序号","图号","图名","图幅"};
+    internal static readonly string[] Headings={"序号","图号","图名","图纸比例","图幅"};
     private const string SheetNs="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     private const string RelNs="http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
-    internal static void WriteExcel(Stream stream,PrintSheet[] pages)
+    internal static void WriteExcel(Stream stream,PrintSheet[] pages,int firstNumber=1)
     {
         using var zip=new ZipArchive(stream,ZipArchiveMode.Create,true);
         void Part(string path,string data)
@@ -40,7 +40,7 @@ internal static class DrawingIndex
         x.WriteEndElement();x.WriteEndElement();x.WriteEndElement();
         Start("cols");
         int col=0;
-        foreach(int width in new[]{10,26,55,20})
+        foreach(int width in new[]{10,26,55,20,28})
         {
             Start("col");Attr("min",(++col).ToString());Attr("max",col.ToString());
             Attr("width",width.ToString());Attr("customWidth","1");x.WriteEndElement();
@@ -50,10 +50,10 @@ internal static class DrawingIndex
         for(int i=0;i<=pages.Length;i++)
         {
             Start("row");Attr("r",(i+1).ToString());
-            var cells=i==0?Headings:pages[i-1].IndexRow(i);
+            var cells=i==0?Headings:pages[i-1].IndexRow(firstNumber+i-1);
             for(int j=0;j<cells.Length;j++)
             {
-                Start("c");Attr("r","ABCD"[j]+(i+1).ToString());
+                Start("c");Attr("r","ABCDE"[j]+(i+1).ToString());
                 if(i>0&&j==0)x.WriteElementString("v",SheetNs,cells[j]);
                 else
                 {
@@ -66,7 +66,7 @@ internal static class DrawingIndex
             x.WriteEndElement();
         }
         x.WriteEndElement();
-        Start("autoFilter");Attr("ref","A1:D"+(pages.Length+1));x.WriteEndElement();
+        Start("autoFilter");Attr("ref","A1:E"+(pages.Length+1));x.WriteEndElement();
         x.WriteEndElement();
     }
 }

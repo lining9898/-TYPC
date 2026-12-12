@@ -32,12 +32,34 @@ public sealed class BatchPlotCommands
             if(view.PerspectiveEnabled || !view.ViewDirection.GetNormal().IsEqualTo(Vector3d.ZAxis) ||
                 Math.Abs(Math.Sin(view.ViewTwist/2))>1e-7)
             {ed.WriteMessage("\n请先切换到未旋转的世界俯视图。");return;}
-            var input=ed.GetSelection(new PromptSelectionOptions{MessageForAdding="\n框选图框块或闭合矩形，回车核对清单："},
+            var input=ed.GetSelection(new PromptSelectionOptions{MessageForAdding="\n点选一个样框可识别同类图框，或框选多张图纸，回车继续："},
                 new SelectionFilter(new[]{new TypedValue((int)DxfCode.Start,"INSERT,LWPOLYLINE")}));
             if(input.Status!=PromptStatus.OK)return;
             var sheets=ReadSheets(doc.Database,input.Value.GetObjectIds());
             if(sheets.Count==0){ed.WriteMessage("\n未找到有效图框块或水平闭合矩形。");return;}
             PrintSheet.Suggest(sheets);
+            if(input.Value.Count==1 && sheets.Count==1)
+            {
+                var sample=sheets[0];
+                var matches=ReadSheets(doc.Database,null,sample);
+                if(matches.Count>1)
+                {
+                    WithSample(doc,sample,()=>{
+                        var choice=new PromptKeywordOptions($"\n找到 {matches.Count} 个同类图框 [同步框取(S)/加入清单(A)/仅此张(O)] <同步框取>: ")
+                            {AllowNone=true,AppendKeywordsToMessage=false};
+                        choice.Keywords.Add("S","S","同步框取(S)");
+                        choice.Keywords.Add("A","A","加入清单(A)");
+                        choice.Keywords.Add("O","O","仅此张(O)");
+                        choice.Keywords.Default="S";
+                        var answer=ToolboxPrompt.Keywords(ed,choice);
+                        if(answer.Status==PromptStatus.Cancel){sheets.Clear();return;}
+                        if(answer.StringResult=="O")return;
+                        sheets=matches;
+                        if(answer.StringResult!="A")ReadTitles(doc,sheets.ToArray(),new TitleRules(),sample);
+                    });
+                    if(sheets.Count==0)return;
+                }
+            }
             var v=PlotSettingsValidator.Current;
             string[] Media(string device)
             {
@@ -51,12 +73,41 @@ public sealed class BatchPlotCommands
                 v.GetPlotStyleSheetList().Cast<string>().Where(s=>s.EndsWith(doc.Database.PlotStyleMode?".ctb":".stb",StringComparison.OrdinalIgnoreCase)).ToArray(),
                 Media,Directory.Exists(dir)?dir!:Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
                 Path.GetFileNameWithoutExtension(doc.Name),onlyIndex);
+            using(var tx=doc.Database.TransactionManager.StartOpenCloseTransaction())
+            {
+                var layers=(LayerTable)tx.GetObject(doc.Database.LayerTableId,OpenMode.ForRead);
+                form.LayerNames=layers.Cast<ObjectId>().Select(id=>((LayerTableRecord)tx.GetObject(id,OpenMode.ForRead)).Name).OrderBy(n=>n).ToArray();
+            }
             while(true)
             {
                 var result=AcApp.ShowModalDialog(form);
                 if(result==System.Windows.Forms.DialogResult.OK)break;
-                if(result!=System.Windows.Forms.DialogResult.Retry)return;
-                ReadTitles(doc,form.Pages);
+                if(result==System.Windows.Forms.DialogResult.Yes && form.PreviewPage!=null)
+                {
+                    try
+                    {
+                        if(PlotFactory.ProcessPlotState!=ProcessPlotState.NotPlotting)throw new InvalidOperationException("已有打印任务。");
+                        Output(doc,form,form.PreviewPage);
+                    }
+                    catch(System.Exception ex){ed.WriteMessage("\n预览未完成："+ex.Message);}
+                }
+                else if(result==System.Windows.Forms.DialogResult.Ignore)
+                {
+                    var pick=ed.GetEntity("\n点选清单中已勾选的一张样框：");
+                    if(pick.Status==PromptStatus.OK)
+                    {
+                        var sample=form.Pages.FirstOrDefault(p=>p.Handle==pick.ObjectId.Handle.Value);
+                        if(sample==null)ed.WriteMessage("\n该图框未在当前勾选列表中。");
+                        else
+                        {
+                            var matches=form.Pages.Where(sample.SameFrame).ToArray();
+                            ed.WriteMessage($"\n本次同步 {matches.Length} 张同类图框。");
+                            WithSample(doc,sample,()=>ReadTitles(doc,matches,new TitleRules{Depth=form.Rules.Depth},sample));
+                        }
+                    }
+                }
+                else if(result==System.Windows.Forms.DialogResult.Retry)ReadTitles(doc,form.Pages,form.Rules);
+                else return;
                 form.RefreshList();
                 form.DialogResult=System.Windows.Forms.DialogResult.None;
             }
@@ -68,23 +119,54 @@ public sealed class BatchPlotCommands
         catch(System.Exception ex){ed.WriteMessage("\n批量打印停止："+ex.Message);}
     }
 
-    private static List<PrintSheet> ReadSheets(Database db,ObjectId[] ids)
+    private static void WithSample(Document doc,PrintSheet sheet,Action action)
+    {
+        var ed=doc.Editor;
+        using var original=ed.GetCurrentView();
+        using var zoom=ed.GetCurrentView();
+        double aspect=zoom.Width/zoom.Height;
+        zoom.Height=Math.Max(sheet.Height,sheet.Width/aspect)*1.12;
+        zoom.Width=zoom.Height*aspect;
+        zoom.CenterPoint=new Point2d((sheet.Left+sheet.Right)/2-zoom.Target.X,(sheet.Top+sheet.Bottom)/2-zoom.Target.Y);
+        var db=doc.Database;
+        ObjectId id=db.GetObjectId(false,new Handle(sheet.Handle),0);
+        void Mark(bool on)
+        {
+            using var tx=db.TransactionManager.StartOpenCloseTransaction();
+            var entity=(Entity)tx.GetObject(id,OpenMode.ForRead);
+            if(on)entity.Highlight();else entity.Unhighlight();
+        }
+        try
+        {
+            ed.SetCurrentView(zoom);Mark(true);ed.UpdateScreen();action();
+        }
+        finally
+        {
+            try{Mark(false);}finally{ed.SetCurrentView(original);ed.UpdateScreen();}
+        }
+    }
+
+    private static List<PrintSheet> ReadSheets(Database db,ObjectId[]? ids,PrintSheet? sample=null)
     {
         var sheets=new List<PrintSheet>();
         using var tr=db.TransactionManager.StartOpenCloseTransaction();
-        foreach(var id in ids)
+        var model=(BlockTableRecord)tr.GetObject(db.CurrentSpaceId,OpenMode.ForRead);
+        foreach(var id in ids??model.Cast<ObjectId>().ToArray())
         {
-            if(!(tr.GetObject(id,OpenMode.ForRead) is Entity e)||e.OwnerId!=db.CurrentSpaceId)continue;
-            string label,no="",title="";
+            if(id.ObjectClass.Name!="AcDbBlockReference" && id.ObjectClass.Name!="AcDbPolyline")continue;
+            if(!(tr.GetObject(id,OpenMode.ForRead) is Entity e)||e.OwnerId!=db.CurrentSpaceId||!e.Visible)continue;
+            string label,no="",title="",scale="";
             if(e is BlockReference block)
             {
                 label="块 · "+BlockNameSupport.GetEffectiveName(block,tr);
 
+                if(sample!=null&&!sample.Name.Equals(label,StringComparison.OrdinalIgnoreCase))continue;
                 foreach(ObjectId att in block.AttributeCollection)
                 {
                     if(!(tr.GetObject(att,OpenMode.ForRead) is AttributeReference a))continue;
                     string tag=a.Tag.ToUpperInvariant().Replace("_","").Replace("-","").Replace(" ","");
                     if(tag=="图号"||tag=="图纸编号"||tag=="DWGNO"||tag=="SHEETNO")no=a.TextString.Trim();
+                    if(tag=="比例"||tag=="图纸比例"||tag=="SCALE"||tag=="DWGSCALE")scale=a.TextString.Trim();
                     if(tag=="图名"||tag=="图纸名称"||tag=="DWGNAME"||tag=="TITLE")title=a.TextString.Trim();
                 }
 
@@ -95,37 +177,79 @@ public sealed class BatchPlotCommands
             try{box=e.GeometricExtents;}catch(Autodesk.AutoCAD.Runtime.Exception){continue;}
             var a1=box.MinPoint;var b=box.MaxPoint;
             if(b.X-a1.X>1e-6&&b.Y-a1.Y>1e-6)
-                sheets.Add(new PrintSheet(label,a1.X,a1.Y,b.X,b.Y){Number=no,Title=title});
+            {
+                var sheet=new PrintSheet(label,a1.X,a1.Y,b.X,b.Y){Number=no,Title=title,DrawingScale=scale,Handle=id.Handle.Value};
+                if(e is BlockReference br)
+                    sheet.Orientation=$"{Math.Round(br.Rotation,5)}:{Math.Sign(br.ScaleFactors.X)}:{Math.Sign(br.ScaleFactors.Y)}";
+                if(sample==null||sample.SameFrame(sheet))sheets.Add(sheet);
+            }
         }
         return sheets;
     }
 
-    private static void ReadTitles(Document doc,PrintSheet[] pages)
+    private static void ReadTitles(Document doc,PrintSheet[] pages,TitleRules rules,PrintSheet? sample=null)
     {
         var ed=doc.Editor;
         var db=doc.Database;
-        var labels=new List<Tuple<Point3d,string>>();
+        var labels=new List<TitleLabel>();
+        var stack=new HashSet<ObjectId>();
         using(var tr=db.TransactionManager.StartOpenCloseTransaction())
         {
             var space=(BlockTableRecord)tr.GetObject(db.CurrentSpaceId,OpenMode.ForRead);
-            foreach(ObjectId id in space)
+            void AddLabel(Entity entity,Matrix3d transform)
             {
-                if(id.ObjectClass.Name!="AcDbText" && id.ObjectClass.Name!="AcDbMText")continue;
-                var e=(Entity)tr.GetObject(id,OpenMode.ForRead);
-                if(!e.Visible)continue;
-                string text=e is DBText t?t.TextString:((MText)e).Text;
-                if(string.IsNullOrWhiteSpace(text))continue;
+                if(!entity.Visible || entity is AttributeReference attr && attr.Invisible)return;
+                string text=entity is DBText t?t.TextString:((MText)entity).Text;
+                if(string.IsNullOrWhiteSpace(text))return;
                 try
                 {
-                    var box=e.GeometricExtents;
-                    labels.Add(Tuple.Create(box.MinPoint+(box.MaxPoint-box.MinPoint)*0.5,text.Trim()));
+                    var box=entity.GeometricExtents;
+                    var center=box.MinPoint+(box.MaxPoint-box.MinPoint)*0.5;
+                    var q=center.TransformBy(transform);
+                    string tag=entity is AttributeReference ar?ar.Tag:entity is AttributeDefinition ad?ad.Tag:"";
+                    labels.Add(new TitleLabel(q.X,q.Y,text.Trim(),entity.Layer,tag,
+                        stack.Count-1+(entity is AttributeReference?1:0)));
                 }
                 catch(Autodesk.AutoCAD.Runtime.Exception){ }
             }
+
+            void Scan(BlockTableRecord record,Matrix3d transform)
+            {
+                if(record.IsFromExternalReference || record.IsFromOverlayReference ||
+                    stack.Count>=12 || !stack.Add(record.ObjectId))return;
+                try
+                {
+                    foreach(ObjectId id in record)
+                    {
+                        string type=id.ObjectClass.Name;
+                        if(type!="AcDbText"&&type!="AcDbMText"&&type!="AcDbBlockReference"&&type!="AcDbAttributeDefinition")continue;
+                        if(!(tr.GetObject(id,OpenMode.ForRead) is Entity entity)||!entity.Visible)continue;
+                        if(entity is BlockReference br)
+                        {
+                            if(rules.Depth<2&&stack.Count>rules.Depth)continue;
+                            // Attribute references already include the owning insert transform.
+                            foreach(ObjectId aid in br.AttributeCollection)
+                                if(tr.GetObject(aid,OpenMode.ForRead) is AttributeReference att)AddLabel(att,transform);
+                            if(tr.GetObject(br.BlockTableRecord,OpenMode.ForRead) is BlockTableRecord child)
+                                Scan(child,transform*br.BlockTransform);
+                        }
+                        else if(entity is AttributeDefinition def && (!def.Constant||def.Invisible))continue;
+                        else AddLabel(entity,transform);
+                    }
+                }
+                finally {stack.Remove(record.ObjectId);}
+            }
+            Scan(space,Matrix3d.Identity);
         }
-        PrintSheet? sample=null;
-        foreach(string field in new[]{"图号","图名"})
+        var bySheet=pages.ToDictionary(page=>page,page=>labels.Where(t=>t.X>=page.Left&&t.X<=page.Right&&
+            t.Y>=page.Bottom&&t.Y<=page.Top).ToArray());
+        var results=new string[pages.Length,3];
+
+        for(int i=0;i<3;i++)
         {
+            var field=TitleRules.Fields[i];
+            for(int j=0;j<pages.Length;j++)results[j,i]=rules.Resolve(i,bySheet[pages[j]],null);
+            if(!rules.UsesBox || Enumerable.Range(0,pages.Length).All(j=>results[j,i].Length>0))continue;
             var first=ed.GetPoint(new PromptPointOptions($"\n在同一张已勾选的样图内框选{field}文字，第一角点（回车跳过）："){AllowNone=true});
             if(first.Status==PromptStatus.None)continue;
             if(first.Status!=PromptStatus.OK)return;
@@ -137,20 +261,21 @@ public sealed class BatchPlotCommands
             bool Inside(PrintSheet s)=>left>=s.Left&&right<=s.Right&&bottom>=s.Bottom&&top<=s.Top;
             sample??=pages.Where(Inside).OrderBy(s=>s.Width*s.Height).FirstOrDefault();
             if(sample==null||!Inside(sample)){ed.WriteMessage("\n请在已勾选的同一图框内取样。");return;}
-            double x1=(left-sample.Left)/sample.Width,x2=(right-sample.Left)/sample.Width;
-            double y1=(bottom-sample.Bottom)/sample.Height,y2=(top-sample.Bottom)/sample.Height;
-            foreach(var page in pages)
+            var region=TitleRules.Region(sample,left,bottom,right,top);
+            for(int j=0;j<pages.Length;j++)
             {
-                var texts=labels.Where(pair=>pair.Item1.X>=page.Left+x1*page.Width && pair.Item1.X<=page.Left+x2*page.Width &&
-                    pair.Item1.Y>=page.Bottom+y1*page.Height && pair.Item1.Y<=page.Bottom+y2*page.Height)
-                    .OrderByDescending(p=>p.Item1.Y).ThenBy(p=>p.Item1.X).Select(p=>p.Item2);
-                var value=string.Join(" ",texts);
-                if(value.Length==0)continue;
-                if(field=="图号")page.Number=value;else page.Title=value;
+                if(results[j,i].Length!=0)continue;
+                var page=pages[j];
+                results[j,i]=rules.Resolve(i,bySheet[page],t=>region(page,t));
             }
         }
+        for(int j=0;j<pages.Length;j++)
+        {
+            if(results[j,0].Length>0)pages[j].Number=results[j,0];
+            if(results[j,1].Length>0)pages[j].Title=results[j,1];
+            if(results[j,2].Length>0)pages[j].DrawingScale=results[j,2];
+        }
     }
-
     private static bool Rectangular(Polyline pl)
     {
         if(!pl.Closed||pl.NumberOfVertices!=4)return false;
@@ -181,22 +306,22 @@ public sealed class BatchPlotCommands
         var point=pick.Value.TransformBy(ed.CurrentUserCoordinateSystem);
         var db=doc.Database;
         using var data=new MemoryStream();
-        DrawingIndex.WriteExcel(data,pages);
+        DrawingIndex.WriteExcel(data,pages,form.StartNumber);
         if(form.Mode!=3)Output(doc,form);
         using var tr=db.TransactionManager.StartTransaction();
         var model=(BlockTableRecord)tr.GetObject(db.CurrentSpaceId,OpenMode.ForWrite);
         using var table=new Table{TableStyle=db.Tablestyle,Position=point};
-        table.SetSize(pages.Length+2,4);
+        table.SetSize(pages.Length+2,DrawingIndex.Headings.Length);
         double h=size.Value;
         table.SetRowHeight(2.5*h);
         table.Cells[0,0].TextString="图纸目录";
         table.Cells[0,0].TextHeight=1.25*h;
         table.Cells[0,0].Alignment=CellAlignment.MiddleCenter;
-        for(int j=0;j<4;j++)table.Columns[j].Width=new[]{6,18,40,12}[j]*h;
+        for(int j=0;j<DrawingIndex.Headings.Length;j++)table.Columns[j].Width=new[]{6,18,40,14,22}[j]*h;
         for(int i=0;i<=pages.Length;i++)
         {
-            var cells=i==0?DrawingIndex.Headings:pages[i-1].IndexRow(i);
-            for(int j=0;j<4;j++)
+            var cells=i==0?DrawingIndex.Headings:pages[i-1].IndexRow(form.StartNumber+i-1);
+            for(int j=0;j<DrawingIndex.Headings.Length;j++)
             {
                 var cell=table.Cells[i+1,j];
                 cell.TextHeight=h;cell.Alignment=CellAlignment.MiddleCenter;
@@ -209,12 +334,12 @@ public sealed class BatchPlotCommands
         ed.WriteMessage($"\n已插入 {pages.Length} 张图纸的目录，Excel：{target}");
     }
 
-    private static void Output(Document doc,BatchPlotForm form)
+    private static void Output(Document doc,BatchPlotForm form,PrintSheet? preview=null)
     {
-        var pages=form.Pages;
-        var files=form.Mode==2?new string[0]:form.Mode==1?
+        var pages=preview==null?form.Pages:new[]{preview};
+        var files=preview!=null||form.Mode==2?new string[0]:form.Mode==1?
             new[]{Path.Combine(form.Folder,form.Prefix+".pdf")}:
-            pages.Select((s,i)=>Path.Combine(form.Folder,s.OutputName(form.Prefix,i+1))).ToArray();
+            pages.Select((s,i)=>Path.Combine(form.Folder,form.FileFor(s,i))).ToArray();
         foreach(string file in files)
             if(File.Exists(file)||Directory.Exists(file))throw new IOException("已存在同名文件，请修改前缀："+file);
         var db=doc.Database;
@@ -225,81 +350,94 @@ public sealed class BatchPlotCommands
         var dcs=(Matrix3d.Rotation(-view.ViewTwist,view.ViewDirection,view.Target)*
             Matrix3d.Displacement(view.Target-Point3d.Origin)*Matrix3d.PlaneToWorld(view.ViewDirection)).Inverse();
         object old=AcApp.GetSystemVariable("BACKGROUNDPLOT");
+        string[] parts=preview==null&&form.Mode==1?pages.Select(_=>Path.Combine(Path.GetTempPath(),"TYPC-"+Guid.NewGuid().ToString("N")+".pdf")).ToArray():new string[0];
         int done=0;
         try
         {
             AcApp.SetSystemVariable("BACKGROUNDPLOT",0);
-            int step=form.Mode==1?pages.Length:1;
-            for(int i=0;i<pages.Length;i+=step)
+            for(int i=0;i<pages.Length;i++)
             {
-                var settings=new List<PlotSettings>();
-                var infos=new List<PlotInfo>();
-                try
+                var s=pages[i];
+                using var ps=new PlotSettings(true);
+                ps.CopyFrom(layout);
+                var v=PlotSettingsValidator.Current;
+                v.SetPlotConfigurationName(ps,form.Device,form.PaperFor(s));v.RefreshLists(ps);
+                v.SetPlotPaperUnits(ps,PlotPaperUnit.Millimeters);
+                v.SetPlotRotation(ps,PlotRotation.Degrees000);
+                var paper=ps.PlotPaperSize;
+                if((paper.X>paper.Y)!=(s.Width>s.Height))v.SetPlotRotation(ps,PlotRotation.Degrees090);
+                var ext=new Extents3d(new Point3d(s.Left,s.Bottom,0),new Point3d(s.Right,s.Top,0));
+                ext.TransformBy(dcs);
+                v.SetPlotType(ps,Autodesk.AutoCAD.DatabaseServices.PlotType.Window);
+                v.SetPlotWindowArea(ps,new Extents2d(ext.MinPoint.X,ext.MinPoint.Y,ext.MaxPoint.X,ext.MaxPoint.Y));
+                v.SetUseStandardScale(ps,true);v.SetStdScaleType(ps,StdScaleType.ScaleToFit);
+                v.SetPlotCentered(ps,true);
+                if(form.Style.Length>0){v.SetCurrentStyleSheet(ps,form.Style);ps.PlotPlotStyles=true;}
+                using var info=new PlotInfo{Layout=layout.ObjectId,OverrideSettings=ps};
+                using var validator=new PlotInfoValidator{MediaMatchingPolicy=MatchingPolicy.MatchEnabled};
+                validator.Validate(info);
+                if(preview!=null){Publish(info,doc.Name,null,true);return;}
+                string? path=form.Mode==2?null:form.Mode==1?parts[i]:files[i];
+                doc.Editor.WriteMessage($"\n正在输出第 {i+1} 张，共 {pages.Length} 张，图幅 {s.Paper}。");
+                if(path!=null && form.NeedsResize(s))
                 {
-                    for(int j=i;j<i+step;j++)
+                    string render=Path.Combine(Path.GetTempPath(),"TYPC-"+Guid.NewGuid().ToString("N")+".pdf");
+                    try
                     {
-                        var s=pages[j];
-                        var ps=new PlotSettings(true);settings.Add(ps);ps.CopyFrom(layout);
-                        var v=PlotSettingsValidator.Current;
-                        v.SetPlotConfigurationName(ps,form.Device,form.PaperFor(s));v.RefreshLists(ps);
-                        v.SetPlotPaperUnits(ps,PlotPaperUnit.Millimeters);
-                        v.SetPlotRotation(ps,PlotRotation.Degrees000);
-                        var paper=ps.PlotPaperSize;
-                        if((paper.X>paper.Y)!=(s.Width>s.Height))v.SetPlotRotation(ps,PlotRotation.Degrees090);
-                        var ext=new Extents3d(new Point3d(s.Left,s.Bottom,0),new Point3d(s.Right,s.Top,0));
-                        ext.TransformBy(dcs);
-                        v.SetPlotType(ps,Autodesk.AutoCAD.DatabaseServices.PlotType.Window);
-                        v.SetPlotWindowArea(ps,new Extents2d(ext.MinPoint.X,ext.MinPoint.Y,ext.MaxPoint.X,ext.MaxPoint.Y));
-                        v.SetUseStandardScale(ps,true);v.SetStdScaleType(ps,StdScaleType.ScaleToFit);
-                        v.SetPlotCentered(ps,true);
-                        if(form.Style.Length>0){v.SetCurrentStyleSheet(ps,form.Style);ps.PlotPlotStyles=true;}
-                        var info=new PlotInfo{Layout=layout.ObjectId,OverrideSettings=ps};infos.Add(info);
-                        using var validator=new PlotInfoValidator{MediaMatchingPolicy=MatchingPolicy.MatchEnabled};
-                        validator.Validate(info);
+                        Publish(info,doc.Name,render);
+                        var format=s.Format!;
+                        bool horizontal=s.Width>=s.Height;
+                        PdfBatch.FitSheet(render,path,horizontal?format.Long:format.Short,horizontal?format.Short:format.Long);
                     }
-                    string? path=form.Mode==2?null:files[i];
-                    doc.Editor.WriteMessage($"\n正在输出第 {i+1} 至 {i+step} 张，共 {pages.Length} 张。");
-                    Publish(infos,doc.Name,path);
-                    done+=step;
+                    finally {if(File.Exists(render))File.Delete(render);}
                 }
-                finally
-                {
-                    foreach(var info in infos)info.Dispose();
-                    foreach(var ps in settings)ps.Dispose();
-                }
+                else Publish(info,doc.Name,path);
+                if(form.Mode!=1)done++;
+            }
+            if(form.Mode==1)
+            {
+                PdfBatch.Merge(parts,files[0]);
+                done=pages.Length;
             }
         }
         finally
         {
             AcApp.SetSystemVariable("BACKGROUNDPLOT",old);
-            doc.Editor.WriteMessage($"\n已提交 {done}/{pages.Length} 张。");
+            foreach(string part in parts)
+            {
+                try {File.Delete(part);}
+                catch(IOException){doc.Editor.WriteMessage("\n临时页未清除："+part);}
+                catch(UnauthorizedAccessException){doc.Editor.WriteMessage("\n临时页未清除："+part);}
+            }
+            if(preview==null)doc.Editor.WriteMessage($"\n已提交 {done}/{pages.Length} 张。");
         }
     }
 
-    private static void Publish(List<PlotInfo> pages,string name,string? path)
+    private static void Publish(PlotInfo info,string name,string? path,bool preview=false)
     {
         string? tmp=path==null?null:Path.Combine(Path.GetDirectoryName(path)!,"TYPC-"+Guid.NewGuid().ToString("N")+".pdf");
         try
         {
-            using(var engine=PlotFactory.CreatePublishEngine())
+            using(var engine=preview?PlotFactory.CreatePreviewEngine(0):PlotFactory.CreatePublishEngine())
             {
                 engine.BeginPlot(null,null);
                 try
                 {
-                    engine.BeginDocument(pages[0],name,null,1,tmp!=null,tmp);
+                    engine.BeginDocument(info,name,null,1,tmp!=null,tmp);
                     try
                     {
-                        for(int i=0;i<pages.Count;i++)
-                        {
-                            using var page=new PlotPageInfo();
-                            engine.BeginPage(page,pages[i],i==pages.Count-1,null);
-                            try {engine.BeginGenerateGraphics(null);engine.EndGenerateGraphics(null);}
-                            finally {engine.EndPage(null);}
-                        }
+                        using var page=new PlotPageInfo();
+                        engine.BeginPage(page,info,true,null);
+                        try {engine.BeginGenerateGraphics(null);engine.EndGenerateGraphics(null);}
+                        finally {engine.EndPage(null);}
                     }
                     finally {engine.EndDocument(null);}
                 }
-                finally {engine.EndPlot(null);}
+                finally
+                {
+                    if(preview){using var end=new PreviewEndPlotInfo();engine.EndPlot(end);}
+                    else engine.EndPlot(null);
+                }
             }
             if(tmp!=null)
             {
