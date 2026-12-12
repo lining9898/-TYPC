@@ -61,6 +61,8 @@ internal static class TypcToolCatalog
     };
 
     internal static string[] Areas() => All.Select(x=>x.Area).Distinct().ToArray();
+    internal static string[] SidebarAreas() =>
+        Areas().Union(new[]{"计算工具","构件深化"}).ToArray();
     internal static string[] Groups(string area) =>
         All.Where(x=>x.Area==area).Select(x=>x.Group).Distinct().ToArray();
     internal static TypcTool[] Search(string? query) {

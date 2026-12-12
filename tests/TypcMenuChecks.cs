@@ -10,6 +10,8 @@ internal static class TypcMenuChecks
         Test(commands.Distinct(StringComparer.OrdinalIgnoreCase).Count()==commands.Length,"one real command per catalog entry");
         Test(TypcToolCatalog.Areas().SequenceEqual(new[]{"通用工具","图纸校审"}),"no empty future feature in top level");
         Test(TypcToolCatalog.Groups("通用工具").SequenceEqual(new[]{"图纸编号","批量打印","图块处理","文字处理","线型管理"}),"drafting has stable second-level groups");
+        Test(TypcToolCatalog.SidebarAreas().SequenceEqual(new[]{"通用工具","图纸校审","计算工具","构件深化"}),"sidebar sections");
+        Test(TypcToolCatalog.Search("计算工具").Length==0&&TypcToolCatalog.Search("构件深化").Length==0,"reserved sections have no commands");
         Test(TypcToolCatalog.Groups("构件深化").Length==0,"future modules can register later and are not shown as disabled commands");
         Test(TypcToolCatalog.Search("  ljjsdb ").Single().Label=="梁宽校审","case-insensitive search by command");
         Test(TypcToolCatalog.Search("线型").Length==3,"search finds related tools");

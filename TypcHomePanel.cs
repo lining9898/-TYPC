@@ -54,7 +54,10 @@ internal sealed class TypcHomePanel : UserControl
         _nav.Dock=DockStyle.Fill;_nav.BackColor=TypcBlue.Tint;_nav.Margin=Padding.Empty;
         _nav.FlowDirection=FlowDirection.TopDown;_nav.WrapContents=false;_nav.Padding=new Padding(7,9,7,0);
         AddNav("常用","", "home");
-        foreach(var area in TypcToolCatalog.Areas())AddNav(area,area,area=="图纸校审"?"review":"draft");
+        foreach(var area in TypcToolCatalog.SidebarAreas())
+            AddNav(area,area,area switch {
+                "图纸校审"=>"review","计算工具"=>"calculator","构件深化"=>"block",_=>"draft"
+            });
         layout.Controls.Add(_nav,0,1);
         _content.Dock=DockStyle.Fill;_content.Padding=new Padding(12,11,12,0);_content.Margin=Padding.Empty;
         _content.ColumnCount=1;_content.RowCount=4;
@@ -248,7 +251,13 @@ internal sealed class TypcHomePanel : UserControl
                 _tip.SetToolTip(card,tool.Hint+"  "+tool.Code);
                 _cards.Controls.Add(card);
             }
-            if(_cards.Controls.Count==0)_cards.Controls.Add(new Label{AutoSize=true,Text=q.Length>0?"没有匹配的命令":"暂无常用工具",ForeColor=TypcBlue.Muted});
+            if(_cards.Controls.Count==0)
+            {
+                bool emptyArea=q.Length==0&&_area.Length>0;
+                if(emptyArea)_status.Text="";
+                _cards.Controls.Add(new Label{AutoSize=true,Text=q.Length>0?"没有匹配的命令":
+                    emptyArea?"暂无工具":"暂无常用工具",ForeColor=TypcBlue.Muted});
+            }
             ResizeCards();
         } finally {_cards.ResumeLayout();}
         int rows=Math.Min(6,Math.Max(1,(_cards.Controls.Count+1)/2));
@@ -346,6 +355,10 @@ internal sealed class TypcGlyphButton : Button
                 case "line":L(5,11,9,3,13,11);L(7,8,11,8);L(1,16,6,16);L(8,16,10,16);L(12,16,18,16);break;
                 case "home":L(2,8,9,2,17,8,17,17,12,17,12,11,7,11,7,17,2,17,2,8);break;
                 case "draft":L(2,16,4,12,14,2,17,5,7,15,2,16);L(12,4,15,7);break;
+                case "calculator":
+                    g.DrawRectangle(p,3,1,13,17);g.DrawRectangle(p,5,3,9,4);
+                    for(int row=10;row<=16;row+=3)for(int col=6;col<=12;col+=3)L(col,row,col+1,row);
+                    break;
                 case "review":L(4,2,13,2,16,5,16,17,4,17,4,2);L(7,10,9,12,13,8);break;
                 default:g.DrawRectangle(p,3,3,13,13);L(6,7,13,7);L(6,11,13,11);break;
             }
