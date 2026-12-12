@@ -23,6 +23,20 @@ internal static class SpanChecks
         Assert(trace.Spans.Count==3 && trace.AnchorSpan==1,"three supported spans, central leader on middle span");
         Assert(trace.Spans.All(s=>!s.HasGap),"all three spans must be covered by real beam edges");
         Assert(trace.Spans.Select(s=>Math.Round(s.Samples[0].Width)).SequenceEqual(new[]{200.0,300.0,200.0}),"each span must be measured, including remote spans");
+        Assert(trace.Spans.All(s=>s.SpotChecks.Count==2),"two interior stations per known equal-width span");
+        Assert(trace.Spans[1].SpotChecks.Select(p=>p.X).SequenceEqual(new[]{3800.0,5200.0}),
+            "quarter stations are based on the clear span, not column centers");
+        var noSupport = SpanWidth.SampleKnownSegment(edges,anchor,1500,0.1);
+        Assert(noSupport.Count==2 && noSupport.All(p=>p.HasSameEdges(anchor) && p.Width==300),
+            "without supports only the proven local edge pair can be sampled");
+        var missingQuarter = new List<BeamEdge>{new BeamEdge(0,-100,4000,-100),
+            new BeamEdge(0,100,800,100),new BeamEdge(1200,100,4000,100)};
+        var sampleTrace = new BeamSpanTrace(0,0,1,0);
+        var substituted = SpanWidth.SampleStations(missingQuarter,sampleTrace,0,4000,1500,0.1);
+        Assert(substituted.Count==2 && substituted.Any(p=>p.X==2000) && substituted.All(p=>p.X!=1000),
+            "a broken edge at quarter point falls back to midpoint, without counting the missing width");
+        Assert(SpanWidth.SampleStations(missingQuarter.Take(1).ToList(),sampleTrace,0,4000,1500,0.1).Count==0,
+            "a lone edge does not yield a width");
         var local=new LocalBeamWidth(PlanWidth.Check(edges,4500,0,1500),300);
         for(int i=0;i<3;i++)
         {

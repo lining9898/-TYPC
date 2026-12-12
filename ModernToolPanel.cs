@@ -77,7 +77,8 @@ public sealed class ModernToolPanel : UserControl
             Tuple.Create("批量前后缀", "WZQF", "给选定文字、或按图块属性标记批量添加前后缀"));
 
         AddGroup(content, "05 校审", Accent05,
-            Tuple.Create("梁截面校审", "LJJS", "分别点选多个梁线和标注图层，每组回车确认，再框选校审范围"),
+            Tuple.Create("梁宽校审工作台", "LJJSDB", "框选范围，在一个窗口确认图层和参数"),
+            Tuple.Create("梁宽结果定位", "LJJSJG", "查看、定位和导出当前空间的梁宽校审结果"),
             Tuple.Create("梁校审设置", "LJJSSZ", "设置图纸单位、最大梁宽及允许差"),
             Tuple.Create("清除校审标记", "LJJSQC", "清除当前空间的梁截面校审标记"));
 

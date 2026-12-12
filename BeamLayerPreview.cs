@@ -36,14 +36,43 @@ internal sealed class BeamLayerPreview : IDisposable
         return count;
     }
 
+    internal static string PathKey(ObjectId[] path) => string.Join("/", Array.ConvertAll(path, id => id.Handle.ToString()));
+
     internal bool HighlightPath(Transaction transaction, ObjectId[] path)
     {
-        string key = string.Join("/", Array.ConvertAll(path, id => id.Handle.ToString()));
+        string key = PathKey(path);
         if (_activePaths.Contains(key)) return true;
         if (!SetHighlight(transaction, path, true)) return false;
         _activePaths.Add(key);
         _highlighted.Add(path);
         return true;
+    }
+
+    internal int SyncPaths(Dictionary<string,ObjectId[]> desired)
+    {
+        using var tx = _database.TransactionManager.StartOpenCloseTransaction();
+        bool refresh = false;
+        for (int i = _highlighted.Count - 1; i >= 0; i--)
+        {
+            var path = _highlighted[i];
+            string key = PathKey(path);
+            if (desired.ContainsKey(key)) continue;
+            if (!SetHighlight(tx, path, false)) refresh = true;
+            _activePaths.Remove(key);
+            _highlighted.RemoveAt(i);
+        }
+        if (refresh)
+        {
+            // A view refresh clears transient graphics; rebuild the active set.
+            foreach (var path in _highlighted) SetHighlight(tx, path, false);
+            _highlighted.Clear();
+            _activePaths.Clear();
+            _editor.Regen();
+        }
+        foreach (var path in desired.Values) HighlightPath(tx, path);
+        tx.Commit();
+        _editor.UpdateScreen();
+        return _highlighted.Count;
     }
 
     private static bool SetHighlight(Transaction transaction, ObjectId[] path, bool enable)

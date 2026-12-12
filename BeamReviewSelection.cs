@@ -123,7 +123,7 @@ internal sealed class BeamReviewSelection
     }
 
     internal static HashSet<ObjectId>? PickLayers(Editor editor, Database database, BeamLayerPreview preview,
-        BeamReviewRole role, HashSet<ObjectId>? beamLayers = null)
+        BeamReviewRole role, HashSet<ObjectId>? beamLayers = null, bool allowEmpty = false)
     {
         var layers = new HashSet<ObjectId>();
         string description = role switch
@@ -137,7 +137,7 @@ internal sealed class BeamReviewSelection
         if (role == BeamReviewRole.Support)
             editor.WriteMessage("\n可补选柱/墙支座图层；回车跳过。跨界无法确定时标为待核。");
         else if (role == BeamReviewRole.Central)
-            editor.WriteMessage("\n集中组：点选带梁号的截面标注；若只核原位截面可回车跳过。");
+            editor.WriteMessage("\n集中组：点文字取所在图层，正式校审再筛集中标注；若只核原位截面可回车跳过。");
         else if (role == BeamReviewRole.Local)
             editor.WriteMessage("\n原位组：点选 400×800 一类的原位截面尺寸；与集中标注共层时，两组各选一次；确认图内没有要核的原位尺寸再跳过。");
         else if (role == BeamReviewRole.Leader)
@@ -154,7 +154,7 @@ internal sealed class BeamReviewSelection
             var pick = editor.GetNestedEntity(options);
             if (pick.Status == PromptStatus.None)
             {
-                if (layers.Count > 0 || role != BeamReviewRole.Edge)
+                if (layers.Count > 0 || role != BeamReviewRole.Edge || allowEmpty)
                     return layers;
                 editor.WriteMessage($"\n请至少选一个{description}图层，按 Esc 可取消。");
                 continue;
@@ -185,7 +185,10 @@ internal sealed class BeamReviewSelection
                     layerId = ChooseLayer(editor, database, transaction, block.ObjectId, role, beamLayers);
                 else
                 {
-                    if (!IsSample(entity, transaction, role))
+                    bool textLayerPick = entity.Layer != "梁截面校审_结果" &&
+                        BeamReviewRolePolicy.CanPickLayerFromText(role, entity is DBText || entity is MText ||
+                            entity is MLeader textLeader && textLeader.ContentType == ContentType.MTextContent);
+                    if (!textLayerPick && !IsSample(entity, transaction, role))
                     {
                         editor.WriteMessage($"\n选中对象为 {entity.GetType().Name}，不属于可读取的{description}；可输入 L 列出图层。");
                         continue;
@@ -211,7 +214,7 @@ internal sealed class BeamReviewSelection
                 editor.UpdateScreen();
                 editor.WriteMessage($"\n已加入图层 {layerName}，高亮 {count} 个图元。");
                 if (count == 0)
-                    editor.WriteMessage("\n当前窗口未能高亮该层图元，图层仍已加入读取范围；可继续选其他层或回车确认。");
+                    editor.WriteMessage("\n该层已选，但没高亮到可读取对象。请核对图层和标注格式；可以继续选层。");
             }
             else
                 editor.WriteMessage($"\n图层 {layerName} 已选，跳过重复选择。");
@@ -277,8 +280,9 @@ internal sealed class BeamReviewSelection
         return result.Status == PromptStatus.OK ? layers[result.Value - 1] : ObjectId.Null;
     }
 
-    internal void Read(IEnumerable<ObjectId> ids)
+    internal void Read(IEnumerable<ObjectId> ids, double leaderEndpointTolerance)
     {
+        var loose = new Dictionary<string, List<BeamEdge>>();
         var walker = new BeamEntityWalker(_transaction, (entity, layer, transform, containers) =>
         {
             if (entity.Layer == "梁截面校审_结果") return;
@@ -309,11 +313,23 @@ internal sealed class BeamReviewSelection
                 }
                 // Preserve actual endpoints, even when one lies outside the review window.
                 if (intersects)
-                    LeaderStrokes.Add(new BeamLeaderPath(segments, entity is Leader));
+                {
+                    if (entity is Line && segments.Count == 1 && segments[0].Length > 0.001)
+                    {
+                        // Do not assemble across layers or across distinct block insertions.
+                        string key = layer.Handle.ToString() + "/" + string.Join("/", containers);
+                        if (!loose.TryGetValue(key, out var fragments)) loose.Add(key, fragments = new List<BeamEdge>());
+                        fragments.Add(segments[0]);
+                    }
+                    else
+                        LeaderStrokes.Add(new BeamLeaderPath(segments, entity is Leader));
+                }
             }
         });
         foreach (ObjectId id in ids)
             walker.Visit(id);
+        foreach (var fragments in loose.Values)
+            LeaderStrokes.AddRange(LeaderFragmentJoin.Join(fragments, leaderEndpointTolerance));
     }
 
     internal static bool IsEdge(Entity entity) => entity is Line || BeamPolylineGeometry.IsPolyline(entity);

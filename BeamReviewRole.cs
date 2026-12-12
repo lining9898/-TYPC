@@ -4,6 +4,10 @@ internal enum BeamReviewRole { Edge, Central, Local, Leader, Support }
 
 internal static class BeamReviewRolePolicy
 {
+    // An object picked to identify a layer is not necessarily a readable label.
+    internal static bool CanPickLayerFromText(BeamReviewRole role, bool isText) =>
+        isText && (role == BeamReviewRole.Central || role == BeamReviewRole.Local);
+
     internal static bool AcceptLabel(bool hasBeamId, bool centralLayer, bool localLayer) =>
         hasBeamId ? centralLayer : localLayer;
 

@@ -46,6 +46,7 @@ internal sealed class BeamSpan
 {
     internal readonly double Low, High;
     internal readonly List<WidthResult> Samples = new List<WidthResult>();
+    internal readonly List<WidthResult> SpotChecks = new List<WidthResult>();
     internal double? FirstGapStation;
     internal bool HasGap => FirstGapStation.HasValue;
 
@@ -190,7 +191,57 @@ internal static class SpanWidth
             if (result.Status == WidthStatus.Measured) span.Samples.Add(result);
             else if (!span.HasGap) span.FirstGapStation = station;
         }
+        span.SpotChecks.AddRange(SampleStations(aligned, trace, low, high, maxWidth, gapTolerance));
         return span;
+    }
+
+    // Sample the clear span first at 1/4 and 3/4. A missing pair or
+    // conflicting samples earns one midpoint check, never a fabricated width.
+    internal static List<WidthResult> SampleStations(IList<BeamEdge> aligned, BeamSpanTrace trace,
+        double low, double high, double maxWidth, double geometryTolerance)
+    {
+        var results = new List<WidthResult>(3);
+        if (high - low <= 4 * geometryTolerance) return results;
+        void Probe(double fraction)
+        {
+            double station = low + (high - low) * fraction;
+            var value = PlanWidth.Check(aligned, trace.X + station * trace.U, trace.Y + station * trace.V,
+                maxWidth, centerOnBeam: true);
+            if (value.Status == WidthStatus.Measured) results.Add(value);
+        }
+        Probe(0.25);
+        Probe(0.75);
+        if (results.Count < 2 || Math.Abs(results[0].Width - results[1].Width) > geometryTolerance)
+            Probe(0.5);
+        return results;
+    }
+
+    // Without supports we only know where these TWO proven edges overlap,
+    // not a clear span. Never probe beyond their shared projection.
+    internal static List<WidthResult> SampleKnownSegment(IList<BeamEdge> edges, WidthResult anchor,
+        double maxWidth, double geometryTolerance)
+    {
+        if (anchor.Status != WidthStatus.Measured || anchor.First == null || anchor.Second == null)
+            return new List<WidthResult>();
+        var axis = anchor.First;
+        var trace = new BeamSpanTrace(anchor.X, anchor.Y, axis.U, axis.V);
+        void Bounds(BeamEdge edge, out double low, out double high)
+        {
+            double a = (edge.X - trace.X) * trace.U + (edge.Y - trace.Y) * trace.V;
+            double b = a + edge.Length * (edge.U * trace.U + edge.V * trace.V);
+            low = Math.Min(a,b);
+            high = Math.Max(a,b);
+        }
+        Bounds(anchor.First, out double low1, out double high1);
+        Bounds(anchor.Second, out double low2, out double high2);
+        var aligned = new List<BeamEdge>();
+        foreach (var edge in edges)
+            if (Math.Abs(edge.U * trace.V - edge.V * trace.U) <= 0.001745328)
+                aligned.Add(edge);
+        var points = SampleStations(aligned, trace, Math.Max(low1,low2), Math.Min(high1,high2),
+            maxWidth, geometryTolerance);
+        points.RemoveAll(point => !point.HasSameEdges(anchor));
+        return points;
     }
 
     internal static bool Owns(BeamSpanTrace trace, BeamSpan span, WidthResult local, IList<BeamEdge> edges, double maxWidth)

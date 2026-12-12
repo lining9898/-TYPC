@@ -111,10 +111,12 @@ internal sealed class BeamLeaderPath
     internal readonly List<BeamEdge> Segments = new List<BeamEdge>();
     internal readonly double Length;
     internal readonly bool FirstIsAnchor;
+    internal readonly bool UncertainFragments;
 
-    internal BeamLeaderPath(IEnumerable<BeamEdge> segments, bool firstIsAnchor = false)
+    internal BeamLeaderPath(IEnumerable<BeamEdge> segments, bool firstIsAnchor = false, bool uncertainFragments = false)
     {
         FirstIsAnchor = firstIsAnchor;
+        UncertainFragments = uncertainFragments;
         foreach (var segment in segments)
             if (segment.Length > 0.001)
             {
@@ -145,7 +147,12 @@ internal static class LeaderWidth
         int validLength = 0, nearText = 0, checkedEnds = 0;
         foreach (var path in leaders)
         {
-            if (path.Segments.Count == 0 || path.Length < near || path.Length > 12 * textHeight)
+            if (path.Segments.Count == 0)
+                continue;
+            var last = path.Segments[path.Segments.Count - 1];
+            bool anchoredTailNear = path.FirstIsAnchor &&
+                text.Distance(last.X + last.U * last.Length, last.Y + last.V * last.Length) <= near;
+            if (!path.UncertainFragments && !anchoredTailNear && (path.Length < near || path.Length > 12 * textHeight))
                 continue;
             validLength++;
             bool close = false;
@@ -158,6 +165,8 @@ internal static class LeaderWidth
             if (!close)
                 continue;
             nearText++;
+            if (path.UncertainFragments)
+                return new WidthResult(WidthStatus.NoPair, detail: "标注附近的拆分引线有分叉、成环或链过长，请确认归属");
             var line = path.Segments[0];
             var tail = path.Segments[path.Segments.Count - 1];
             double endX = tail.X + tail.U * tail.Length, endY = tail.Y + tail.V * tail.Length;
@@ -206,5 +215,79 @@ internal static class LeaderWidth
         // The terminal segment may be perpendicular to the beam even when
         // the text baseline is not parallel to it.
         return PlanWidth.NearLeaderTip(edges, x, y, -towardY, towardX, towardX, towardY, maxWidth, reach);
+    }
+}
+
+internal static class LeaderFragmentJoin
+{
+    internal static List<BeamLeaderPath> Join(IList<BeamEdge> edges, double tolerance)
+    {
+        var result = new List<BeamLeaderPath>();
+        int count = edges.Count;
+        var neighbors = new List<int>[count*2];
+        var xs = new double[count*2];
+        var ys = new double[count*2];
+        var grid = new Dictionary<Tuple<long,long>, List<int>>();
+        for (int i=0;i<count;i++)
+        {
+            var e=edges[i];
+            xs[2*i]=e.X; ys[2*i]=e.Y;
+            xs[2*i+1]=e.X+e.U*e.Length; ys[2*i+1]=e.Y+e.V*e.Length;
+        }
+        double limit=tolerance*tolerance;
+        for (int p=0;p<neighbors.Length;p++)
+        {
+            neighbors[p]=new List<int>();
+            long ix=(long)Math.Floor(xs[p]/tolerance), iy=(long)Math.Floor(ys[p]/tolerance);
+            for (int dx=-1;dx<=1;dx++)
+                for (int dy=-1;dy<=1;dy++)
+                    if (grid.TryGetValue(Tuple.Create(ix+dx,iy+dy),out var old))
+                        foreach (int q in old)
+                        {
+                            if(q/2==p/2)continue;
+                            double x=xs[p]-xs[q], y=ys[p]-ys[q];
+                            if(x*x+y*y>limit)continue;
+                            neighbors[p].Add(q); neighbors[q].Add(p);
+                        }
+            var key=Tuple.Create(ix,iy);
+            if(!grid.TryGetValue(key,out var list))grid.Add(key,list=new List<int>());
+            list.Add(p);
+        }
+        var seen=new bool[count];
+        for(int i=0;i<count;i++)
+        {
+            if(seen[i])continue;
+            var component=new List<int>{i};
+            var ends=new List<int>();
+            bool branched=false;
+            seen[i]=true;
+            for(int j=0;j<component.Count;j++)
+                for(int side=0;side<2;side++)
+                {
+                    int p=2*component[j]+side;
+                    var links=neighbors[p];
+                    if(links.Count==0)ends.Add(p);
+                    else if(links.Count>1)branched=true;
+                    foreach(int q in links)
+                        if(!seen[q/2]){seen[q/2]=true;component.Add(q/2);}
+                }
+            if(ends.Count!=2||branched||component.Count>12)
+            {
+                result.Add(new BeamLeaderPath(component.ConvertAll(j=>edges[j]),uncertainFragments:true));
+                continue;
+            }
+            var chain=new List<BeamEdge>();
+            int start=ends[0];
+            while(chain.Count<component.Count)
+            {
+                int end=start^1;
+                chain.Add(new BeamEdge(xs[start],ys[start],xs[end],ys[end]));
+                if(neighbors[end].Count==0)break;
+                start=neighbors[end][0];
+            }
+            result.Add(chain.Count==component.Count?new BeamLeaderPath(chain):
+                new BeamLeaderPath(component.ConvertAll(j=>edges[j]),uncertainFragments:true));
+        }
+        return result;
     }
 }
