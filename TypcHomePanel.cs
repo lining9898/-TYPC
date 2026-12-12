@@ -117,6 +117,7 @@ internal sealed class TypcHomePanel : UserControl
     {
         _area=area;_allFavorites=false;SetSearchHint();
         _resetting=true;_groups.Items.Clear();
+        if(area.Length>0)_groups.Items.Add("全部分组");
         foreach(string group in TypcToolCatalog.Groups(area))_groups.Items.Add(group);
         if(_groups.Items.Count>0)_groups.SelectedIndex=0;
         _resetting=false;
@@ -135,7 +136,7 @@ internal sealed class TypcHomePanel : UserControl
         _title.Text=q.Length>0?"搜索结果":_area.Length>0?_area:"常用工具";
         TypcTool[] chosen=q.Length>0?TypcToolCatalog.Search(q):_area.Length==0
             ?( _allFavorites?TypcToolCatalog.All:TypcToolCatalog.All.Where(x=>ModernToolPanel.IsFavorite(x.Code)).OrderBy(x=>TypcToolCatalog.FavoriteOrder(x.Code)).ToArray() )
-            :TypcToolCatalog.All.Where(x=>x.Area==_area && x.Group==(_groups.SelectedItem as string)).ToArray();
+            :TypcToolCatalog.All.Where(x=>x.Area==_area && (_groups.SelectedIndex==0 || x.Group==(_groups.SelectedItem as string))).ToArray();
         _cards.SuspendLayout();
         try
         {
@@ -165,18 +166,27 @@ internal sealed class TypcHomePanel : UserControl
             if(chosen.Length==0)_cards.Controls.Add(new Label{AutoSize=true,Text=q.Length>0?"没有匹配的命令":"暂无常用工具",ForeColor=TypcBlue.Muted});
             ResizeCards();
         } finally {_cards.ResumeLayout();}
-        int rows=Math.Min(6,Math.Max(2,(chosen.Length+1)/2));
-        ContentHeight=45+31+33+36+(hasGroup?33:0)+rows*49+32;
+        int rows=Math.Min(6,Math.Max(1,(chosen.Length+1)/2));
+        ContentHeight=45+31+33+36+(hasGroup?33:0)+rows*49+17;
         ContentHeightChanged?.Invoke(this,EventArgs.Empty);
     }
     private void ResizeCards()
     {
-        int width=_cards.ClientSize.Width;
-        foreach(Control card in _cards.Controls)
-            if(card is TypcGlyphButton)
-                card.Width=Math.Max(90,((width-12-(chosenScrollbar()?SystemInformation.VerticalScrollBarWidth:0))/2));
+        const int columns=2;
+        int rows=(_cards.Controls.Count+1)/columns;
+        int width=_cards.Width;
+        if(rows*49>_cards.ClientSize.Height)
+            width-=SystemInformation.VerticalScrollBarWidth;
+        width=Math.Min(width,_cards.ClientSize.Width);
+        _cards.SuspendLayout();
+        try
+        {
+            foreach(Control card in _cards.Controls)
+                if(card is TypcGlyphButton)
+                    card.Width=Math.Max(1,width/columns-card.Margin.Horizontal);
+        }
+        finally {_cards.ResumeLayout();}
     }
-    private bool chosenScrollbar()=>_cards.Controls.Count>2*Math.Max(1,_cards.ClientSize.Height/49);
     protected override void Dispose(bool disposing)
     {if(disposing)_tip.Dispose();base.Dispose(disposing);}
 }
