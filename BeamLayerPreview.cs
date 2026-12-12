@@ -10,10 +10,8 @@ internal sealed class BeamLayerPreview : IDisposable
 {
     private readonly Database _database;
     private readonly Editor _editor;
-    private readonly Dictionary<ObjectId, List<ObjectId[]>> _edges = new();
-    private readonly Dictionary<ObjectId, List<ObjectId[]>> _labels = new();
     private readonly List<ObjectId[]> _highlighted = new();
-    private bool _indexed;
+    private readonly HashSet<string> _activePaths = new();
 
     internal BeamLayerPreview(Database database, Editor editor)
     {
@@ -21,48 +19,31 @@ internal sealed class BeamLayerPreview : IDisposable
         _editor = editor;
     }
 
-    internal int HighlightLayer(Transaction transaction, ObjectId layer, bool beamEdges)
+    internal int HighlightLayer(Transaction transaction, ObjectId layer, BeamReviewRole role, bool edgeLayer)
     {
-        if (!_indexed)
+        int count = 0;
+        var space = (BlockTableRecord)transaction.GetObject(_database.CurrentSpaceId, OpenMode.ForRead);
+        var walker = new BeamEntityWalker(transaction, (entity, effectiveLayer, _, containers) =>
         {
-            var space = (BlockTableRecord)transaction.GetObject(_database.CurrentSpaceId, OpenMode.ForRead);
-            var walker = new BeamEntityWalker(transaction, (entity, id, transform, containers) =>
-                IndexEntity(transaction, entity, id, transform, containers));
-            foreach (ObjectId id in space)
-                walker.Visit(id);
-            _indexed = true;
-        }
-
-        var index = beamEdges ? _edges : _labels;
-        if (!index.TryGetValue(layer, out var paths))
-            return 0;
-        int before = _highlighted.Count;
-        foreach (var path in paths)
-            if (SetHighlight(transaction, path, true))
-                _highlighted.Add(path);
-        return _highlighted.Count - before;
+            if (effectiveLayer != layer || !BeamReviewSelection.IsSample(entity, transaction, role, edgeLayer))
+                return;
+            var path = new ObjectId[containers.Count + 1];
+            containers.CopyTo(path);
+            path[containers.Count] = entity.ObjectId;
+            if (HighlightPath(transaction, path)) count++;
+        });
+        foreach (ObjectId id in space) walker.Visit(id);
+        return count;
     }
 
-    private void IndexEntity(Transaction transaction, Entity entity, ObjectId layer, Matrix3d transform, List<ObjectId> containers)
+    internal bool HighlightPath(Transaction transaction, ObjectId[] path)
     {
-        if (BeamReviewSelection.IsEdge(entity))
-            IndexPath(_edges, entity, layer, containers);
-        if (BeamReviewSelection.IsAnnotationSample(entity, transaction))
-            IndexPath(_labels, entity, layer, containers);
-    }
-
-    private static void IndexPath(Dictionary<ObjectId, List<ObjectId[]>> index, Entity entity,
-        ObjectId layer, List<ObjectId> containers)
-    {
-        if (!index.TryGetValue(layer, out var paths))
-        {
-            paths = new List<ObjectId[]>();
-            index.Add(layer, paths);
-        }
-        var path = new ObjectId[containers.Count + 1];
-        containers.CopyTo(path);
-        path[containers.Count] = entity.ObjectId;
-        paths.Add(path);
+        string key = string.Join("/", Array.ConvertAll(path, id => id.Handle.ToString()));
+        if (_activePaths.Contains(key)) return true;
+        if (!SetHighlight(transaction, path, true)) return false;
+        _activePaths.Add(key);
+        _highlighted.Add(path);
+        return true;
     }
 
     private static bool SetHighlight(Transaction transaction, ObjectId[] path, bool enable)
@@ -103,6 +84,7 @@ internal sealed class BeamLayerPreview : IDisposable
                 refresh = true;
         transaction.Commit();
         _highlighted.Clear();
+        _activePaths.Clear();
         if (refresh)
             _editor.Regen();
         else

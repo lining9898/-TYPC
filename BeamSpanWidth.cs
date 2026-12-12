@@ -46,7 +46,8 @@ internal sealed class BeamSpan
 {
     internal readonly double Low, High;
     internal readonly List<WidthResult> Samples = new List<WidthResult>();
-    internal bool HasGap;
+    internal double? FirstGapStation;
+    internal bool HasGap => FirstGapStation.HasValue;
 
     internal BeamSpan(double low, double high) { Low = low; High = high; }
     internal bool Contains(double station) => station > Low && station < High;
@@ -184,9 +185,10 @@ internal static class SpanWidth
         {
             if (cuts[i] - cuts[i - 1] <= gapTolerance) continue;
             double station = (cuts[i] + cuts[i - 1]) / 2;
-            var result = PlanWidth.Check(aligned, trace.X + station * trace.U, trace.Y + station * trace.V, maxWidth);
+            var result = PlanWidth.Check(aligned, trace.X + station * trace.U, trace.Y + station * trace.V,
+                maxWidth, centerOnBeam: true);
             if (result.Status == WidthStatus.Measured) span.Samples.Add(result);
-            else span.HasGap = true;
+            else if (!span.HasGap) span.FirstGapStation = station;
         }
         return span;
     }

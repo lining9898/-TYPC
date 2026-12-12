@@ -66,6 +66,12 @@ internal static class SpanChecks
             new BeamEdge(6100,-100,8900,-100),new BeamEdge(6100,100,7000,100),new BeamEdge(7100,100,8900,100)};
         var gap=SpanWidth.Trace(brokenInside,supports,anchor,1500,0.1);
         Assert(gap.Spans.Count==2,"a real gap must not connect an additional span");
+        var gapAnchor = PlanWidth.Check(brokenInside, 8000, 0, 1500);
+        var traceWithGap = SpanWidth.Trace(brokenInside, supports, gapAnchor, 1500, 0.1);
+        var gapSpan = traceWithGap.Spans[traceWithGap.AnchorSpan];
+        Assert(gapSpan.FirstGapStation is double gapStation &&
+            Math.Abs(traceWithGap.X + gapStation * traceWithGap.U - 7050) < 0.01,
+            "the gap marker must point to the missing edge segment within the span");
         var variable=new List<BeamEdge>(edges.Take(4)) {
             new BeamEdge(6100,-100,7500,-100),new BeamEdge(6100,100,7500,100),
             new BeamEdge(7500,-200,8900,-200),new BeamEdge(7500,200,8900,200)};

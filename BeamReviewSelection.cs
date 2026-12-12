@@ -93,7 +93,9 @@ internal sealed class BeamReviewSelection
     private readonly Transaction _transaction;
     private readonly BeamReviewWindow _window;
     private readonly HashSet<ObjectId> _edgeLayers;
-    private readonly HashSet<ObjectId> _labelLayers;
+    private readonly HashSet<ObjectId> _centralLayers;
+    private readonly HashSet<ObjectId> _localLayers;
+    private readonly HashSet<ObjectId> _leaderLayers;
     private readonly HashSet<ObjectId> _supportLayers;
 
     internal readonly List<BeamEdge> Edges = new();
@@ -102,27 +104,45 @@ internal sealed class BeamReviewSelection
     internal readonly List<BeamSupport> Supports = new();
     internal int SkippedSupports { get; private set; }
     internal int UnreadLabels { get; private set; }
+    internal int WrongRoleLabels { get; private set; }
+    internal int UnselectedLocalLabels { get; private set; }
     internal int SkippedArcs { get; private set; }
     internal int NestedBeamEdges { get; private set; }
 
     internal BeamReviewSelection(Transaction transaction, BeamReviewWindow window,
-        HashSet<ObjectId> edgeLayers, HashSet<ObjectId> labelLayers, HashSet<ObjectId> supportLayers)
+        HashSet<ObjectId> edgeLayers, HashSet<ObjectId> centralLayers, HashSet<ObjectId> localLayers,
+        HashSet<ObjectId> leaderLayers, HashSet<ObjectId> supportLayers)
     {
         _transaction = transaction;
         _window = window;
         _edgeLayers = edgeLayers;
-        _labelLayers = labelLayers;
+        _centralLayers = centralLayers;
+        _localLayers = localLayers;
+        _leaderLayers = leaderLayers;
         _supportLayers = supportLayers;
     }
 
-    internal static HashSet<ObjectId>? PickLayers(Editor editor, Database database, BeamLayerPreview preview, bool beamEdges, bool supports = false)
+    internal static HashSet<ObjectId>? PickLayers(Editor editor, Database database, BeamLayerPreview preview,
+        BeamReviewRole role, HashSet<ObjectId>? beamLayers = null)
     {
         var layers = new HashSet<ObjectId>();
-        string description = supports ? "柱/墙支座闭合轮廓" : beamEdges ? "梁边线" : "梁截面文字或引线";
-        if (supports)
-            editor.WriteMessage("\n连续跨可补选柱/墙的闭合直线轮廓图层；回车跳过。跨界无法确定时将标为待核。");
-        else if (!beamEdges)
-            editor.WriteMessage("\n文字与引线不同层时，请分别点选文字和引线，将两类图层都加入本组。");
+        string description = role switch
+        {
+            BeamReviewRole.Edge => "梁边线",
+            BeamReviewRole.Central => "集中标注",
+            BeamReviewRole.Local => "原位截面尺寸",
+            BeamReviewRole.Leader => "独立引线",
+            _ => "柱/墙支座闭合轮廓"
+        };
+        if (role == BeamReviewRole.Support)
+            editor.WriteMessage("\n可补选柱/墙支座图层；回车跳过。跨界无法确定时标为待核。");
+        else if (role == BeamReviewRole.Central)
+            editor.WriteMessage("\n集中组：点选带梁号的截面标注；若只核原位截面可回车跳过。");
+        else if (role == BeamReviewRole.Local)
+            editor.WriteMessage("\n原位组：点选 400×800 一类的原位截面尺寸；与集中标注共层时，两组各选一次；确认图内没有要核的原位尺寸再跳过。");
+        else if (role == BeamReviewRole.Leader)
+            editor.WriteMessage("\n引线组：点选独立引线；MLeader 自带箭头从标注自动读取，不需要重复选。普通短线与梁边共层时不作为引线。");
+
         while (true)
         {
             var options = new PromptNestedEntityOptions(
@@ -134,7 +154,7 @@ internal sealed class BeamReviewSelection
             var pick = editor.GetNestedEntity(options);
             if (pick.Status == PromptStatus.None)
             {
-                if (layers.Count > 0 || supports)
+                if (layers.Count > 0 || role != BeamReviewRole.Edge)
                     return layers;
                 editor.WriteMessage($"\n请至少选一个{description}图层，按 Esc 可取消。");
                 continue;
@@ -151,7 +171,7 @@ internal sealed class BeamReviewSelection
             ObjectId layerId;
             if (pick.Status == PromptStatus.Keyword)
             {
-                layerId = ChooseLayer(editor, database, transaction, ObjectId.Null, beamEdges, supports);
+                layerId = ChooseLayer(editor, database, transaction, ObjectId.Null, role, beamLayers);
             }
             else
             {
@@ -162,10 +182,10 @@ internal sealed class BeamReviewSelection
                 }
                 Entity entity = BeamPolylineGeometry.ResolvePickedEntity(transaction, picked);
                 if (entity is BlockReference block)
-                    layerId = ChooseLayer(editor, database, transaction, block.ObjectId, beamEdges, supports);
+                    layerId = ChooseLayer(editor, database, transaction, block.ObjectId, role, beamLayers);
                 else
                 {
-                    if (!IsSample(entity, transaction, beamEdges, supports))
+                    if (!IsSample(entity, transaction, role))
                     {
                         editor.WriteMessage($"\n选中对象为 {entity.GetType().Name}，不属于可读取的{description}；可输入 L 列出图层。");
                         continue;
@@ -181,10 +201,12 @@ internal sealed class BeamReviewSelection
                 }
             }
             if (layerId.IsNull) continue;
+            if (role == BeamReviewRole.Leader && beamLayers != null && beamLayers.Contains(layerId))
+                editor.WriteMessage("\n引线与梁边共层：只读取标准 LEADER，不把普通线段或折线当作引线。");
             string layerName = ((LayerTableRecord)transaction.GetObject(layerId, OpenMode.ForRead)).Name;
             if (layers.Add(layerId))
             {
-                int count = preview.HighlightLayer(transaction, layerId, beamEdges || supports);
+                int count = preview.HighlightLayer(transaction, layerId, role, beamLayers?.Contains(layerId) == true);
                 transaction.Commit();
                 editor.UpdateScreen();
                 editor.WriteMessage($"\n已加入图层 {layerName}，高亮 {count} 个图元。");
@@ -196,16 +218,37 @@ internal sealed class BeamReviewSelection
         }
     }
 
-    private static bool IsSample(Entity entity, Transaction transaction, bool beamEdges, bool supports) =>
-        supports ? IsSupport(entity, transaction) : beamEdges ? IsEdge(entity) : IsAnnotationSample(entity, transaction);
+    internal static bool IsSample(Entity entity, Transaction transaction, BeamReviewRole role,
+        bool edgeLayer = false)
+    {
+        if (entity.Layer == "梁截面校审_结果") return false;
+        if (role == BeamReviewRole.Support) return IsSupport(entity, transaction);
+        if (role == BeamReviewRole.Edge) return IsEdge(entity);
+        if (role == BeamReviewRole.Leader)
+            return BeamReviewRolePolicy.AcceptLeader(entity is Leader, edgeLayer, true) &&
+                TryGetLeaderPoints(entity, transaction, out _);
+
+        string? text = null;
+        if (entity is DBText single) text = single.TextString;
+        else if (entity is MText multi) text = multi.Text;
+        else if (entity is MLeader leader && leader.ContentType == ContentType.MTextContent)
+        {
+            using MText? mtext = leader.MText;
+            text = mtext?.Text;
+        }
+        if (text == null) return false;
+        var label = SectionLabel.ReadAnnotation(text, 0, 0, 1);
+        return label != null && BeamReviewRolePolicy.AcceptLabel(label.Id.Length > 0,
+            role == BeamReviewRole.Central, role == BeamReviewRole.Local);
+    }
 
     private static ObjectId ChooseLayer(Editor editor, Database database, Transaction transaction,
-        ObjectId root, bool beamEdges, bool supports)
+        ObjectId root, BeamReviewRole role, HashSet<ObjectId>? beamLayers)
     {
         var counts = new Dictionary<ObjectId, int>();
         var walker = new BeamEntityWalker(transaction, (entity, layer, _, __) =>
         {
-            if (!IsSample(entity, transaction, beamEdges, supports)) return;
+            if (!IsSample(entity, transaction, role, beamLayers?.Contains(layer) == true)) return;
             counts.TryGetValue(layer, out int count);
             counts[layer] = count + 1;
         });
@@ -238,6 +281,7 @@ internal sealed class BeamReviewSelection
     {
         var walker = new BeamEntityWalker(_transaction, (entity, layer, transform, containers) =>
         {
+            if (entity.Layer == "梁截面校审_结果") return;
             if (_edgeLayers.Contains(layer))
             {
                 int before = Edges.Count;
@@ -247,28 +291,25 @@ internal sealed class BeamReviewSelection
             }
             if (_supportLayers.Contains(layer) && IsSupport(entity, _transaction))
                 ReadSupport(entity, transform);
-            if (_labelLayers.Contains(layer))
+            bool central = _centralLayers.Contains(layer);
+            bool local = _localLayers.Contains(layer);
+            if (central || local) ReadLabel(entity, transform, central, local);
+            if (BeamReviewRolePolicy.AcceptLeader(entity is Leader, _edgeLayers.Contains(layer),
+                    _leaderLayers.Contains(layer)) &&
+                TryGetLeaderPoints(entity, _transaction, out var points))
             {
-                ReadLabel(entity, transform);
-                // Native LEADER is distinct from beam geometry even on a shared layer.
-                // Plain lines/polylines on a beam layer remain excluded to prevent self-matching.
-                if ((entity is Leader || !_edgeLayers.Contains(layer)) &&
-                    TryGetLeaderPoints(entity, _transaction, out var points))
+                var segments = new List<BeamEdge>();
+                bool intersects = false;
+                for (int i = 1; i < points.Count; i++)
                 {
-                    var segments = new List<BeamEdge>();
-                    bool intersects = false;
-                    for (int i = 1; i < points.Count; i++)
-                    {
-                        var a = points[i - 1].TransformBy(transform);
-                        var b = points[i].TransformBy(transform);
-                        intersects |= _window.Intersects(a, b);
-                        segments.Add(new BeamEdge(a.X, a.Y, b.X, b.Y));
-                    }
-                    // Preserve real endpoints: clipping the tail would invent
-                    // an anchor, while dropping crossing paths loses callouts.
-                    if (intersects)
-                        LeaderStrokes.Add(new BeamLeaderPath(segments, entity is Leader));
+                    var a = points[i - 1].TransformBy(transform);
+                    var b = points[i].TransformBy(transform);
+                    intersects |= _window.Intersects(a, b);
+                    segments.Add(new BeamEdge(a.X, a.Y, b.X, b.Y));
                 }
+                // Preserve actual endpoints, even when one lies outside the review window.
+                if (intersects)
+                    LeaderStrokes.Add(new BeamLeaderPath(segments, entity is Leader));
             }
         });
         foreach (ObjectId id in ids)
@@ -301,8 +342,6 @@ internal sealed class BeamReviewSelection
     }
     internal static bool IsLabel(Entity entity) => entity is DBText || entity is MText || entity is MLeader;
 
-    internal static bool IsAnnotationSample(Entity entity, Transaction transaction) => IsLabel(entity) ||
-        TryGetLeaderPoints(entity, transaction, out _);
 
     private static bool TryGetLeaderPoints(Entity entity, Transaction transaction, out List<Point3d> points)
     {
@@ -348,16 +387,16 @@ internal sealed class BeamReviewSelection
         }
     }
 
-    private void ReadLabel(Entity entity, Matrix3d transform)
+    private void ReadLabel(Entity entity, Matrix3d transform, bool central, bool local)
     {
         if (entity is DBText text)
         {
             Point3d point = text.IsDefaultAlignment ? text.Position : text.AlignmentPoint;
-            AddLabel(text.TextString, point, text.Height, transform, point, text.Rotation, text);
+            AddLabel(text.TextString, point, text.Height, transform, point, text.Rotation, central, local, text);
         }
         else if (entity is MText multiText)
         {
-            AddLabel(multiText.Text, multiText.Location, multiText.TextHeight, transform, multiText.Location, multiText.Rotation, multiText);
+            AddLabel(multiText.Text, multiText.Location, multiText.TextHeight, transform, multiText.Location, multiText.Rotation, central, local, multiText);
         }
         else if (entity is MLeader leader && leader.ContentType == ContentType.MTextContent)
         {
@@ -376,13 +415,13 @@ internal sealed class BeamReviewSelection
                         nextVertex = leader.GetVertex(line, 1);
                 }
             AddLabel(leaderText.Text, leader.TextLocation, leaderText.TextHeight, transform,
-                arrowCount == 1 ? arrow : null, leaderText.Rotation, explicitLeader: true,
+                arrowCount == 1 ? arrow : null, leaderText.Rotation, central, local, explicitLeader: true,
                 nextVertex: nextVertex);
         }
     }
 
     private void AddLabel(string content, Point3d point, double height, Matrix3d transform,
-        Point3d? localAnchor, double rotation, Entity? textEntity = null, bool explicitLeader = false,
+        Point3d? localAnchor, double rotation, bool central, bool local, Entity? textEntity = null, bool explicitLeader = false,
         Point3d? nextVertex = null)
     {
         Point3d origin = point.TransformBy(transform);
@@ -400,6 +439,12 @@ internal sealed class BeamReviewSelection
         if (label == null)
         {
             UnreadLabels++;
+            return;
+        }
+        if (!BeamReviewRolePolicy.AcceptLabel(label.Id.Length > 0, central, local))
+        {
+            WrongRoleLabels++;
+            if (label.Id.Length == 0) UnselectedLocalLabels++;
             return;
         }
         label.AnchorX = useAnchor ? anchor!.Value.X : double.NaN;

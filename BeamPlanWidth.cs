@@ -58,6 +58,33 @@ namespace CadDrawingNumber
         private const double ParallelSine = 0.001745328; // 0.1 degrees
         private const double PositionEpsilon = 0.001;
 
+
+        // Measure only the selected station, never infer a full span from two picks.
+        internal static WidthResult MeasureSelectedPair(BeamEdge a, BeamEdge b,
+            double pickX, double pickY, double maxWidth)
+        {
+            if (!(a.Length > PositionEpsilon && b.Length > PositionEpsilon && maxWidth > 0) ||
+                !Parallel(a, b))
+                return new WidthResult(WidthStatus.NoPair, detail: "两边不是可配对的平行直线段");
+            double station = (pickX - a.X) * a.U + (pickY - a.Y) * a.V;
+            double start = (b.X - a.X) * a.U + (b.Y - a.Y) * a.V;
+            double dot = a.U * b.U + a.V * b.V;
+            double end = start + dot * b.Length;
+            double low = Math.Max(0, Math.Min(start, end));
+            double high = Math.Min(a.Length, Math.Max(start, end));
+            if (!(high - low > PositionEpsilon && station >= low && station <= high))
+                return new WidthResult(WidthStatus.NoPair, detail: "第一点不在两边的共同投影范围内，请在同一跨内重新点选");
+            double x = a.X + a.U * station;
+            double y = a.Y + a.V * station;
+            double s = (station - start) / dot;
+            double bx = b.X + b.U * s;
+            double by = b.Y + b.V * s;
+            double width = Math.Abs(a.U * (by - y) - a.V * (bx - x));
+            if (!(width > PositionEpsilon && width <= maxWidth))
+                return new WidthResult(WidthStatus.NoPair, detail: "两边重合或间距超过设置的最大梁宽");
+            return new WidthResult(WidthStatus.Measured, width, (x + bx) / 2, (y + by) / 2, a, b);
+        }
+
         internal static WidthResult Check(IList<BeamEdge> edges, double x, double y, double searchDistance,
             bool centerOnBeam = false)
         {

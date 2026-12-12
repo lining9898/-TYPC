@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\BeamPlanWidth.cs" Link="BeamPlanWidth.cs" />
+    <Compile Include="..\BeamReviewRole.cs" Link="BeamReviewRole.cs" />
     <Compile Include="..\BeamLeaderWidth.cs" Link="BeamLeaderWidth.cs" />
     <Compile Include="..\BeamSpanWidth.cs" Link="BeamSpanWidth.cs" />
     <Compile Include="..\BeamNestedLayer.cs" Link="BeamNestedLayer.cs" />

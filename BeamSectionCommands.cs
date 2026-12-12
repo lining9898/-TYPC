@@ -13,6 +13,8 @@ public sealed class BeamSectionCommands
 {
     private const string ResultLayer = "梁截面校审_结果";
     private const string ResultApp = "BeamSectionReview";
+    private const short MismatchColor = 1;
+    private const short ReviewColor = 30;
     private static double _unitsPerMillimeter = 1;
     private static double _maxWidth = 1500;
     private static double _tolerance = 1;
@@ -90,18 +92,26 @@ public sealed class BeamSectionCommands
         {
             LoadSettings(database, editor);
             HashSet<ObjectId>? beamLayers;
-            HashSet<ObjectId>? labelLayers;
+            HashSet<ObjectId>? centralLayers, localLayers, leaderLayers;
             HashSet<ObjectId>? supportLayers;
             BeamReviewWindow window;
             using (var preview = new BeamLayerPreview(database, editor))
             {
-                beamLayers = BeamReviewSelection.PickLayers(editor, database, preview, beamEdges: true);
+                beamLayers = BeamReviewSelection.PickLayers(editor, database, preview, BeamReviewRole.Edge);
                 if (beamLayers == null)
                     return;
-                labelLayers = BeamReviewSelection.PickLayers(editor, database, preview, beamEdges: false);
-                if (labelLayers == null)
+                centralLayers = BeamReviewSelection.PickLayers(editor, database, preview, BeamReviewRole.Central);
+                if (centralLayers == null) return;
+                localLayers = BeamReviewSelection.PickLayers(editor, database, preview, BeamReviewRole.Local);
+                if (localLayers == null) return;
+                if (centralLayers.Count == 0 && localLayers.Count == 0)
+                {
+                    editor.WriteMessage("\n至少选择一组截面标注图层；本次未校审。");
                     return;
-                supportLayers = BeamReviewSelection.PickLayers(editor, database, preview, beamEdges: true, supports: true);
+                }
+                leaderLayers = BeamReviewSelection.PickLayers(editor, database, preview, BeamReviewRole.Leader, beamLayers);
+                if (leaderLayers == null) return;
+                supportLayers = BeamReviewSelection.PickLayers(editor, database, preview, BeamReviewRole.Support);
                 if (supportLayers == null)
                     return;
 
@@ -129,14 +139,20 @@ public sealed class BeamSectionCommands
             BeamReviewSelection scope;
             using (var transaction = database.TransactionManager.StartOpenCloseTransaction())
             {
-                scope = new BeamReviewSelection(transaction, window, beamLayers, labelLayers, supportLayers);
+                scope = new BeamReviewSelection(transaction, window, beamLayers, centralLayers, localLayers, leaderLayers, supportLayers);
                 scope.Read(picked);
             }
             editor.WriteMessage(
                 $"\n框内识别到直线梁边段 {scope.Edges.Count} 个、引线路径 {scope.LeaderStrokes.Count} 条、矩形截面标注 {scope.Labels.Count} 条。" +
                 $"支座轮廓 {scope.Supports.Count} 个，跳过非凸支座 {scope.SkippedSupports} 个。" +
-                $"同层未识别文字 {scope.UnreadLabels} 条，跳过弧段 {scope.SkippedArcs} 个。");
+                $"同层未识别文字 {scope.UnreadLabels} 条，类型与选层不符 {scope.WrongRoleLabels} 条，跳过弧段 {scope.SkippedArcs} 个。");
             WriteDiagnostics(editor, selectionStats, scope);
+            if (scope.UnselectedLocalLabels > 0)
+            {
+                editor.WriteMessage($"\n发现 {scope.UnselectedLocalLabels} 条原位尺寸在未选入原位组的集中标注图层上。" +
+                    "为避免误用集中值，本次未写结果。请重新运行命令，把对应图层也加入原位组。");
+                return;
+            }
             if (scope.Labels.Count == 0)
                 return;
 
@@ -144,8 +160,8 @@ public sealed class BeamSectionCommands
             int differences = 0;
             int unresolved = 0;
             int covered = 0;
+            int unresolvedRanges = 0;
             var markers = new List<Marker>();
-            var rangeNotes = new List<string>();
             double maxWidth = _maxWidth * _unitsPerMillimeter;
             var located = new Dictionary<SectionLabel, WidthResult>();
             foreach (var item in scope.Labels)
@@ -165,7 +181,6 @@ public sealed class BeamSectionCommands
                 string name = $"{label.Id} {label.Size}";
                 try
                 {
-                    Point3d origin = new(label.X, label.Y, 0);
                     WidthResult result = located[label];
                     if (result.Status != WidthStatus.Measured)
                     {
@@ -176,16 +191,16 @@ public sealed class BeamSectionCommands
                             : !label.HasExplicitLeader
                                 ? "未找到能唯一定位梁边的引线，请核对引线图层与框选范围"
                                 : "没有找到能唯一归属的梁边或引线";
-                        markers.Add(new Marker(origin, label, 30, $"{name}  梁宽待核：{reason}"));
+                        markers.Add(new Marker(label, ReviewColor, $"{name} 梁宽待核：{reason}（LJJSFH 单项复核）", allowManual: true));
                         continue;
                     }
-                    ReviewSpans(scope, label, result, located, maxWidth, markers, rangeNotes,
-                        ref passed, ref differences, ref unresolved, ref covered, adoptedLocals);
+                    ReviewSpans(scope, label, result, located, maxWidth, markers,
+                        ref passed, ref differences, ref unresolved, ref unresolvedRanges, ref covered, adoptedLocals);
                 }
                 catch (System.Exception error)
                 {
                     unresolved++;
-                    markers.Add(new Marker(new Point3d(label.X, label.Y, 0), label, 30,
+                    markers.Add(new Marker(label, ReviewColor,
                         $"{name}  梁宽待核：处理异常 {error.Message}"));
                 }
             }
@@ -206,7 +221,7 @@ public sealed class BeamSectionCommands
                             ? "附近有多组候选梁边，无法唯一归属"
                             : result.Detail.Length > 0 ? result.Detail
                             : "没有找到能唯一归属的梁边或引线";
-                        markers.Add(new Marker(new Point3d(label.X, label.Y, 0), label, 30, $"{name}  梁宽待核：{reason}"));
+                        markers.Add(new Marker(label, ReviewColor, $"{name} 梁宽待核：{reason}（LJJSFH 单项复核）", allowManual: true));
                         continue;
                     }
                     CompareAtPoint(label, result, name, markers, ref passed, ref differences);
@@ -214,7 +229,7 @@ public sealed class BeamSectionCommands
                 catch (System.Exception error)
                 {
                     unresolved++;
-                    markers.Add(new Marker(new Point3d(label.X, label.Y, 0), label, 30,
+                    markers.Add(new Marker(label, ReviewColor,
                         $"{name}  梁宽待核：处理异常 {error.Message}"));
                 }
             }
@@ -225,9 +240,8 @@ public sealed class BeamSectionCommands
             editor.Regen();
             foreach (var marker in markers)
                 editor.WriteMessage($"\n{marker.Text}  ({marker.Point.X:0.##}, {marker.Point.Y:0.##})");
-            foreach (string note in rangeNotes)
-                editor.WriteMessage($"\n{note}");
-            editor.WriteMessage($"\n梁宽校审完成（含局部和逐跨检查项）：一致 {passed} 项，不一致 {differences} 项，宽度待复核 {unresolved} 项。连续范围待核 {rangeNotes.Count} 项，原位覆盖集中值 {covered} 跨。");
+            editor.WriteMessage($"\n梁宽校审完成：一致 {passed} 项，不一致 {differences} 项，宽度待核 {unresolved} 项，" +
+                $"连续范围待核 {unresolvedRanges} 项，原位覆盖集中值 {covered} 跨。红色云线标不一致，橙色云线标待核。");
         }
         catch (System.Exception error)
         {
@@ -237,8 +251,7 @@ public sealed class BeamSectionCommands
 
     // Width-only review: compare the section size written in the drawing with
     // the measured distance between the two beam edge lines. No span count or
-    // support outline is required, and labels that cannot be
-    // located are reported on the command line instead of cluttering the drawing.
+    // support outline is required. Unlocated labels are marked at the text.
     [CommandMethod("LJKZ", CommandFlags.Modal)]
     [CommandMethod("BEAMWIDTHCHECK", CommandFlags.Modal)]
     public void CheckWidthOnly()
@@ -252,16 +265,24 @@ public sealed class BeamSectionCommands
         {
             LoadSettings(database, editor);
             HashSet<ObjectId>? beamLayers;
-            HashSet<ObjectId>? labelLayers;
+            HashSet<ObjectId>? centralLayers, localLayers, leaderLayers;
             BeamReviewWindow window;
             using (var preview = new BeamLayerPreview(database, editor))
             {
-                beamLayers = BeamReviewSelection.PickLayers(editor, database, preview, beamEdges: true);
+                beamLayers = BeamReviewSelection.PickLayers(editor, database, preview, BeamReviewRole.Edge);
                 if (beamLayers == null)
                     return;
-                labelLayers = BeamReviewSelection.PickLayers(editor, database, preview, beamEdges: false);
-                if (labelLayers == null)
+                centralLayers = BeamReviewSelection.PickLayers(editor, database, preview, BeamReviewRole.Central);
+                if (centralLayers == null) return;
+                localLayers = BeamReviewSelection.PickLayers(editor, database, preview, BeamReviewRole.Local);
+                if (localLayers == null) return;
+                if (centralLayers.Count == 0 && localLayers.Count == 0)
+                {
+                    editor.WriteMessage("\n至少选择一组截面标注图层；本次未校审。");
                     return;
+                }
+                leaderLayers = BeamReviewSelection.PickLayers(editor, database, preview, BeamReviewRole.Leader, beamLayers);
+                if (leaderLayers == null) return;
 
                 var first = editor.GetPoint("\n指定梁宽校审范围的第一个角点: ");
                 if (first.Status != PromptStatus.OK)
@@ -287,56 +308,279 @@ public sealed class BeamSectionCommands
             BeamReviewSelection scope;
             using (var transaction = database.TransactionManager.StartOpenCloseTransaction())
             {
-                scope = new BeamReviewSelection(transaction, window, beamLayers, labelLayers, new HashSet<ObjectId>());
+                scope = new BeamReviewSelection(transaction, window, beamLayers, centralLayers, localLayers, leaderLayers, new HashSet<ObjectId>());
                 scope.Read(picked);
             }
             editor.WriteMessage(
                 $"\n框内识别到直线梁边段 {scope.Edges.Count} 个、截面标注 {scope.Labels.Count} 条。");
             WriteDiagnostics(editor, selectionStats, scope);
+            if (scope.UnselectedLocalLabels > 0)
+            {
+                editor.WriteMessage($"\n发现 {scope.UnselectedLocalLabels} 条原位尺寸在未选入原位组的集中标注图层上。" +
+                    "为避免误用集中值，本次未写结果。请重新运行命令，把对应图层也加入原位组。");
+                return;
+            }
             if (scope.Labels.Count == 0)
                 return;
 
             double maxWidth = _maxWidth * _unitsPerMillimeter;
             int passed = 0, differences = 0, unresolved = 0;
             var markers = new List<Marker>();
-            var unresolvedNotes = new List<string>();
+            var localCandidates = new Dictionary<SectionLabel, WidthResult>();
+            foreach (var local in scope.Labels)
+                if (local.Id.Length == 0)
+                {
+                    try { localCandidates.Add(local, LocateLabel(scope, local, maxWidth)); }
+                    catch (System.Exception error)
+                    { localCandidates.Add(local, new WidthResult(WidthStatus.NoPair, detail: error.Message)); }
+                }
             foreach (var label in scope.Labels)
             {
                 string name = label.Id.Length == 0 ? $"原位 {label.Size}" : $"{label.Id} {label.Size}";
                 try
                 {
-                    WidthResult result = LocateLabel(scope, label, maxWidth);
+                    WidthResult result = localCandidates.TryGetValue(label, out var localResult)
+                        ? localResult : LocateLabel(scope, label, maxWidth);
                     if (result.Status != WidthStatus.Measured)
                     {
                         unresolved++;
                         string diagnostic = result.Status == WidthStatus.Ambiguous
                             ? "附近有多组候选梁边，无法唯一归属"
                             : result.Detail.Length > 0 ? result.Detail : "附近未找到成对梁边";
-                        unresolvedNotes.Add($"{name}：{diagnostic} ({label.X:0.##}, {label.Y:0.##})");
+                        markers.Add(new Marker(label, ReviewColor, $"{name} 梁宽待核：{diagnostic}（LJJSFH 单项复核）", allowManual: true));
                         continue;
+                    }
+                    if (label.Id.Length > 0)
+                    {
+                        bool checkSpan = false;
+                        foreach (var local in localCandidates)
+                            if (result.HasSameEdges(local.Value) || LocalNearAnchorEdges(result, local.Key, maxWidth))
+                            {
+                                checkSpan = true;
+                                break;
+                            }
+                        if (checkSpan)
+                        {
+                            unresolved++;
+                            markers.Add(new Marker(result, label, ReviewColor,
+                                $"{name} 梁宽待核：附近有原位截面，快速模式不套用集中值，请用 LJJS 分跨核定"));
+                            continue;
+                        }
                     }
                     CompareAtPoint(label, result, name, markers, ref passed, ref differences);
                 }
                 catch (System.Exception error)
                 {
                     unresolved++;
-                    unresolvedNotes.Add($"{name}：处理异常 {error.Message}");
+                    markers.Add(new Marker(label, ReviewColor, $"{name} 梁宽待核：处理异常 {error.Message}"));
                 }
             }
             bool layerUnlocked = WriteMarkers(database, markers, window);
             if (layerUnlocked)
                 editor.WriteMessage("\n结果图层原为锁定状态，已临时解锁写入并恢复。");
             editor.Regen();
-            foreach (string note in unresolvedNotes)
-                editor.WriteMessage($"\n未定位，{note}");
+            foreach (var marker in markers)
+                editor.WriteMessage($"\n{marker.Text}  ({marker.Point.X:0.##}, {marker.Point.Y:0.##})");
             editor.WriteMessage(
-                $"\n梁宽校审完成：一致 {passed} 项，不一致 {differences} 项，未定位 {unresolved} 项（未定位项不在图面标记）。");
+                $"\n梁宽校审完成：一致 {passed} 项，红色云线为不一致 {differences} 项，橙色云线为待核 {unresolved} 项。");
         }
         catch (System.Exception error)
         {
             editor.WriteMessage($"\n梁宽校审中止：{error.Message}");
         }
     }
+
+    [CommandMethod("LJJSFH", CommandFlags.Modal)]
+    public void RecheckSelectedIssue()
+    {
+        var doc = Application.DocumentManager.MdiActiveDocument;
+        if (doc == null) return;
+        var db = doc.Database;
+        var editor = doc.Editor;
+        try
+        {
+            LoadSettings(db, editor);
+            var issue = editor.GetEntity("\n点选本版 LJJS/LJKZ 生成的橙色梁宽归属待核云线或文字: ");
+            if (issue.Status != PromptStatus.OK) return;
+
+            string group;
+            double nominal;
+            bool isCentral;
+            Point3d source;
+            using (var tx = db.TransactionManager.StartOpenCloseTransaction())
+            {
+                if (tx.GetObject(issue.ObjectId, OpenMode.ForRead) is not Entity entity ||
+                    entity.OwnerId != db.CurrentSpaceId ||
+                    !ReadManualIssue(entity, out group, out nominal, out isCentral, out source))
+                {
+                    editor.WriteMessage("\n此对象不是可点选复核的归属待核项。旧标记请先用本版重新校审；连续跨范围提示不能用两条边代替。");
+                    return;
+                }
+            }
+
+            using var preview = new BeamLayerPreview(db, editor);
+            var first = PickManualEdge(editor, db, preview, "\n点选第一侧梁边直线段（点在本次测宽的位置）: ");
+            if (first == null) return;
+            var second = PickManualEdge(editor, db, preview, "\n点选同一梁段的另一侧梁边直线段: ");
+            if (second == null) return;
+            var result = PlanWidth.MeasureSelectedPair(first.Edge, second.Edge, first.Point.X, first.Point.Y,
+                _maxWidth * _unitsPerMillimeter);
+            if (result.Status != WidthStatus.Measured)
+            {
+                editor.WriteMessage($"\n未更新待核项：{result.Detail}。");
+                return;
+            }
+
+            double width = result.Width / _unitsPerMillimeter;
+            editor.WriteMessage($"\n两边在第一点处实测 {width:0.##} mm；原待核标注宽 {nominal:0.##} mm。");
+            var desired = isCentral
+                ? editor.GetDouble(new PromptDoubleOptions("\n输入该处当前有效截面宽度（适用原位值优先，mm）: ")
+                    { AllowNegative = false, AllowZero = false })
+                : ReadNumber(editor, "确认该处当前有效截面宽度（mm）", nominal, allowZero: false);
+            if (desired.Status != PromptStatus.OK || double.IsNaN(desired.Value) || double.IsInfinity(desired.Value)) return;
+            var confirm = new PromptKeywordOptions(
+                "\n确认这两条边和有效宽度只对应此处？[确认(Y)/取消(N)] <N>: ") { AllowNone = true };
+            confirm.Keywords.Add("Yes", "Y", "确认(Y)");
+            confirm.Keywords.Add("No", "N", "取消(N)");
+            var decision = editor.GetKeywords(confirm);
+            if (decision.Status != PromptStatus.OK || decision.StringResult != "Yes") return;
+
+            bool mismatch = Math.Abs(width - desired.Value) > _tolerance + 1e-9;
+            string summary = $"人工确认：此处梁宽{(mismatch ? "不一致" : "一致")}，" +
+                $"有效标注 {desired.Value:0.##} mm，实测 {width:0.##} mm；梁高未核";
+            if (isCentral) summary += "，其他跨及悬挑未核";
+            // Retain the original source anchor so re-running a window review can clear this result.
+            var resultLabel = new SectionLabel { TextHeight = first.TextHeight };
+            var replacement = new Marker(result, resultLabel, mismatch ? MismatchColor : (short)3, summary);
+            replacement.CleanupPoint = source;
+            if (!ReplaceManualIssue(db, group, replacement))
+            {
+                editor.WriteMessage("\n待核标记不完整或已复制，未修改。请重新运行校审生成标记。");
+                return;
+            }
+            editor.Regen();
+            editor.WriteMessage("\n" + summary + "。只更新了选中的待核项，未改原图。");
+        }
+        catch (System.Exception error)
+        {
+            editor.WriteMessage($"\n单项复核中止，未完成更新：{error.Message}");
+        }
+    }
+
+    private sealed class ManualEdgePick
+    {
+        internal readonly BeamEdge Edge;
+        internal readonly Point3d Point;
+        internal readonly double TextHeight;
+        internal ManualEdgePick(BeamEdge edge, Point3d point, double textHeight)
+        { Edge = edge; Point = point; TextHeight = textHeight; }
+    }
+
+    private static ManualEdgePick? PickManualEdge(Editor editor, Database db, BeamLayerPreview preview, string prompt)
+    {
+        var selection = editor.GetNestedEntity(new PromptNestedEntityOptions(prompt));
+        if (selection.Status != PromptStatus.OK) return null;
+        using var tx = db.TransactionManager.StartOpenCloseTransaction();
+        if (tx.GetObject(selection.ObjectId, OpenMode.ForRead) is not Entity picked) return null;
+        Entity entity = BeamPolylineGeometry.ResolvePickedEntity(tx, picked);
+        if (entity.Layer == ResultLayer) return null;
+        var parents = selection.GetContainers() ?? new ObjectId[0];
+        var transform = Matrix3d.Identity;
+        var path = new List<ObjectId>();
+        for (int i = parents.Length - 1; i >= 0; i--)
+        {
+            if (tx.GetObject(parents[i], OpenMode.ForRead) is not BlockReference block) return null;
+            if (((BlockTableRecord)tx.GetObject(block.BlockTableRecord, OpenMode.ForRead)).IsFromExternalReference)
+            {
+                editor.WriteMessage("\n本次手动复核不支持外部参照中的梁边。");
+                return null;
+            }
+            transform = transform * block.BlockTransform;
+            path.Add(block.ObjectId);
+        }
+        path.Add(entity.ObjectId);
+        Point3d point = selection.PickedPoint;
+        BeamEdge? best = null; double nearest = double.PositiveInfinity, runnerUp = double.PositiveInfinity;
+        void Add(Point3d a, Point3d b)
+        {
+            a = a.TransformBy(transform);
+            b = b.TransformBy(transform);
+            var segment = new BeamEdge(a.X, a.Y, b.X, b.Y);
+            if (segment.Length <= 0.001) return;
+            double s = Math.Max(0, Math.Min(segment.Length,
+                (point.X - segment.X) * segment.U + (point.Y - segment.Y) * segment.V));
+            double dx = point.X - segment.X - s * segment.U;
+            double dy = point.Y - segment.Y - s * segment.V;
+            double distance = Math.Sqrt(dx * dx + dy * dy);
+            if (distance < nearest)
+            {
+                best = segment;
+                runnerUp = nearest;
+                nearest = distance;
+            }
+            else if (distance < runnerUp)
+                runnerUp = distance;
+        }
+        if (entity is Line line) Add(line.StartPoint, line.EndPoint);
+        else if (BeamPolylineGeometry.Read(entity, tx, out var points, out var bulges, out bool closed))
+        {
+            if (!BeamPolylineGeometry.IsStraight(bulges))
+            {
+                editor.WriteMessage("\n带弧段的多段线不支持此项复核。");
+                return null;
+            }
+            for (int i = 0; i < (closed ? points.Count : points.Count - 1); i++)
+                Add(points[i], points[(i + 1) % points.Count]);
+        }
+        if (best == null || runnerUp - nearest <= 0.01 * _unitsPerMillimeter)
+        {
+            editor.WriteMessage("\n未选中唯一的直梁边，请避开多段线转角，点在线段中部。");
+            return null;
+        }
+        preview.HighlightPath(tx, path.ToArray());
+        tx.Commit();
+        editor.UpdateScreen();
+        return new ManualEdgePick(best, point, 100 * _unitsPerMillimeter);
+    }
+
+    private static bool ReadManualIssue(Entity entity, out string group, out double width,
+        out bool isCentral, out Point3d point)
+    {
+        group = ""; width = 0; isCentral = false; point = Point3d.Origin;
+        if (entity.Layer != ResultLayer) return false;
+        using var data = entity.GetXDataForApplication(ResultApp);
+        if (data == null) return false;
+        var values = data.AsArray();
+        if (values.Length != 6 || values[1].Value as string != "ManualWidth" ||
+            values[2].Value is not Point3d anchor || values[3].Value is not string key ||
+            !Guid.TryParseExact(key, "N", out _) || values[4].Value is not double nominal || !(nominal > 0) ||
+            values[5].Value is not short central || (central != 0 && central != 1))
+            return false;
+        group = key; width = nominal; isCentral = central == 1; point = anchor;
+        return true;
+    }
+
+    private static bool ReplaceManualIssue(Database db, string group, Marker replacement)
+    {
+        using var tx = db.TransactionManager.StartTransaction();
+        var space = (BlockTableRecord)tx.GetObject(db.CurrentSpaceId, OpenMode.ForRead);
+        var ids = new List<ObjectId>();
+        foreach (ObjectId id in space)
+            if (tx.GetObject(id, OpenMode.ForRead) is Entity e &&
+                ReadManualIssue(e, out var key, out _, out _, out _) && key == group) ids.Add(id);
+        if (ids.Count != 3) return false;
+        var layers = (LayerTable)tx.GetObject(db.LayerTableId, OpenMode.ForRead);
+        var layer = (LayerTableRecord)tx.GetObject(layers[ResultLayer], OpenMode.ForRead);
+        bool locked = layer.IsLocked;
+        if (locked) { layer.UpgradeOpen(); layer.IsLocked = false; }
+        foreach (ObjectId id in ids) tx.GetObject(id, OpenMode.ForWrite).Erase();
+        space.UpgradeOpen();
+        DrawMarker(db, tx, space, replacement);
+        if (locked) layer.IsLocked = true;
+        tx.Commit();
+        return true;
+    }
+
 
     [CommandMethod("LJJSSZ", CommandFlags.Modal)]
     public void Settings()
@@ -440,22 +684,28 @@ public sealed class BeamSectionCommands
     }
 
     private static void CompareAtPoint(SectionLabel label, WidthResult result, string name, List<Marker> markers,
-        ref int passed, ref int differences)
+        ref int passed, ref int differences, string? pendingRange = null)
     {
         double width = result.Width / _unitsPerMillimeter;
         if (Math.Abs(width - (double)label.Width) <= _tolerance + 1e-8)
+        {
             passed++;
+            if (pendingRange != null)
+                markers.Add(new Marker(result, label, ReviewColor,
+                    $"{name} 连续范围待核：{pendingRange}，此处梁宽 {width:0.##} mm 与标注一致"));
+        }
         else
         {
             differences++;
-            markers.Add(new Marker(new Point3d(result.X, result.Y, 0), label, 1,
-                $"{name} 梁宽不一致：图面 {width:0.##} mm / 标注 {label.Width:0.##} mm", true));
+            string note = $"{name} 梁宽不一致：图面 {width:0.##} mm / 标注 {label.Width:0.##} mm";
+            if (pendingRange != null) note += $"。连续范围待核：{pendingRange}";
+            markers.Add(new Marker(result, label, MismatchColor, note));
         }
     }
 
     private static void ReviewSpans(BeamReviewSelection scope, SectionLabel label, WidthResult anchor,
-        Dictionary<SectionLabel, WidthResult> located, double maxWidth, List<Marker> markers, List<string> rangeNotes,
-        ref int passed, ref int differences, ref int unresolved, ref int covered,
+        Dictionary<SectionLabel, WidthResult> located, double maxWidth, List<Marker> markers,
+        ref int passed, ref int differences, ref int unresolved, ref int unresolvedRanges, ref int covered,
         HashSet<SectionLabel> adoptedLocals)
     {
         string name = $"{label.Id} {label.Size}";
@@ -468,8 +718,6 @@ public sealed class BeamSectionCommands
                 $"标注 {label.SpanCount} 跨，图面可追踪 {trace.Spans.Count} 跨";
             if (label.EndCode.Length > 0)
                 reason += $"，含 {label.EndCode} 端部标记，悬挑段未核定";
-            double width = anchor.Width / _unitsPerMillimeter;
-            string point = $"({anchor.X:0.##}, {anchor.Y:0.##})";
             bool possibleOverride = false;
             foreach (var entry in located)
             {
@@ -483,10 +731,14 @@ public sealed class BeamSectionCommands
                     break;
                 }
             }
-            rangeNotes.Add($"{name} 连续范围待核：{reason}。引线处实测 {width:0.##} mm" +
-                (possibleOverride ? "，有原位尺寸可能适用，宽度基准待确认。" : "，已做局部对照。") + $" {point}");
-            if (possibleOverride) unresolved++;
-            else CompareAtPoint(label, anchor, $"{name} 引线处", markers, ref passed, ref differences);
+            unresolvedRanges++;
+            if (possibleOverride)
+            {
+                unresolved++;
+                markers.Add(new Marker(anchor, label, ReviewColor, $"{name} 连续范围待核：{reason}。" +
+                    $"引线处实测 {anchor.Width / _unitsPerMillimeter:0.##} mm，原位尺寸适用范围待确认"));
+            }
+            else CompareAtPoint(label, anchor, name, markers, ref passed, ref differences, reason);
             return;
         }
         var spans = label.SpanCount <= 1
@@ -498,9 +750,9 @@ public sealed class BeamSectionCommands
                 foreach (var span in spans)
                     if (SpanWidth.Owns(trace, span, other.Value, scope.Edges, maxWidth))
                     {
-                        rangeNotes.Add($"{name} 连续范围待核：路径上另有 {other.Key.Id} {other.Key.Size} 集中标注，" +
-                            $"适用范围待确认。引线处实测 {anchor.Width / _unitsPerMillimeter:0.##} mm " +
-                            $"({anchor.X:0.##}, {anchor.Y:0.##})");
+                        unresolvedRanges++;
+                        markers.Add(new Marker(other.Value, label, ReviewColor,
+                            $"{name} 连续范围待核：与 {other.Key.Id} {other.Key.Size} 的标注范围重叠"));
                         unresolved++;
                         return;
                     }
@@ -511,15 +763,14 @@ public sealed class BeamSectionCommands
         {
             var span = spans[i];
             string spanName = $"{label.Id} 第{i + 1}/{spans.Count}跨";
-            var point = new Point3d(anchor.X, anchor.Y, 0);
             if (span.Samples.Count == 0)
             {
                 unresolved++;
-                markers.Add(new Marker(point, label, 30, $"{spanName} 梁宽待核：跨内未取到梁宽采样", true));
+                markers.Add(new Marker(SpanPoint(trace, span.FirstGapStation ?? (span.Low + span.High) / 2),
+                    label, ReviewColor, $"{spanName} 梁宽待核：跨内未取到梁宽采样"));
                 continue;
             }
             var sample = span.Samples[span.Samples.Count / 2];
-            point = new Point3d(sample.X, sample.Y, 0);
             var basis = SpanWidth.Resolve(trace, span, scope.Edges, locals, maxWidth, label.Width, out decimal expected);
             string issue = basis == SpanWidthBasis.Conflict
                 ? "同一跨有不同宽度的原位尺寸，局部适用范围需确认" : string.Empty;
@@ -532,14 +783,24 @@ public sealed class BeamSectionCommands
                         Math.Abs(trace.U * dy - trace.V * dx) <= maxWidth)
                         issue = "附近存在未定位的原位尺寸，覆盖范围需确认";
                 }
-            if (span.HasGap) issue = "跨内梁边中断或不能唯一配对";
             foreach (var item in span.Samples)
                 if (Math.Abs(item.Width - sample.Width) > _tolerance * _unitsPerMillimeter + 1e-8)
+                {
                     issue = "跨内实测梁宽发生变化，局部适用范围需确认";
+                    sample = item;
+                    break;
+                }
+            if (span.FirstGapStation is double gap)
+            {
+                unresolved++;
+                markers.Add(new Marker(SpanPoint(trace, gap), label, ReviewColor,
+                    $"{spanName} 梁宽待核：此处梁边中断或不能唯一配对"));
+                continue;
+            }
             if (issue.Length > 0)
             {
                 unresolved++;
-                markers.Add(new Marker(point, label, 30, $"{spanName} 梁宽待核：{issue}", true));
+                markers.Add(new Marker(sample, label, ReviewColor, $"{spanName} 梁宽待核：{issue}"));
                 continue;
             }
             if (basis == SpanWidthBasis.Local)
@@ -555,16 +816,19 @@ public sealed class BeamSectionCommands
             {
                 differences++;
                 string source = basis == SpanWidthBasis.Local ? $"原位梁宽 {expected:0.##}" : $"集中 {label.Size}";
-                markers.Add(new Marker(point, label, 1,
-                    $"{spanName} 梁宽不一致：图面 {width:0.##} mm / {source}", true));
+                markers.Add(new Marker(sample, label, MismatchColor,
+                    $"{spanName} 梁宽不一致：图面 {width:0.##} mm / {source}"));
             }
         }
         if (label.EndCode.Length > 0)
         {
-            rangeNotes.Add($"{name} 连续范围待核：含 {label.EndCode} 端部标记，悬挑段未核定 " +
-                $"({anchor.X:0.##}, {anchor.Y:0.##})");
+            unresolvedRanges++;
+            markers.Add(new Marker(label, ReviewColor, $"{name} 连续范围待核：含 {label.EndCode} 端部标记，悬挑段未核定"));
         }
     }
+
+    private static Point3d SpanPoint(BeamSpanTrace trace, double station) =>
+        new(trace.X + station * trace.U, trace.Y + station * trace.V, 0);
 
     private static bool LocalNearAnchorEdges(WidthResult anchor, SectionLabel local, double maxWidth)
     {
@@ -648,6 +912,9 @@ public sealed class BeamSectionCommands
         string nested = scope.NestedBeamEdges > 0
             ? $"块内梁线 {scope.NestedBeamEdges} 段已读取。"
             : "块内梁线未读取到；如需读取，可检查块内图层是否已选，或考虑遍历块定义并用 BlockTransform 换算坐标。";
+        int central = scope.Labels.FindAll(item => item.Id.Length > 0).Count;
+        editor.WriteMessage($"\n分组读取：集中截面 {central} 条、原位截面 {scope.Labels.Count - central} 条、" +
+            $"独立引线 {scope.LeaderStrokes.Count} 条，不符合所选标注类型 {scope.WrongRoleLabels} 条。");
         editor.WriteMessage(
             $"\n诊断：遍历图元 {stats.Visited} 个，类型过滤排除 {stats.FilteredByType} 个，" +
             $"GeometricExtents 失败 {stats.ExtentsFailed} 个，INSERT 块参照 {stats.Inserts} 个；{nested}");
@@ -660,10 +927,16 @@ public sealed class BeamSectionCommands
         var layers = (LayerTable)transaction.GetObject(database.LayerTableId, OpenMode.ForRead);
         var resultLayer = (LayerTableRecord)transaction.GetObject(layers[ResultLayer], OpenMode.ForRead);
         bool wasLocked = resultLayer.IsLocked;
-        if (wasLocked)
+        bool showResults = markers.Count > 0 && (resultLayer.IsOff || resultLayer.IsFrozen);
+        if (wasLocked || showResults)
         {
             resultLayer.UpgradeOpen();
-            resultLayer.IsLocked = false;
+            if (wasLocked) resultLayer.IsLocked = false;
+            if (showResults)
+            {
+                resultLayer.IsOff = false;
+                resultLayer.IsFrozen = false;
+            }
         }
         var space = (BlockTableRecord)transaction.GetObject(database.CurrentSpaceId, OpenMode.ForRead);
         RemoveMarkers(transaction, space, window);
@@ -672,30 +945,7 @@ public sealed class BeamSectionCommands
             space.UpgradeOpen();
             foreach (var marker in markers)
             {
-                double height = marker.Height > 0 ? marker.Height : 100 * _unitsPerMillimeter;
-                var min = marker.Bounds?.MinPoint ?? marker.Point - new Vector3d(height, height, 0);
-                var max = marker.Bounds?.MaxPoint ?? marker.Point + new Vector3d(height, height, 0);
-                double margin = height * 0.45;
-                Point2d lowerLeft = new(min.X - margin, min.Y - margin);
-                Point2d upperRight = new(max.X + margin, max.Y + margin);
-                using var cloud = CreateCloud(lowerLeft, upperRight, height);
-                AppendMarker(transaction, space, cloud, marker);
-
-                var elbow = upperRight + new Vector2d(1.6 * height, 1.6 * height);
-                var landing = elbow + new Vector2d(height, 0);
-                using var leader = new Polyline(3);
-                leader.AddVertexAt(0, upperRight, 0, 0, 0);
-                leader.AddVertexAt(1, elbow, 0, 0, 0);
-                leader.AddVertexAt(2, landing, 0, 0, 0);
-                AppendMarker(transaction, space, leader, marker);
-                using var note = new MText();
-                note.SetDatabaseDefaults(database);
-                note.Attachment = AttachmentPoint.MiddleLeft;
-                note.Location = new Point3d(landing.X + 0.2 * height, landing.Y, 0);
-                note.TextHeight = height * 0.75;
-                note.Width = 22 * height;
-                note.Contents = marker.Text;
-                AppendMarker(transaction, space, note, marker);
+                DrawMarker(database, transaction, space, marker);
             }
         }
         if (wasLocked)
@@ -705,6 +955,34 @@ public sealed class BeamSectionCommands
         }
         transaction.Commit();
         return wasLocked;
+    }
+
+    private static void DrawMarker(Database database, Transaction transaction, BlockTableRecord space, Marker marker)
+    {
+        double height = marker.Height > 0 ? marker.Height : 100 * _unitsPerMillimeter;
+        var min = marker.Bounds?.MinPoint ?? marker.Point - new Vector3d(height, height, 0);
+        var max = marker.Bounds?.MaxPoint ?? marker.Point + new Vector3d(height, height, 0);
+        double margin = height * 0.45;
+        Point2d lowerLeft = new(min.X - margin, min.Y - margin);
+        Point2d upperRight = new(max.X + margin, max.Y + margin);
+        using var cloud = CreateCloud(lowerLeft, upperRight, height);
+        AppendMarker(transaction, space, cloud, marker);
+
+        var elbow = upperRight + new Vector2d(1.6 * height, 1.6 * height);
+        var landing = elbow + new Vector2d(height, 0);
+        using var leader = new Polyline(3);
+        leader.AddVertexAt(0, upperRight, 0, 0, 0);
+        leader.AddVertexAt(1, elbow, 0, 0, 0);
+        leader.AddVertexAt(2, landing, 0, 0, 0);
+        AppendMarker(transaction, space, leader, marker);
+        using var note = new MText();
+        note.SetDatabaseDefaults(database);
+        note.Attachment = AttachmentPoint.MiddleLeft;
+        note.Location = new Point3d(landing.X + 0.2 * height, landing.Y, 0);
+        note.TextHeight = height * 0.75;
+        note.Width = 22 * height;
+        note.Contents = marker.Text;
+        AppendMarker(transaction, space, note, marker);
     }
 
     private static Polyline CreateCloud(Point2d lowerLeft, Point2d upperRight, double height)
@@ -787,9 +1065,19 @@ public sealed class BeamSectionCommands
         entity.Color = Color.FromColorIndex(ColorMethod.ByAci, marker.Color);
         space.AppendEntity(entity);
         transaction.AddNewlyCreatedDBObject(entity, true);
-        using var data = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, ResultApp),
-            new TypedValue((int)DxfCode.ExtendedDataAsciiString, "Result"),
-            new TypedValue((int)DxfCode.ExtendedDataWorldXCoordinate, marker.Point));
+        var values = new List<TypedValue>
+        {
+            new TypedValue((int)DxfCode.ExtendedDataRegAppName, ResultApp),
+            new TypedValue((int)DxfCode.ExtendedDataAsciiString, marker.ManualKey == null ? "Result" : "ManualWidth"),
+            new TypedValue((int)DxfCode.ExtendedDataWorldXCoordinate, marker.CleanupPoint ?? marker.Point)
+        };
+        if (marker.ManualKey != null)
+        {
+            values.Add(new TypedValue((int)DxfCode.ExtendedDataAsciiString, marker.ManualKey));
+            values.Add(new TypedValue((int)DxfCode.ExtendedDataReal, marker.ManualNominal));
+            values.Add(new TypedValue((int)DxfCode.ExtendedDataInteger16, (short)(marker.ManualCentral ? 1 : 0)));
+        }
+        using var data = new ResultBuffer(values.ToArray());
         entity.XData = data;
     }
 
@@ -800,12 +1088,39 @@ public sealed class BeamSectionCommands
         internal readonly Extents3d? Bounds;
         internal readonly short Color;
         internal readonly string Text;
+        internal Point3d? CleanupPoint;
+        internal readonly string? ManualKey;
+        internal readonly double ManualNominal;
+        internal readonly bool ManualCentral;
 
-        internal Marker(Point3d point, SectionLabel label, short color, string text, bool aroundMeasurement = false)
+        internal Marker(SectionLabel label, short color, string text, bool allowManual = false)
+            : this(new Point3d(label.X, label.Y, 0), label, color, text)
+        {
+            Bounds = label.Bounds;
+            if (allowManual)
+            {
+                ManualKey = Guid.NewGuid().ToString("N");
+                ManualNominal = (double)label.Width;
+                ManualCentral = label.Id.Length > 0;
+            }
+        }
+
+        internal Marker(WidthResult measurement, SectionLabel label, short color, string text)
+            : this(new Point3d(measurement.X, measurement.Y, 0), label, color, text)
+        {
+            if (measurement.First is not BeamEdge axis) return;
+            double halfLength = Height;
+            double halfWidth = measurement.Width / 2;
+            double extentX = Math.Abs(axis.U) * halfLength + Math.Abs(axis.V) * halfWidth;
+            double extentY = Math.Abs(axis.V) * halfLength + Math.Abs(axis.U) * halfWidth;
+            var extent = new Vector3d(extentX, extentY, 0);
+            Bounds = new Extents3d(Point - extent, Point + extent);
+        }
+
+        internal Marker(Point3d point, SectionLabel label, short color, string text)
         {
             Point = point;
-            Height = label.TextHeight;
-            Bounds = aroundMeasurement ? null : label.Bounds;
+            Height = label.TextHeight > 0 ? label.TextHeight : 100 * _unitsPerMillimeter;
             Color = color;
             Text = text;
         }

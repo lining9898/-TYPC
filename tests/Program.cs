@@ -2,6 +2,20 @@ using CadDrawingNumber;
 using System.Text.Json;
 
 int checks = 0;
+void AssertRole(string name, bool actual, bool expected)
+{
+    if (actual != expected) throw new Exception($"{name}: expected {expected}, got {actual}");
+    checks++;
+}
+AssertRole("central only accepts beam ID", BeamReviewRolePolicy.AcceptLabel(true, true, false), true);
+AssertRole("central layer does not ingest a local size", BeamReviewRolePolicy.AcceptLabel(false, true, false), false);
+AssertRole("local layer does not ingest a central size", BeamReviewRolePolicy.AcceptLabel(true, false, true), false);
+AssertRole("same layer both roles accepts local sizes", BeamReviewRolePolicy.AcceptLabel(false, true, true), true);
+AssertRole("same layer both roles accepts central sizes", BeamReviewRolePolicy.AcceptLabel(true, true, true), true);
+AssertRole("standalone line on edge layer is not a leader", BeamReviewRolePolicy.AcceptLeader(false, true, true), false);
+AssertRole("native leader on shared layer is still usable", BeamReviewRolePolicy.AcceptLeader(true, true, true), true);
+AssertRole("leader not read from unselected layer", BeamReviewRolePolicy.AcceptLeader(true, false, false), false);
+AssertRole("standalone line on independent leader layer", BeamReviewRolePolicy.AcceptLeader(false, false, true), true);
 void Expect(string name, WidthResult result, WidthStatus status, double width = 0)
 {
     if (result.Status != status || status == WidthStatus.Measured && Math.Abs(result.Width - width) > 0.01)
@@ -32,6 +46,21 @@ Expect("reversed vertical edges",
     PlanWidth.Locate(new[] {new BeamEdge(1100,10000,1100,-10000),new BeamEdge(1500,-10000,1500,10000)},0,0,0,1,1500,300),WidthStatus.Measured,400);
 Expect("explicit anchor at crossing stays ambiguous",
     PlanWidth.Check(new[] {new BeamEdge(-1000,-200,1000,-200),new BeamEdge(-1000,200,1000,200),new BeamEdge(-150,-1000,-150,1000),new BeamEdge(150,-1000,150,1000)},0,0,1500),WidthStatus.Ambiguous);
+
+
+var leftManual = new BeamEdge(0, 0, 1000, 0);
+var rightManual = new BeamEdge(900, 350, 100, 350);
+Expect("manual pair measures actual wrong width despite expected 400",
+    PlanWidth.MeasureSelectedPair(leftManual, rightManual, 300, 0, 1500), WidthStatus.Measured, 350);
+Expect("manual first click outside shared span",
+    PlanWidth.MeasureSelectedPair(leftManual, rightManual, 950, 0, 1500), WidthStatus.NoPair);
+Expect("manual pick same edge", PlanWidth.MeasureSelectedPair(leftManual, leftManual, 300, 0, 1500), WidthStatus.NoPair);
+Expect("manual crossing edges", PlanWidth.MeasureSelectedPair(leftManual, new BeamEdge(300, -500, 300, 500),
+    300, 0, 1500), WidthStatus.NoPair);
+Expect("manual pair respects width cap",
+    PlanWidth.MeasureSelectedPair(leftManual, rightManual, 300, 0, 300), WidthStatus.NoPair);
+Expect("manual oblique pair", PlanWidth.MeasureSelectedPair(new BeamEdge(0,0,1000,1000),
+    new BeamEdge(-100,100,900,1100), 300,300,1500), WidthStatus.Measured, Math.Sqrt(20000));
 
 using var fixture = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Fixtures","beam-region.json")));
 var actualEdges = fixture.RootElement.GetProperty("Edges").EnumerateArray().Select(e =>
