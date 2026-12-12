@@ -1,0 +1,55 @@
+using System;
+using System.Linq;
+
+namespace CadDrawingNumber.UI;
+
+internal sealed class TypcTool
+{
+    internal readonly string Area, Group, Label, Code, Hint;
+    internal TypcTool(string area,string group,string label,string code,string hint)
+    { Area=area; Group=group; Label=label; Code=code; Hint=hint; }
+    internal bool Matches(string query) => (Area+" "+Group+" "+Label+" "+Code+" "+Hint)
+        .IndexOf(query,StringComparison.CurrentCultureIgnoreCase)>=0;
+}
+
+internal static class TypcToolCatalog
+{
+    // Add feature metadata here. UI renders the resulting hierarchy, not hard-coded button grids.
+    internal static readonly TypcTool[] All = {
+        new("制图工具","图纸编号","批量图号","THBH","框选范围，顺序编排图号"),
+        new("制图工具","图块处理","分堆成块","BBLK","按聚簇距离自动分组"),
+        new("制图工具","图块处理","图元加块","ADDBLK","把图元加入已有图块"),
+        new("制图工具","图块处理","同名选择","SELBLK","选中相同名称的图块"),
+        new("制图工具","文字处理","批量前后缀","WZQF","为文字或图块属性增添前后缀"),
+        new("制图工具","线型管理","文字线型","WZXX","创建带文字的自定义线型"),
+        new("制图工具","线型管理","图案线型","TAXX","创建点线及常用图案线型"),
+        new("制图工具","线型管理","线型管理","LINETYPE","打开 CAD 线型管理器"),
+        new("图纸校审","梁校审","梁宽校审工作台","LJJSDB","选层、抽测和标记梁宽差异"),
+        new("图纸校审","梁校审","结果定位","LJJSJG","查看、定位和导出校审结果"),
+        new("图纸校审","梁校审","单点复核","LJJSFH","手动选两侧梁边，复核一个测点"),
+        new("图纸校审","梁校审","梁宽校审设置","LJJSSZ","单位、找边范围及偏差容差"),
+        new("图纸校审","梁校审","框选清除标记","LJJSQF","只清除框内校审标记"),
+        new("图纸校审","梁校审","清除当前空间标记","LJJSQC","仅清除当前空间校审标记"),
+    };
+    internal static readonly string[] DefaultFavorites={"LJJSDB","LJJSJG","THBH","BBLK","WZQF","WZXX"};
+    internal static int FavoriteOrder(string code)
+    {
+        int index=Array.IndexOf(DefaultFavorites,code);
+        return index<0?DefaultFavorites.Length:index;
+    }
+
+    internal static string Glyph(string code) => code switch
+    {
+        "LJJSDB" or "LJJSFH" => "ruler", "LJJSJG" => "target", "THBH" => "pages",
+        "BBLK" or "ADDBLK" or "SELBLK" => "block", "WZQF" => "text",
+        "WZXX" or "TAXX" or "LINETYPE" => "line", _ => "command"
+    };
+
+    internal static string[] Areas() => All.Select(x=>x.Area).Distinct().ToArray();
+    internal static string[] Groups(string area) =>
+        All.Where(x=>x.Area==area).Select(x=>x.Group).Distinct().ToArray();
+    internal static TypcTool[] Search(string? query) {
+        string q=(query??"").Trim();
+        return q.Length==0?new TypcTool[0]:All.Where(x=>x.Matches(q)).ToArray();
+    }
+}

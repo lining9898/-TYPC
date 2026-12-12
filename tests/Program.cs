@@ -190,4 +190,5 @@ checks += SpanChecks.Run();
 checks += LeaderRepairChecks.Run();
 checks += BeamWidthDeskChecks.Run();
 checks += NestedLayerChecks.Run();
+checks += TypcMenuChecks.Run();
 Console.WriteLine($"PASS: {checks} checks (DWG geometry, leaders, spans, local overrides, nested layers and text outlines).");

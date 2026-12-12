@@ -1,266 +1,230 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
+using System.Linq;
 using System.Windows.Forms;
-using Autodesk.AutoCAD.ApplicationServices;
 using AcApplication = Autodesk.AutoCAD.ApplicationServices.Core.Application;
 
 namespace CadDrawingNumber.UI;
 
 public sealed class ModernToolPanel : UserControl
 {
-    private static readonly Color Background = Color.FromArgb(30, 34, 40);
-    private static readonly Color HeaderBg = Color.FromArgb(25, 29, 35);
-    private static readonly Color Card = Color.FromArgb(42, 47, 55);
-    private static readonly Color TextMain = Color.FromArgb(239, 243, 248);
-    private static readonly Color TextDim = Color.FromArgb(140, 152, 165);
-    private static readonly Color Blue = Color.FromArgb(67, 147, 245);
-    private static readonly Color Btn = Color.FromArgb(57, 64, 73);
-    private static readonly Color BtnHover = Color.FromArgb(75, 84, 95);
-
-    private static readonly Color Accent01 = Color.FromArgb(67, 147, 245);
-    private static readonly Color Accent02 = Color.FromArgb(114, 190, 87);
-    private static readonly Color Accent03 = Color.FromArgb(224, 173, 67);
-    private static readonly Color Accent04 = Color.FromArgb(224, 96, 96);
-    private static readonly Color Accent05 = Color.FromArgb(159, 133, 225);
-
-    private const int ButtonHeight = 26;
-
-    /// <summary>
-    /// 面板标题，末尾带插件版本号（取自程序集版本，与 csproj 的 AssemblyVersion 同步）。
-    /// </summary>
-    public static readonly string TitleText =
-        "TYPC 工具箱 v" + CadDrawingNumber.Plugin.VersionString;
-
-    private readonly ToolTip _toolTip = new()
-    {
-        AutoPopDelay = 5000,
-        InitialDelay = 200,
-        ReshowDelay = 100,
-        BackColor = Color.FromArgb(42, 47, 55),
-        ForeColor = Color.FromArgb(239, 243, 248),
-        UseAnimation = true,
-        UseFading = true
-    };
+    public static readonly string TitleText="TYPC 工具箱 v"+CadDrawingNumber.Plugin.VersionString;
+    private static readonly Color Rail=Color.White, RailHover=TypcBlue.Active;
+    private static readonly Color White=Color.White, Soft=TypcBlue.Tint;
+    private static readonly Color Ink=TypcBlue.Ink, Dim=TypcBlue.Muted;
+    private static readonly Color Active=TypcBlue.Active, Line=TypcBlue.Border;
+    private static readonly string PrefPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "TYPC","favorite-commands.txt");
+    private static readonly HashSet<string> _favorites=LoadFavorites();
+    private readonly ToolTip _tip=new ToolTip{InitialDelay=300,AutoPopDelay=5000};
+    private ToolStripDropDown? _popup;
+    private Button? _activeRail;
 
     public ModernToolPanel()
     {
-        BackColor = Background;
-        Dock = DockStyle.Fill;
-        Font = new Font("Microsoft YaHei UI", 9f);
-
-        var header = CreateHeader();
-
-        var content = new FlowLayoutPanel
+        BackColor=Rail; Dock=DockStyle.Fill;
+        Font=new Font("Microsoft YaHei UI",9f);
+        MinimumSize=new Size(330,39);
+        var rail=new FlowLayoutPanel{Dock=DockStyle.Fill,BackColor=Rail,Padding=new Padding(8,3,5,1),
+            WrapContents=false,AutoScroll=true};
+        var brand=new Label{Text="TYPC",TextAlign=ContentAlignment.MiddleCenter,Width=58,Height=31,
+            ForeColor=TypcBlue.Ink,Font=new Font(Font.FontFamily,11,FontStyle.Bold),Margin=new Padding(0,0,5,0)};
+        rail.Controls.Add(brand);_tip.SetToolTip(brand,TitleText);
+        foreach(var area in TypcToolCatalog.Areas())
         {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            AutoScroll = true,
-            BackColor = Background,
-            Padding = new Padding(5, 5, 5, 3)
-        };
-
-        AddGroup(content, "01 图号", Accent01,
-            Tuple.Create("批量图号", "THBH", "框选图纸范围，按方向依次替换图号"));
-
-        AddGroup(content, "02 图块", Accent02,
-            Tuple.Create("分堆成块", "BBLK", "按聚簇距离自动分组并批量创建图块"),
-            Tuple.Create("图元加块", "ADDBLK", "把选中图元加入已有图块，该块所有参照同步更新"),
-            Tuple.Create("同名选择", "SELBLK", "点击一个图块，选中所有同名图块并高亮"));
-
-        AddGroup(content, "03 线型", Accent03,
-            Tuple.Create("文字线型", "WZXX", "创建带文字的自定义线型"),
-            Tuple.Create("图案线型", "TAXX", "创建圆点/方框/轨道/保温棉图案线型"),
-            Tuple.Create("线型管理", "LINETYPE", "打开 AutoCAD 线型管理器"));
-
-        AddGroup(content, "04 文字", Accent04,
-            Tuple.Create("批量前后缀", "WZQF", "给选定文字、或按图块属性标记批量添加前后缀"));
-
-        AddGroup(content, "05 校审", Accent05,
-            Tuple.Create("梁宽校审工作台", "LJJSDB", "框选范围，在一个窗口确认图层和参数"),
-            Tuple.Create("梁宽结果定位", "LJJSJG", "查看、定位和导出当前空间的梁宽校审结果"),
-            Tuple.Create("梁校审设置", "LJJSSZ", "设置图纸单位、最大梁宽及允许差"),
-            Tuple.Create("清除校审标记", "LJJSQC", "清除当前空间的梁截面校审标记"));
-
-        content.SizeChanged += (_, _) => ResizeGroups(content);
-
-        var footer = new Panel
-        {
-            Dock = DockStyle.Bottom,
-            Height = 20,
-            BackColor = HeaderBg
-        };
-        footer.Controls.Add(new Label
-        {
-            Text = TitleText,
-            ForeColor = TextDim,
-            Font = new Font("Microsoft YaHei UI", 7f),
-            AutoSize = true,
-            Location = new Point(10, 4)
-        });
-
-        Controls.Add(content);
-        Controls.Add(footer);
-        Controls.Add(header);
-    }
-
-    private Panel CreateHeader()
-    {
-        var header = new Panel
-        {
-            Dock = DockStyle.Top,
-            Height = 34,
-            BackColor = HeaderBg
-        };
-
-        header.Controls.Add(new Label
-        {
-            Text = "T",
-            BackColor = Blue,
-            ForeColor = Color.White,
-            Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold),
-            Size = new Size(20, 20),
-            Location = new Point(8, 7),
-            TextAlign = ContentAlignment.MiddleCenter
-        });
-
-        header.Controls.Add(new Label
-        {
-            Text = TitleText,
-            Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold),
-            ForeColor = TextMain,
-            AutoSize = true,
-            Location = new Point(34, 9)
-        });
-
-        header.Controls.Add(new Panel
-        {
-            Dock = DockStyle.Bottom,
-            Height = 2,
-            BackColor = Blue
-        });
-
-        return header;
-    }
-
-    private void AddGroup(
-        FlowLayoutPanel content,
-        string title,
-        Color accentColor,
-        params Tuple<string, string, string>[] items)
-    {
-        const int cols = 2;
-        int rows = (items.Length + cols - 1) / cols;
-        int height = 24 + rows * ButtonHeight + 6;
-
-        var group = new Panel
-        {
-            BackColor = Card,
-            Height = height,
-            Width = 260,
-            Margin = new Padding(0, 0, 0, 4),
-            Tag = "tool-group"
-        };
-
-        // 分类标题条
-        var titleBar = new Panel
-        {
-            Dock = DockStyle.Top,
-            Height = 22,
-            BackColor = accentColor
-        };
-        titleBar.Controls.Add(new Label
-        {
-            Text = title,
-            ForeColor = Color.White,
-            Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold),
-            AutoSize = true,
-            Location = new Point(8, 4)
-        });
-        group.Controls.Add(titleBar);
-
-        // 按钮网格
-        var grid = new TableLayoutPanel
-        {
-            ColumnCount = cols,
-            RowCount = rows,
-            Dock = DockStyle.Fill,
-            BackColor = Card,
-            Padding = new Padding(3, 3, 3, 3),
-            Margin = Padding.Empty
-        };
-        for (int c = 0; c < cols; c++)
-            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
-        for (int r = 0; r < rows; r++)
-            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, ButtonHeight));
-
-        for (int i = 0; i < items.Length; i++)
-        {
-            int col = i % cols;
-            int row = i / cols;
-            Button btn = CreateButton(items[i].Item1, items[i].Item2, items[i].Item3);
-            btn.Dock = DockStyle.Fill;
-            btn.Margin = col == 0
-                ? new Padding(0, 0, 2, 2)
-                : new Padding(2, 0, 0, 2);
-            grid.Controls.Add(btn, col, row);
+            var nav=RailButton(area,77);
+            nav.Click+=(_,__)=>OpenSection(nav,area);
+            rail.Controls.Add(nav);
         }
-
-        group.Controls.Add(grid);
-        grid.BringToFront();
-
-        content.Controls.Add(group);
+        var beam=RailButton("梁宽校审",83);
+        beam.BackColor=TypcBlue.Active;
+        beam.Click+=(_,__)=>Run(TypcToolCatalog.All.First(x=>x.Code=="LJJSDB"));
+        rail.Controls.Add(beam);
+        var search=RailButton("搜索",52); search.Click+=(_,__)=>OpenSearch(search);
+        var favorites=RailButton("常用",52); favorites.Click+=(_,__)=>{Dismiss();DrawingNumberPaletteCommands.ShowHome();};
+        rail.Controls.Add(search);rail.Controls.Add(favorites);
+        Controls.Add(rail);
     }
 
-    private static void ResizeGroups(FlowLayoutPanel content)
+    private Button RailButton(string text,int width)
     {
-        int width = Math.Max(200, content.ClientSize.Width - content.Padding.Horizontal - 2);
-        foreach (Control control in content.Controls)
+        var b=ButtonOf(text, Rail, TypcBlue.Ink, RailHover);
+        b.Size=new Size(width,31);b.Margin=new Padding(0,0,2,0);
+        return b;
+    }
+
+    private static Button ButtonOf(string text,Color bg,Color fg,Color hover, ContentAlignment align=ContentAlignment.MiddleCenter)
+    {
+        var b=new Button{Text=text,TextAlign=align,BackColor=bg,ForeColor=fg,FlatStyle=FlatStyle.Flat,
+            Cursor=Cursors.Hand,UseVisualStyleBackColor=false,AccessibleName=text};
+        b.FlatAppearance.BorderSize=0;b.FlatAppearance.MouseOverBackColor=hover;b.FlatAppearance.MouseDownBackColor=hover;
+        return b;
+    }
+
+    private void ShowPopup(Button anchor,Control body)
+    {
+        Dismiss();
+        var dropdown=new ToolStripDropDown{AutoClose=true,Padding=Padding.Empty,DropShadowEnabled=true,BackColor=White};
+        var host=new ToolStripControlHost(body){AutoSize=false,Size=body.Size,Margin=Padding.Empty,Padding=Padding.Empty};
+        dropdown.Items.Add(host);
+        _popup=dropdown;_activeRail=anchor;anchor.BackColor=RailHover;
+        dropdown.Closed+=(_,__)=>{
+            if(ReferenceEquals(_popup,dropdown))_popup=null;
+            if(!anchor.IsDisposed)anchor.BackColor=Rail;
+            if(ReferenceEquals(_activeRail,anchor))_activeRail=null;
+            dropdown.Dispose();
+        };
+        dropdown.Show(anchor,new Point(0,anchor.Height+3),ToolStripDropDownDirection.BelowRight);
+    }
+
+    private void Dismiss()
+    {
+        var popup=_popup;_popup=null;
+        if(popup!=null&&!popup.IsDisposed)popup.Close();
+    }
+
+    private void OpenSection(Button anchor,string area)
+    {
+        var groups=TypcToolCatalog.Groups(area);
+        if(groups.Length==0)return;
+        var layout=new TableLayoutPanel{Size=new Size(540,326),BackColor=White,ColumnCount=2,RowCount=1,
+            Padding=new Padding(10),Margin=Padding.Empty};
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,144));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        var nav=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,
+            BackColor=Soft,Padding=new Padding(8),AutoScroll=true,Margin=new Padding(0,0,10,0)};
+        var items=ContentPanel();
+        var controls=new List<Button>();
+        layout.Controls.Add(nav,0,0);layout.Controls.Add(items,1,0);
+        nav.Controls.Add(Heading("功能分组",118));
+        void Select(string group)
         {
-            if (Equals(control.Tag, "tool-group"))
+            foreach(var b in controls)b.BackColor=(string)b.Tag==group?Active:Soft;
+            Fill(items,TypcToolCatalog.All.Where(x=>x.Area==area&&x.Group==group),area+" / "+group,358);
+        }
+        foreach(var group in groups)
+        {
+            var b=ButtonOf(group,Soft,Ink,Active,ContentAlignment.MiddleLeft);
+            b.Tag=group; b.Width=112; b.Height=32;b.Padding=new Padding(8,0,0,0);
+            b.Margin=new Padding(0,3,0,0);
+            b.Click+=(_,__)=>Select(group);nav.Controls.Add(b);controls.Add(b);
+        }
+        Select(groups[0]);
+        ShowPopup(anchor,layout);
+    }
+
+    private static FlowLayoutPanel ContentPanel() =>
+        new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,
+            BackColor=White,AutoScroll=true,Margin=Padding.Empty,Padding=Padding.Empty};
+    private Label Heading(string text,int width) =>
+        new Label{Text=text,TextAlign=ContentAlignment.MiddleLeft,Height=28,Width=width,
+            ForeColor=Dim,Margin=new Padding(3,0,0,2)};
+
+    private void OpenFavorites(Button anchor)
+    {
+        var holder=new Panel{Size=new Size(426,310),BackColor=White,Padding=new Padding(10)};
+        var items=ContentPanel();holder.Controls.Add(items);
+        Fill(items,TypcToolCatalog.All.Where(x=>_favorites.Contains(x.Code)),"常用命令",382);
+        ShowPopup(anchor,holder);
+    }
+
+    private void OpenSearch(Button anchor)
+    {
+        var holder=new TableLayoutPanel{Size=new Size(454,326),BackColor=White,Padding=new Padding(10),
+            ColumnCount=1,RowCount=2};
+        holder.RowStyles.Add(new RowStyle(SizeType.Absolute,36));
+        holder.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        var input=new TextBox{Dock=DockStyle.Fill,AccessibleName="搜索工具名或命令",Margin=new Padding(3,5,3,5)};
+        var results=ContentPanel();
+        holder.Controls.Add(input,0,0);holder.Controls.Add(results,0,1);
+        void UpdateResults()=>Fill(results,TypcToolCatalog.Search(input.Text),"按工具名或命令查找",410);
+        input.TextChanged+=(_,__)=>UpdateResults();
+        input.KeyDown+=(_,e)=>{
+            if(e.KeyCode!=Keys.Enter)return;
+            var found=TypcToolCatalog.Search(input.Text);
+            if(found.Length==1){e.SuppressKeyPress=true;Run(found[0]);}
+        };
+        UpdateResults();ShowPopup(anchor,holder);input.Focus();
+    }
+
+    private void Fill(FlowLayoutPanel body,IEnumerable<TypcTool> tools,string title,int width)
+    {
+        body.SuspendLayout();
+        try{
+            while(body.Controls.Count>0)body.Controls[0].Dispose();
+            body.Controls.Add(Heading(title,width));
+            int n=0;
+            foreach(var tool in tools)
             {
-                control.Width = width;
+                n++;
+                var line=new TableLayoutPanel{Height=37,Width=width,ColumnCount=3,RowCount=1,BackColor=White,
+                    Margin=new Padding(1,0,0,2),Padding=new Padding(0,0,0,1)};
+                line.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+                line.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,81));
+                line.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,34));
+                var action=ButtonOf(tool.Label,White,Ink,Active,ContentAlignment.MiddleLeft);
+                action.Dock=DockStyle.Fill;action.Margin=Padding.Empty;action.Padding=new Padding(7,0,0,0);
+                action.Click+=(_,__)=>Run(tool);
+                var code=ButtonOf(tool.Code,White,Dim,Active,ContentAlignment.MiddleRight);
+                code.Dock=DockStyle.Fill;code.Margin=Padding.Empty;code.Click+=(_,__)=>Run(tool);
+                code.TabStop=false;_tip.SetToolTip(action,tool.Hint+"  "+tool.Code);
+                var star=ButtonOf(_favorites.Contains(tool.Code)?"★":"☆",White,Dim,Active);
+                star.AccessibleName="切换常用："+tool.Label;star.Dock=DockStyle.Fill;star.Margin=Padding.Empty;
+                star.Click+=(_,__)=>{
+                    ToggleFavorite(tool.Code); star.Text=_favorites.Contains(tool.Code)?"★":"☆";
+                };
+                _tip.SetToolTip(star,"固定或移出常用");
+                line.Controls.Add(action,0,0);line.Controls.Add(code,1,0);line.Controls.Add(star,2,0);
+                line.Paint+=(_,e)=>{using var pen=new Pen(Line);e.Graphics.DrawLine(pen,8,line.Height-1,line.Width-2,line.Height-1);};
+                body.Controls.Add(line);
             }
-        }
+            if(n==0)body.Controls.Add(Heading("无匹配项；可从菜单点击星标加入常用。",width));
+        }finally{body.ResumeLayout();}
     }
 
-    private Button CreateButton(string label, string command, string? tip)
+    private void Run(TypcTool tool)
     {
-        var button = new Button
-        {
-            Text = label,
-            BackColor = Btn,
-            ForeColor = TextMain,
-            FlatStyle = FlatStyle.Flat,
-            Font = new Font("Microsoft YaHei UI", 8f),
-            Cursor = Cursors.Hand,
-            UseVisualStyleBackColor = false,
-            TabStop = false
-        };
-        button.FlatAppearance.BorderSize = 0;
-        button.FlatAppearance.MouseOverBackColor = BtnHover;
-        button.FlatAppearance.MouseDownBackColor = BtnHover;
-        button.Click += (_, _) =>
-        {
-            Document? document = AcApplication.DocumentManager.MdiActiveDocument;
-            document?.SendStringToExecute(command + " ", true, false, false);
-            // 点击执行命令后，焦点还给 CAD
-            AcApplication.MainWindow.Focus();
-        };
+        Dismiss();
+        RunCad(tool);
+    }
 
-        if (!string.IsNullOrEmpty(tip))
-        {
-            _toolTip.SetToolTip(button, tip + "\n命令: " + command);
-        }
-        return button;
+    internal static void RunCad(TypcTool tool)
+    {
+        var doc=AcApplication.DocumentManager.MdiActiveDocument;
+        if(doc==null)return;
+        doc.SendStringToExecute(tool.Code+" ",true,false,false);
+        AcApplication.MainWindow.Focus();
+    }
+
+    private static HashSet<string> LoadFavorites()
+    {
+        try{
+            if(File.Exists(PrefPath))return new HashSet<string>(File.ReadAllLines(PrefPath)
+                .Where(code=>TypcToolCatalog.All.Any(tool=>tool.Code==code)),StringComparer.Ordinal);
+        }catch(IOException){}catch(UnauthorizedAccessException){}
+        return new HashSet<string>(TypcToolCatalog.DefaultFavorites,StringComparer.Ordinal);
+    }
+
+    internal static bool IsFavorite(string code)=>_favorites.Contains(code);
+
+    internal static void ToggleFavorite(string code)
+    {
+        if(!TypcToolCatalog.All.Any(t=>t.Code==code))return;
+        if(!_favorites.Remove(code))_favorites.Add(code);
+        SaveFavorites();
+    }
+
+    private static void SaveFavorites()
+    {
+        try { Directory.CreateDirectory(Path.GetDirectoryName(PrefPath)!); File.WriteAllLines(PrefPath,_favorites); }
+        catch(IOException){}catch(UnauthorizedAccessException){}
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing)
-        {
-            _toolTip.Dispose();
-        }
+        if(disposing){Dismiss();_tip.Dispose();}
         base.Dispose(disposing);
     }
 }

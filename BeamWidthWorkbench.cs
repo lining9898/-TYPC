@@ -10,6 +10,29 @@ using ObjectId = Autodesk.AutoCAD.DatabaseServices.ObjectId;
 
 namespace CadDrawingNumber;
 
+internal static class WidthDialogLook
+{
+    internal static readonly Color Paper=CadDrawingNumber.UI.TypcBlue.Tint;
+    internal static readonly Color Soft=Color.FromArgb(235,244,255);
+    internal static readonly Color Ink=Color.FromArgb(31,38,42);
+    internal static readonly Color Muted=Color.FromArgb(85,99,96);
+    internal static readonly Color Accent=CadDrawingNumber.UI.TypcBlue.Accent;
+    internal static readonly Color Selection=CadDrawingNumber.UI.TypcBlue.Active;
+    internal static readonly Color Line=CadDrawingNumber.UI.TypcBlue.Border;
+    internal static void Button(Button button,bool primary=false)
+    {
+        button.FlatStyle=FlatStyle.Flat;
+        button.FlatAppearance.BorderSize=primary?0:1;
+        button.FlatAppearance.BorderColor=Line;
+        button.FlatAppearance.MouseOverBackColor=primary?Color.FromArgb(52,115,185):Selection;
+        button.UseVisualStyleBackColor=false;
+        button.BackColor=primary?Accent:Paper;
+        button.ForeColor=primary?Color.White:Ink;
+        button.Padding=new Padding(8,2,8,2);
+        button.Cursor=Cursors.Hand;
+    }
+}
+
 internal sealed class WidthPreviewItem
 {
     internal readonly ObjectId[] Path;
@@ -56,20 +79,21 @@ internal sealed class WidthSetupForm : Form
     internal WidthSetupForm(List<WidthLayerChoice> choices, double units, double max, double tol, WidthWorkbenchSettings? previous, int activeRole, Func<WidthWorkbenchSettings,int> showPreview)
     {
         Text="梁宽校审 · 选层和参数";
-        StartPosition=FormStartPosition.CenterScreen; ClientSize=new Size(770,570);
-        MinimumSize=new Size(680,570); Font=new Font("Microsoft YaHei UI",9);
-        var shell=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12),ColumnCount=1,RowCount=5};
+        StartPosition=FormStartPosition.CenterScreen; ClientSize=new Size(805,530);
+        MinimumSize=new Size(750,510); Font=new Font("Microsoft YaHei UI",9);
+        BackColor=WidthDialogLook.Paper; ForeColor=WidthDialogLook.Ink;
+        var shell=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(16),ColumnCount=1,RowCount=5};
         shell.RowStyles.Add(new RowStyle(SizeType.Absolute,49)); shell.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-        shell.RowStyles.Add(new RowStyle(SizeType.Absolute,42)); shell.RowStyles.Add(new RowStyle(SizeType.Absolute,35)); shell.RowStyles.Add(new RowStyle(SizeType.Absolute,43));
+        shell.RowStyles.Add(new RowStyle(SizeType.Absolute,0)); shell.RowStyles.Add(new RowStyle(SizeType.Absolute,35)); shell.RowStyles.Add(new RowStyle(SizeType.Absolute,44));
         Controls.Add(shell);
-        shell.Controls.Add(new Label{Dock=DockStyle.Fill, Text="仅校图面梁宽，不读取计算书。选层建议按框内对象类型和图层名生成，确认后才使用。\r\n勾选实时高亮框内对象。可拖开窗口看图，也可「在图上点选图层」。"},0,0);
+        shell.Controls.Add(new Label{Dock=DockStyle.Fill, ForeColor=WidthDialogLook.Muted,Text="选择梁宽校审图层\r\n勾选时实时高亮图面对象；仅校梁宽，不读取计算书。"},0,0);
         shell.Controls.Add(_tabs,0,1);
         string[] names={"梁边线","集中标注","原位截面","独立引线","支座轮廓"};
         _candidates=new List<WidthLayerChoice>[5];
         for(int i=0;i<5;i++){
             int role=i;
             var tab=new TabPage(names[i]);_tabs.TabPages.Add(tab);
-            _boxes[i]=new CheckedListBox{Dock=DockStyle.Fill,CheckOnClick=true,HorizontalScrollbar=true};
+            _boxes[i]=new CheckedListBox{Dock=DockStyle.Fill,CheckOnClick=true,HorizontalScrollbar=true,BackColor=WidthDialogLook.Paper,ForeColor=WidthDialogLook.Ink,BorderStyle=BorderStyle.FixedSingle};
             tab.Controls.Add(_boxes[i]);
             _candidates[i]=choices.Where(x=>x.Counts[role]>0 || previous?.Layers[role].Contains(x.Id)==true)
                 .OrderByDescending(x=>x.Suggested(role)).ThenBy(x=>x.Name,StringComparer.CurrentCultureIgnoreCase).ToList();
@@ -86,6 +110,15 @@ internal sealed class WidthSetupForm : Form
         _gray.Checked=previous?.ShowMatches??false;
         var indicators=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false};
         var previewStatus=new Label{AutoSize=true,Margin=new Padding(16,4,0,0),Text="图面高亮：0"};
+        var advanced=new LinkLabel{Text="高级设置",AutoSize=true,LinkColor=WidthDialogLook.Accent,
+            ActiveLinkColor=WidthDialogLook.Ink,Margin=new Padding(2,4,14,0)};
+        advanced.LinkClicked+=(_,__)=>{
+            bool open=shell.RowStyles[2].Height==0;
+            shell.RowStyles[2].Height=open?39:0;
+            advanced.Text=open?"收起设置":"高级设置";
+            shell.PerformLayout();
+        };
+        indicators.Controls.Add(advanced);
         indicators.Controls.Add(_gray);
         indicators.Controls.Add(previewStatus);
         shell.Controls.Add(indicators,0,3);
@@ -97,6 +130,8 @@ internal sealed class WidthSetupForm : Form
         var empty=new Button{Text="清空所选",AutoSize=true};empty.Click+=(_,__)=>Suggest(false);
         var pick=new Button{Text="在图上点选图层",AutoSize=true};
         pick.Click+=(_,__)=>{Value=ReadSetup(false);PickRole=_tabs.SelectedIndex;DialogResult=DialogResult.Retry;Close();};
+        WidthDialogLook.Button(run,true);
+        foreach(var b in new[]{cancel,pre,auto,pick,empty})WidthDialogLook.Button(b);
         buttons.Controls.AddRange(new Control[]{run,cancel,pre,auto,pick,empty});
         shell.Controls.Add(buttons,0,4);
         AcceptButton=run;CancelButton=cancel;
@@ -173,7 +208,8 @@ internal sealed class WidthResultForm : Form
         Text="梁宽校审 · 查看与定位";
         StartPosition=FormStartPosition.CenterScreen; ClientSize=new Size(745,380);MinimumSize=new Size(600,300);
         Font=new Font("Microsoft YaHei UI",9);
-        var shell=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(9),ColumnCount=1,RowCount=3};
+        BackColor=WidthDialogLook.Paper; ForeColor=WidthDialogLook.Ink;
+        var shell=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(14),ColumnCount=1,RowCount=3};
         shell.RowStyles.Add(new RowStyle(SizeType.Absolute,38));shell.RowStyles.Add(new RowStyle(SizeType.Percent,100));shell.RowStyles.Add(new RowStyle(SizeType.Absolute,45));
         Controls.Add(shell);
         var top=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false};shell.Controls.Add(top,0,0);
@@ -183,7 +219,17 @@ internal sealed class WidthResultForm : Form
         top.Controls.Add(_filter);top.Controls.Add(_count);
         _grid=new DataGridView{Dock=DockStyle.Fill,ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,
           SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false,RowHeadersVisible=false,
-          AutoSizeRowsMode=DataGridViewAutoSizeRowsMode.AllCells};
+          AutoSizeRowsMode=DataGridViewAutoSizeRowsMode.AllCells,
+          BackgroundColor=WidthDialogLook.Paper,BorderStyle=BorderStyle.None,GridColor=WidthDialogLook.Line,
+          EnableHeadersVisualStyles=false,CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal};
+        _grid.ColumnHeadersDefaultCellStyle.BackColor=WidthDialogLook.Soft;
+        _grid.ColumnHeadersDefaultCellStyle.ForeColor=WidthDialogLook.Muted;
+        _grid.ColumnHeadersDefaultCellStyle.Font=new Font(Font,FontStyle.Bold);
+        _grid.RowTemplate.MinimumHeight=29;
+        _grid.DefaultCellStyle.BackColor=WidthDialogLook.Paper;
+        _grid.DefaultCellStyle.ForeColor=WidthDialogLook.Ink;
+        _grid.DefaultCellStyle.SelectionBackColor=WidthDialogLook.Selection;
+        _grid.DefaultCellStyle.SelectionForeColor=WidthDialogLook.Ink;
         _grid.DefaultCellStyle.WrapMode=DataGridViewTriState.True;
         foreach(var c in new[]{ "状态","编号","梁号/测点说明","实测","标注","偏差" }) _grid.Columns.Add(c,c);
         for(int i=0;i<_grid.Columns.Count;i++){_grid.Columns[i].SortMode=DataGridViewColumnSortMode.NotSortable;_grid.Columns[i].Width=i==1?100:61;}
@@ -191,7 +237,7 @@ internal sealed class WidthResultForm : Form
         _grid.CellDoubleClick+=(_,e)=>{if(e.RowIndex>=0)Jump(e.RowIndex);};
         shell.Controls.Add(_grid,0,1);
         var buttons=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false};
-        Button Add(string name,Action action){var b=new Button{Text=name,AutoSize=true};b.Click+=(_,__)=>action();buttons.Controls.Add(b);return b;}
+        Button Add(string name,Action action){var b=new Button{Text=name,AutoSize=true};b.Click+=(_,__)=>action();WidthDialogLook.Button(b,name=="定位所选");buttons.Controls.Add(b);return b;}
         Add("定位所选",()=>Jump(Selected));Add("上一处",()=>SelectNeighbor(-1));Add("下一处",()=>SelectNeighbor(1));
         Add("导出当前列表 CSV",Export);
         Add("关闭查看",Close);
