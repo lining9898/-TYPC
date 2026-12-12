@@ -5,6 +5,7 @@ using Autodesk.AutoCAD.Runtime;
 
 [assembly: ExtensionApplication(typeof(CadDrawingNumber.Plugin))]
 [assembly: CommandClass(typeof(CadDrawingNumber.Plugin))]
+[assembly: CommandClass(typeof(CadDrawingNumber.BatchPlotCommands))]
 [assembly: CommandClass(typeof(CadDrawingNumber.DrawingNumberCommands))]
 [assembly: CommandClass(typeof(CadDrawingNumber.DrawingNumberPaletteCommands))]
 [assembly: CommandClass(typeof(CadDrawingNumber.BatchBlockCommands))]

@@ -17,6 +17,8 @@ internal static class TypcToolCatalog
     // Add feature metadata here. UI renders the resulting hierarchy, not hard-coded button grids.
     internal static readonly TypcTool[] All = {
         new("通用工具","图纸编号","批量图号","THBH","框选范围，顺序编排图号"),
+        new("通用工具","批量打印","批量打印","PLDY","模型空间图框、矩形批量出图，单张或合并 PDF、打印机"),
+        new("通用工具","批量打印","生成图纸目录","TZML","模型空间生成 CAD 表格和 Excel 图纸目录"),
         new("通用工具","图块处理","分堆成块","BBLK","按聚簇距离自动分组"),
         new("通用工具","图块处理","图元加块","ADDBLK","把图元加入已有图块"),
         new("通用工具","图块处理","同名选择","SELBLK","选中相同名称的图块"),
@@ -53,7 +55,7 @@ internal static class TypcToolCatalog
 
     internal static string Glyph(string code) => code switch
     {
-        "LJJSDB" or "LJJSFH" => "ruler", "LJJSJG" => "target", "THBH" => "pages",
+        "LJJSDB" or "LJJSFH" => "ruler", "LJJSJG" => "target", "THBH" or "PLDY" or "TZML" => "pages",
         "BBLK" or "ADDBLK" or "SELBLK" => "block", "WZQF" => "text",
         "WZXX" or "TAXX" or "LINETYPE" => "line", _ => "command"
     };

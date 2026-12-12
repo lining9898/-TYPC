@@ -6,6 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\BatchPlotPlan.cs" />
+    <Compile Include="..\DrawingIndex.cs" />
     <Compile Include="..\TypcToolCatalog.cs" Link="TypcToolCatalog.cs" />
     <Compile Include="..\BeamWidthDeskRules.cs" Link="BeamWidthDeskRules.cs" />
     <Compile Include="..\BeamWidthDifference.cs" Link="BeamWidthDifference.cs" />
