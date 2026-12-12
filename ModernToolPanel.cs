@@ -19,8 +19,12 @@ public sealed class ModernToolPanel : UserControl
         "TYPC","favorite-commands.txt");
     private static readonly HashSet<string> _favorites=LoadFavorites();
     private readonly ToolTip _tip=new ToolTip{InitialDelay=300,AutoPopDelay=5000};
+    private readonly WindowsFormsSynchronizationContext _dispatcher = new WindowsFormsSynchronizationContext();
     private ToolStripDropDown? _popup;
     private Button? _activeRail;
+
+    internal Label Brand { get; }
+    internal int RailWidth { get; }
 
     public ModernToolPanel()
     {
@@ -29,7 +33,7 @@ public sealed class ModernToolPanel : UserControl
         MinimumSize=new Size(330,39);
         var rail=new FlowLayoutPanel{Dock=DockStyle.Fill,BackColor=Rail,Padding=new Padding(8,3,5,1),
             WrapContents=false,AutoScroll=true};
-        var brand=new Label{Text="TYPC",TextAlign=ContentAlignment.MiddleCenter,Width=58,Height=31,
+        var brand=Brand=new Label{Text="TYPC",TextAlign=ContentAlignment.MiddleCenter,Width=58,Height=31,
             ForeColor=TypcBlue.Ink,Font=new Font(Font.FontFamily,11,FontStyle.Bold),Margin=new Padding(0,0,5,0)};
         rail.Controls.Add(brand);_tip.SetToolTip(brand,TitleText);
         foreach(var area in TypcToolCatalog.Areas())
@@ -45,6 +49,7 @@ public sealed class ModernToolPanel : UserControl
         var search=RailButton("搜索",52); search.Click+=(_,__)=>OpenSearch(search);
         var favorites=RailButton("常用",52); favorites.Click+=(_,__)=>{Dismiss();DrawingNumberPaletteCommands.ShowHome();};
         rail.Controls.Add(search);rail.Controls.Add(favorites);
+        RailWidth=rail.Padding.Horizontal+rail.Controls.Cast<Control>().Sum(c=>c.Width+c.Margin.Horizontal);
         Controls.Add(rail);
     }
 
@@ -70,11 +75,14 @@ public sealed class ModernToolPanel : UserControl
         var host=new ToolStripControlHost(body){AutoSize=false,Size=body.Size,Margin=Padding.Empty,Padding=Padding.Empty};
         dropdown.Items.Add(host);
         _popup=dropdown;_activeRail=anchor;anchor.BackColor=RailHover;
+        // Close() still uses the native handle after Closed. Queue disposal on
+        // the UI thread even when the toolbar itself is being destroyed.
+
         dropdown.Closed+=(_,__)=>{
             if(ReferenceEquals(_popup,dropdown))_popup=null;
             if(!anchor.IsDisposed)anchor.BackColor=Rail;
             if(ReferenceEquals(_activeRail,anchor))_activeRail=null;
-            dropdown.Dispose();
+            _dispatcher.Post(_=>dropdown.Dispose(),null);
         };
         dropdown.Show(anchor,new Point(0,anchor.Height+3),ToolStripDropDownDirection.BelowRight);
     }

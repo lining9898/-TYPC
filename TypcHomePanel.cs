@@ -20,6 +20,10 @@ internal sealed class TypcHomePanel : UserControl
     private string _area = "";
     private bool _allFavorites, _resetting;
 
+    internal Label Header { get; }
+    internal int ContentHeight { get; private set; }
+    internal event EventHandler? ContentHeightChanged;
+
     internal TypcHomePanel()
     {
         BackColor=Color.White; ForeColor=TypcBlue.Ink; Font=new Font("Microsoft YaHei UI",9f);
@@ -31,18 +35,21 @@ internal sealed class TypcHomePanel : UserControl
         layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,31));
         Controls.Add(layout);
-        var header=new Label{Dock=DockStyle.Fill,BackColor=TypcBlue.Tint,ForeColor=TypcBlue.Ink,
+        var header=Header=new Label{Dock=DockStyle.Fill,BackColor=TypcBlue.Tint,ForeColor=TypcBlue.Ink,
             Text="TYPC  工具箱",Padding=new Padding(44,0,0,0),Margin=Padding.Empty,
             TextAlign=ContentAlignment.MiddleLeft,Font=new Font(Font,FontStyle.Bold)};
-        header.Paint+=(_,e)=>{
-            var gr=e.Graphics;gr.SmoothingMode=SmoothingMode.AntiAlias;
-            int y=header.Height/2;
-            using var bg=new SolidBrush(TypcBlue.Accent);
-            gr.FillPolygon(bg,new[]{new Point(25,y-11),new Point(34,y-6),new Point(34,y+5),
-                new Point(25,y+10),new Point(16,y+5),new Point(16,y-6)});
-            using var fg=new Pen(Color.White,1.25f){StartCap=LineCap.Round,EndCap=LineCap.Round};
-            gr.DrawLine(fg,21,y-3,29,y-3);gr.DrawLine(fg,25,y-3,25,y+5);
-        };
+        // The first 60 x 59 pixels of the TYDI lockup are the red symbol.
+        using (var stream=typeof(TypcHomePanel).Assembly.GetManifestResourceStream("TYPC.TYDI.png"))
+        using (var source=new Bitmap(stream))
+        {
+            var logo=source.Clone(new Rectangle(0,0,60,59),source.PixelFormat);
+            header.Disposed+=(_,__)=>logo.Dispose();
+            header.Paint+=(_,e)=>{
+                e.Graphics.InterpolationMode=InterpolationMode.HighQualityBicubic;
+                e.Graphics.PixelOffsetMode=PixelOffsetMode.HighQuality;
+                e.Graphics.DrawImage(logo,new Rectangle(12,(header.Height-25)/2,25,25));
+            };
+        }
         layout.Controls.Add(header,0,0);layout.SetColumnSpan(header,2);
         _nav.Dock=DockStyle.Fill;_nav.BackColor=TypcBlue.Tint;_nav.Margin=Padding.Empty;
         _nav.FlowDirection=FlowDirection.TopDown;_nav.WrapContents=false;_nav.Padding=new Padding(7,9,7,0);
@@ -158,6 +165,9 @@ internal sealed class TypcHomePanel : UserControl
             if(chosen.Length==0)_cards.Controls.Add(new Label{AutoSize=true,Text=q.Length>0?"没有匹配的命令":"暂无常用工具",ForeColor=TypcBlue.Muted});
             ResizeCards();
         } finally {_cards.ResumeLayout();}
+        int rows=Math.Min(6,Math.Max(2,(chosen.Length+1)/2));
+        ContentHeight=45+31+33+36+(hasGroup?33:0)+rows*49+32;
+        ContentHeightChanged?.Invoke(this,EventArgs.Empty);
     }
     private void ResizeCards()
     {
