@@ -44,6 +44,7 @@ internal sealed class BatchPlotForm : Form
     internal string FileFor(PrintSheet page,int offset)=>page.NamedPdf(template.Text,Prefix,StartNumber+offset);
     internal bool NeedsResize(PrintSheet page)=>Media==Auto && Mode<2 && page.Format!=null &&
         page.Format.Match(media.Items.Cast<string>()).Length==0;
+    internal PrintSheet? SamplePage {get;private set;}
     internal PrintSheet? PreviewPage {get;private set;}
     internal const string Auto="按图框自动匹配（国标）";
     internal string PaperFor(PrintSheet page)
@@ -82,7 +83,7 @@ internal sealed class BatchPlotForm : Form
         orderStatus.ForeColor=TypcBlue.Muted;orderStatus.TextAlign=ContentAlignment.MiddleRight;
         Put(orderStatus,343,14,425,31);
         Field("图框来源",filter,20,58,320);Field("排序方式",order,430,58,268);
-        filter.Items.Add("全部候选图框");
+        filter.Items.Add("框选范围内的国标图框");
         filter.Items.AddRange(sheets.Select(s=>s.Name).Distinct().ToArray());
         order.Items.AddRange(new[]{"从左到右，逐行向下","从右到左，逐行向下","从上到下，逐列向右","从下到上，逐列向右","手动排序","按图号排序"});
         filter.SelectedIndex=order.SelectedIndex=0;
@@ -98,7 +99,7 @@ internal sealed class BatchPlotForm : Form
         list.LabelEdit=false;list.MultiSelect=false;list.HideSelection=false;
         list.Columns.Add("顺序",60);list.Columns.Add("图号",92);list.Columns.Add("图名",143);
         list.Columns.Add("图纸比例",78);list.Columns.Add("图幅",85);list.Columns.Add("纸张 (mm)",104);
-        list.Columns.Add("输出文件名",175);list.Columns.Add("来源",128);list.Columns.Add("图框宽 × 高",128);list.Columns.Add("左下角坐标",140);
+        list.Columns.Add("输出文件名",175);list.Columns.Add("子项",102);list.Columns.Add("图签图幅",90);list.Columns.Add("来源",128);list.Columns.Add("图框宽 × 高",128);list.Columns.Add("左下角坐标",140);
         Put(list,20,96,748,195);
         Shown+=(_,__)=>UpdateCount();
         list.ItemChecked+=(_,e)=>{
@@ -141,17 +142,18 @@ internal sealed class BatchPlotForm : Form
         });
         Field("文件命名",template,20,464,370);
         template.DropDownStyle=ComboBoxStyle.DropDown;
-        template.Items.AddRange(new[]{"[图号]_[图名]","[序号]_[图号]_[图名]","[前缀]_[序号]","[图号]","[图名]","[序号]"});
+        template.Items.AddRange(new[]{"[图号]_[图名]","[子项]_[图号]_[图名]","[序号]_[图号]_[图名]","[前缀]_[序号]","[图号]","[图名]","[序号]"});
         template.SelectedIndex=0;
         Field("起始序号",firstNumber,515,464,183);
         firstNumber.ValueChanged+=(_,__)=>UpdateCount();
         prefix.TextChanged+=(_,__)=>UpdateCount();
         template.TextChanged+=(_,__)=>UpdateCount();
         Btn("选样框同步",20,501,116,()=>{
+            SamplePage=null;
             if(Pages.Length==0){MessageBox.Show(this,"请先勾选需要处理的图框。");return;}
             DialogResult=DialogResult.Ignore;
         });
-        Put(new Label{Text="点选样框，框取图号、图名、比例。仅同步已勾选的同类图框，原图签保持不变。",ForeColor=TypcBlue.Muted},145,508,620,26);
+        Put(new Label{Text="右键图纸设置图名图号，仅同步勾选的同类图框。红色文件名表示重名。",ForeColor=TypcBlue.Muted},145,508,620,26);
         Put(index,20,544,320,31);
         Btn("生成目录",316,544,101,()=>{mode.SelectedIndex=3;Confirm();});
         var preview=Btn("打印预览",425,544,105,()=>{
@@ -161,6 +163,29 @@ internal sealed class BatchPlotForm : Form
             PreviewPage=selected;
             DialogResult=DialogResult.Yes;
         });
+        var menu=new ContextMenuStrip();
+        list.ContextMenuStrip=menu;
+        list.Disposed+=(_,__)=>menu.Dispose();
+        list.MouseDown+=(_,e)=>{
+            if(e.Button!=MouseButtons.Right)return;
+            var clicked=list.GetItemAt(e.X,e.Y);
+            list.SelectedItems.Clear();
+            if(clicked!=null)clicked.Selected=true;
+        };
+        var show=menu.Items.Add("打印预览",null,(_,__)=>preview.PerformClick());
+        var sample=menu.Items.Add("设置图名图号",null,(_,__)=>{
+            if(list.SelectedItems.Count!=1||!list.SelectedItems[0].Checked)return;
+            SamplePage=(PrintSheet)list.SelectedItems[0].Tag;
+            DialogResult=DialogResult.Ignore;
+        });
+        menu.Items.Add("编辑图签与图幅",null,(_,__)=>EditTitle());
+        menu.Items.Add("刷新清单",null,(_,__)=>RefreshList());
+        menu.Opening+=(_,e)=>{
+            e.Cancel=list.SelectedItems.Count!=1;
+            if(e.Cancel)return;
+            show.Enabled=preview.Enabled;
+            sample.Enabled=list.SelectedItems[0].Checked;
+        };
         var cancel=Btn("取消",544,544,92,()=>DialogResult=DialogResult.Cancel);
         CancelButton=cancel;
         start=Btn("开始输出",648,544,120,Confirm);start.BackColor=TypcBlue.Accent;start.ForeColor=Color.White;
@@ -272,7 +297,7 @@ internal sealed class BatchPlotForm : Form
         {
             list.Items.Clear();
             foreach(var s in VisibleRows(editingIndex?indexOrder??printOrder:printOrder))
-                list.Items.Add(new ListViewItem(new[]{"",s.Number,s.Title,s.DrawingScale,s.NeedsChoice?"双击选幅":s.Paper.Split(' ')[0],s.Dimensions,"",s.Name,
+                list.Items.Add(new ListViewItem(new[]{"",s.Number,s.Title,s.DrawingScale,s.NeedsChoice?"双击选幅":s.Paper.Split(' ')[0],s.Dimensions,"",s.Subproject,s.TitlePaper,s.Name,
                     $"{s.Width:0.#} × {s.Height:0.#}",$"{s.Left:0}, {s.Bottom:0}"})
                     {Tag=s,Checked=s.Selected});
         }
@@ -290,12 +315,20 @@ internal sealed class BatchPlotForm : Form
         int n=0;
         filling=true;
         var positions=Pages.Select((sheet,i)=>new{sheet,i}).ToDictionary(p=>p.sheet,p=>p.i);
+        var duplicates=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if(Mode==0)foreach(var group in Pages.Select(FileFor).GroupBy(nm=>nm,StringComparer.OrdinalIgnoreCase))
+            if(group.Count()>1)duplicates.Add(group.Key);
         foreach(ListViewItem item in list.Items)
         {
             var page=(PrintSheet)item.Tag;
             string value=page.Selected?(StartNumber+n++).ToString("00"):"—";
             item.SubItems[6].Text=positions.TryGetValue(page,out int pos)?
                 (Mode==0?FileFor(page,pos):Mode==1?Prefix+".pdf":""):"";
+            item.UseItemStyleForSubItems=false;
+            var filename=item.SubItems[6];
+            bool clash=duplicates.Contains(filename.Text);
+            filename.BackColor=clash?Color.FromArgb(255,221,221):Color.White;
+            filename.ForeColor=clash?Color.DarkRed:TypcBlue.Ink;
             if(item.Text!=value)item.Text=value;
         }
         filling=false;

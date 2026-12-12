@@ -9,7 +9,7 @@ internal sealed class PrintSheet
 {
     internal readonly string Name;
     internal readonly double Left, Bottom, Right, Top;
-    internal string Number="", Title="", DrawingScale="";
+    internal string Number="", Title="", DrawingScale="", Subproject="", TitlePaper="";
     internal long Handle;
     internal string Orientation="";
     internal bool SameFrame(PrintSheet other)
@@ -38,23 +38,25 @@ internal sealed class PrintSheet
         Format=Candidates.Length==1?Candidates[0]:null;
     }
 
-    internal bool LikelyFrame=>Candidates.Length>0 || Caption.Length>0 || Name.Contains("图框") ||
-        Name.IndexOf("TITLEBLOCK",StringComparison.OrdinalIgnoreCase)>=0;
-    internal static void Suggest(List<PrintSheet> sheets)
+    internal static List<PrintSheet> InWindow(IEnumerable<PrintSheet> sheets,
+        double x1,double y1,double x2,double y2)
     {
-        var known=sheets.Where(s=>s.LikelyFrame).OrderByDescending(s=>s.Width*s.Height)
-            .ThenByDescending(s=>s.Caption.Length).ToArray();
+        const double eps=1e-6;
+        double left=Math.Min(x1,x2),right=Math.Max(x1,x2);
+        double bottom=Math.Min(y1,y2),top=Math.Max(y1,y2);
+        var known=sheets.Where(s=>s.Candidates.Length>0 &&
+            s.Left>=left-eps && s.Right<=right+eps && s.Bottom>=bottom-eps && s.Top<=top+eps)
+            .OrderByDescending(s=>s.Width*s.Height)
+            .ThenByDescending(s=>s.Caption.Length).ThenBy(s=>s.Name.StartsWith("矩形")).ToArray();
         var outer=new List<PrintSheet>();
-        foreach(var s in sheets)s.Selected=false;
         foreach(var s in known)
         {
             if(outer.Any(t=>s.Left>=t.Left-0.001 && s.Right<=t.Right+0.001 &&
                 s.Bottom>=t.Bottom-0.001 && s.Top<=t.Top+0.001))continue;
-            outer.Add(s);s.Selected=true;
+            outer.Add(s);
         }
-        if(sheets.Count==1)sheets[0].Selected=true;
+        return outer;
     }
-
     internal static string SafeTitle(string title)
     {
         var invalid=Path.GetInvalidFileNameChars();
@@ -64,8 +66,9 @@ internal sealed class PrintSheet
 
     internal string NamedPdf(string template,string prefix,int page)
     {
-        string stem=System.Text.RegularExpressions.Regex.Replace(template,@"\[(图号|图名|序号|前缀|图幅|比例)\]",m=>m.Groups[1].Value switch
+        string stem=System.Text.RegularExpressions.Regex.Replace(template,@"\[(图号|图名|序号|前缀|图幅|比例|子项|图签图幅)\]",m=>m.Groups[1].Value switch
         {
+            "子项"=>Subproject,"图签图幅"=>TitlePaper,
             "图号"=>Number,"图名"=>Title,"前缀"=>prefix,"图幅"=>Paper,"比例"=>DrawingScale,
             _=>page.ToString("00")
         });

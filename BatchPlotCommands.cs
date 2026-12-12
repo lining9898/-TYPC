@@ -32,34 +32,23 @@ public sealed class BatchPlotCommands
             if(view.PerspectiveEnabled || !view.ViewDirection.GetNormal().IsEqualTo(Vector3d.ZAxis) ||
                 Math.Abs(Math.Sin(view.ViewTwist/2))>1e-7)
             {ed.WriteMessage("\n请先切换到未旋转的世界俯视图。");return;}
-            var input=ed.GetSelection(new PromptSelectionOptions{MessageForAdding="\n点选一个样框可识别同类图框，或框选多张图纸，回车继续："},
-                new SelectionFilter(new[]{new TypedValue((int)DxfCode.Start,"INSERT,LWPOLYLINE")}));
-            if(input.Status!=PromptStatus.OK)return;
-            var sheets=ReadSheets(doc.Database,input.Value.GetObjectIds());
-            if(sheets.Count==0){ed.WriteMessage("\n未找到有效图框块或水平闭合矩形。");return;}
-            PrintSheet.Suggest(sheets);
-            if(input.Value.Count==1 && sheets.Count==1)
-            {
-                var sample=sheets[0];
-                var matches=ReadSheets(doc.Database,null,sample);
-                if(matches.Count>1)
-                {
-                    WithSample(doc,sample,()=>{
-                        var choice=new PromptKeywordOptions($"\n找到 {matches.Count} 个同类图框 [同步框取(S)/加入清单(A)/仅此张(O)] <同步框取>: ")
-                            {AllowNone=true,AppendKeywordsToMessage=false};
-                        choice.Keywords.Add("S","S","同步框取(S)");
-                        choice.Keywords.Add("A","A","加入清单(A)");
-                        choice.Keywords.Add("O","O","仅此张(O)");
-                        choice.Keywords.Default="S";
-                        var answer=ToolboxPrompt.Keywords(ed,choice);
-                        if(answer.Status==PromptStatus.Cancel){sheets.Clear();return;}
-                        if(answer.StringResult=="O")return;
-                        sheets=matches;
-                        if(answer.StringResult!="A")ReadTitles(doc,sheets.ToArray(),new TitleRules(),sample);
-                    });
-                    if(sheets.Count==0)return;
-                }
-            }
+            var first=ed.GetPoint("\n框选要识别的图纸范围，指定第一个角点：");
+            if(first.Status!=PromptStatus.OK)return;
+            var second=ed.GetCorner("\n指定对角点，仅识别完整落在范围内的国标图框：",first.Value);
+            if(second.Status!=PromptStatus.OK)return;
+            var a=first.Value.TransformBy(ed.CurrentUserCoordinateSystem);
+            var b=second.Value.TransformBy(ed.CurrentUserCoordinateSystem);
+            if(Math.Abs(a.X-b.X)<1e-6||Math.Abs(a.Y-b.Y)<1e-6)
+            {ed.WriteMessage("\n框选范围不能为零。");return;}
+            var input=ed.SelectCrossingWindow(first.Value,second.Value,
+                new SelectionFilter(new[]{new TypedValue((int)DxfCode.Start,"INSERT,LWPOLYLINE,TEXT,MTEXT")}));
+            if(input.Status!=PromptStatus.OK){ed.WriteMessage("\n框选范围内没有图框块或闭合矩形。");return;}
+            var scope=input.Value.GetObjectIds();
+            var candidates=ReadSheets(doc.Database,scope);
+            var sheets=PrintSheet.InWindow(candidates,a.X,a.Y,b.X,b.Y);
+            if(sheets.Count==0)
+            {ed.WriteMessage("\n未找到完整的国标外框。请检查范围、外框尺寸和模型单位（毫米）。");return;}
+            ed.WriteMessage($"\n范围内识别到 {sheets.Count} 张图纸，已排除跨界、重复、内框及不匹配的尺寸。");
             var v=PlotSettingsValidator.Current;
             string[] Media(string device)
             {
@@ -93,20 +82,24 @@ public sealed class BatchPlotCommands
                 }
                 else if(result==System.Windows.Forms.DialogResult.Ignore)
                 {
-                    var pick=ed.GetEntity("\n点选清单中已勾选的一张样框：");
-                    if(pick.Status==PromptStatus.OK)
+                    var sample=form.SamplePage;
+                    if(sample==null)
                     {
-                        var sample=form.Pages.FirstOrDefault(p=>p.Handle==pick.ObjectId.Handle.Value);
-                        if(sample==null)ed.WriteMessage("\n该图框未在当前勾选列表中。");
-                        else
+                        var pick=ed.GetEntity("\n点选清单中已勾选的一张样框：");
+                        if(pick.Status==PromptStatus.OK)
                         {
-                            var matches=form.Pages.Where(sample.SameFrame).ToArray();
-                            ed.WriteMessage($"\n本次同步 {matches.Length} 张同类图框。");
-                            WithSample(doc,sample,()=>ReadTitles(doc,matches,new TitleRules{Depth=form.Rules.Depth},sample));
+                            sample=form.Pages.FirstOrDefault(p=>p.Handle==pick.ObjectId.Handle.Value);
+                            if(sample==null)ed.WriteMessage("\n该图框未在当前勾选列表中。");
                         }
                     }
+                    if(sample!=null)
+                    {
+                        var matches=form.Pages.Where(sample.SameFrame).ToArray();
+                        ed.WriteMessage($"\n本次同步 {matches.Length} 张同类图框。");
+                        WithSample(doc,sample,()=>ReadTitles(doc,matches,new TitleRules{Depth=form.Rules.Depth},scope,sample));
+                    }
                 }
-                else if(result==System.Windows.Forms.DialogResult.Retry)ReadTitles(doc,form.Pages,form.Rules);
+                else if(result==System.Windows.Forms.DialogResult.Retry)ReadTitles(doc,form.Pages,form.Rules,scope);
                 else return;
                 form.RefreshList();
                 form.DialogResult=System.Windows.Forms.DialogResult.None;
@@ -146,12 +139,11 @@ public sealed class BatchPlotCommands
         }
     }
 
-    private static List<PrintSheet> ReadSheets(Database db,ObjectId[]? ids,PrintSheet? sample=null)
+    private static List<PrintSheet> ReadSheets(Database db,ObjectId[] ids)
     {
         var sheets=new List<PrintSheet>();
         using var tr=db.TransactionManager.StartOpenCloseTransaction();
-        var model=(BlockTableRecord)tr.GetObject(db.CurrentSpaceId,OpenMode.ForRead);
-        foreach(var id in ids??model.Cast<ObjectId>().ToArray())
+        foreach(var id in ids)
         {
             if(id.ObjectClass.Name!="AcDbBlockReference" && id.ObjectClass.Name!="AcDbPolyline")continue;
             if(!(tr.GetObject(id,OpenMode.ForRead) is Entity e)||e.OwnerId!=db.CurrentSpaceId||!e.Visible)continue;
@@ -160,7 +152,7 @@ public sealed class BatchPlotCommands
             {
                 label="块 · "+BlockNameSupport.GetEffectiveName(block,tr);
 
-                if(sample!=null&&!sample.Name.Equals(label,StringComparison.OrdinalIgnoreCase))continue;
+
                 foreach(ObjectId att in block.AttributeCollection)
                 {
                     if(!(tr.GetObject(att,OpenMode.ForRead) is AttributeReference a))continue;
@@ -181,13 +173,13 @@ public sealed class BatchPlotCommands
                 var sheet=new PrintSheet(label,a1.X,a1.Y,b.X,b.Y){Number=no,Title=title,DrawingScale=scale,Handle=id.Handle.Value};
                 if(e is BlockReference br)
                     sheet.Orientation=$"{Math.Round(br.Rotation,5)}:{Math.Sign(br.ScaleFactors.X)}:{Math.Sign(br.ScaleFactors.Y)}";
-                if(sample==null||sample.SameFrame(sheet))sheets.Add(sheet);
+                sheets.Add(sheet);
             }
         }
         return sheets;
     }
 
-    private static void ReadTitles(Document doc,PrintSheet[] pages,TitleRules rules,PrintSheet? sample=null)
+    private static void ReadTitles(Document doc,PrintSheet[] pages,TitleRules rules,ObjectId[] scope,PrintSheet? sample=null)
     {
         var ed=doc.Editor;
         var db=doc.Database;
@@ -219,7 +211,7 @@ public sealed class BatchPlotCommands
                     stack.Count>=12 || !stack.Add(record.ObjectId))return;
                 try
                 {
-                    foreach(ObjectId id in record)
+                    foreach(ObjectId id in stack.Count==1?scope:record.Cast<ObjectId>())
                     {
                         string type=id.ObjectClass.Name;
                         if(type!="AcDbText"&&type!="AcDbMText"&&type!="AcDbBlockReference"&&type!="AcDbAttributeDefinition")continue;
@@ -243,6 +235,11 @@ public sealed class BatchPlotCommands
         }
         var bySheet=pages.ToDictionary(page=>page,page=>labels.Where(t=>t.X>=page.Left&&t.X<=page.Right&&
             t.Y>=page.Bottom&&t.Y<=page.Top).ToArray());
+        if(sample!=null)
+        {
+            PickRegions(ed,sample,pages,bySheet);
+            return;
+        }
         var results=new string[pages.Length,3];
 
         for(int i=0;i<3;i++)
@@ -276,6 +273,52 @@ public sealed class BatchPlotCommands
             if(results[j,2].Length>0)pages[j].DrawingScale=results[j,2];
         }
     }
+    private static void PickRegions(Editor ed,PrintSheet sample,PrintSheet[] pages,
+        Dictionary<PrintSheet,TitleLabel[]> labels)
+    {
+        using var form=new FrameRegionForm(sample,pages.Length);
+        var fields=new[]{"子项","图名","图号","图签图幅","图纸比例"};
+        string Read(PrintSheet page,Func<PrintSheet,TitleLabel,bool> region)=>
+            string.Join(" ",labels[page].Where(t=>region(page,t)).OrderByDescending(t=>t.Y)
+                .ThenBy(t=>t.X).Select(t=>t.Text).Distinct());
+        while(true)
+        {
+            form.DialogResult=System.Windows.Forms.DialogResult.None;
+            var answer=AcApp.ShowModalDialog(form);
+            if(answer==System.Windows.Forms.DialogResult.OK)break;
+            if(answer!=System.Windows.Forms.DialogResult.Retry)return;
+            var p=ed.GetPoint($"\n框选样图的{fields[form.Field]}文字，指定第一角点：");
+            if(p.Status!=PromptStatus.OK)continue;
+            var q=ed.GetCorner("\n指定文字区域对角点：",p.Value);
+            if(q.Status!=PromptStatus.OK)continue;
+            var a=p.Value.TransformBy(ed.CurrentUserCoordinateSystem);
+            var b=q.Value.TransformBy(ed.CurrentUserCoordinateSystem);
+            double x1=Math.Min(a.X,b.X),x2=Math.Max(a.X,b.X),y1=Math.Min(a.Y,b.Y),y2=Math.Max(a.Y,b.Y);
+            if(x1<sample.Left||x2>sample.Right||y1<sample.Bottom||y2>sample.Top||x1==x2||y1==y2)
+            {ed.WriteMessage("\n请在高亮样框内框选文字。");continue;}
+            var region=TitleRules.Region(sample,x1,y1,x2,y2);
+            form.SetRegion(region,Read(sample,region));
+        }
+        foreach(var page in pages)
+        {
+            for(int i=0;i<fields.Length;i++)
+            {
+                var region=form.Regions[i];
+                if(region==null)continue;
+                var value=Read(page,region);
+                if(value.Length==0)continue;
+                switch(i)
+                {
+                    case 0:page.Subproject=value;break;
+                    case 1:page.Title=value;break;
+                    case 2:page.Number=value;break;
+                    case 3:page.TitlePaper=value;break;
+                    case 4:page.DrawingScale=value;break;
+                }
+            }
+        }
+    }
+
     private static bool Rectangular(Polyline pl)
     {
         if(!pl.Closed||pl.NumberOfVertices!=4)return false;

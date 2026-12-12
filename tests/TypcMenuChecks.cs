@@ -34,8 +34,18 @@ internal static class TypcMenuChecks
         Test(!PrintSheet.ValidPrefix("../x")&&a.OutputName("图",1)=="图-001-001-结构&_图_.pdf","file naming");
         var inner=new PrintSheet("图框",20,520,400,780);
         var misc=new PrintSheet("家具",720,610,820,711);
-        PrintSheet.Suggest(new List<PrintSheet>{inner,misc,a,b,c});
-        Test(a.Selected&&b.Selected&&c.Selected&&!inner.Selected&&!misc.Selected,"outer frame suggestions");
+        var namedInvalid=new PrintSheet("图框",0,0,800,400){Number="A",Title="图纸"};
+        var validInner=new PrintSheet("inner",12,510,309,720);
+        var duplicate=new PrintSheet("矩形 · 外框",0,500,420,797);
+        var scope=PrintSheet.InWindow(new[]{inner,misc,a,b,c,namedInvalid,validInner,duplicate},920,798,0,0);
+        Test(scope.Count==3&&scope.Contains(a)&&scope.Contains(b)&&scope.Contains(c),"only complete standard outer frames");
+        Test(PrintSheet.InWindow(new[]{namedInvalid},0,0,1000,1000).Count==0,"name or attribute cannot qualify wrong size");
+        Test(PrintSheet.InWindow(pages,0,500,420,797).Single()==a,"single frame does not expand selection");
+        Test(PrintSheet.InWindow(pages,1,500,420,797).Count==0,"reject partial frame");
+        var longFrame=new PrintSheet("PL",0,0,105100,59400);
+        Test(PrintSheet.InWindow(new[]{longFrame},105100,0,0,59400).Single()==longFrame,"extended inside reversed window");
+        Test(PrintSheet.InWindow(new[]{a,b,c},0,0,920,798).Count==3,"keep adjacent sheets");
+        Test(new PrintSheet("demo",0,0,420,297){Subproject="楼栋",Number="01"}.NamedPdf("[子项]_[图号]","",1)=="楼栋_01.pdf","subproject filename");
         foreach(var f in SheetFormat.Formats)
             Test(SheetFormat.Matches(f.Long*100,f.Short*100).Contains(f) && SheetFormat.Matches(f.Short,f.Long).Contains(f),"GB/T "+f.Label);
         Test(SheetFormat.Identify(105100,59400)?.Label=="A1+1/4","A1 quarter extension");
