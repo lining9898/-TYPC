@@ -106,8 +106,19 @@ public sealed class BatchPlotCommands
             }
             if(form.Mode!=3 && PlotFactory.ProcessPlotState!=ProcessPlotState.NotPlotting)
                 throw new InvalidOperationException("已有打印任务，请稍后重试。");
-            if(form.MakeIndex)CreateIndex(doc,form);
-            else Output(doc,form);
+            var progress=new PlotProgress();
+            try
+            {
+                if(form.MakeIndex)CreateIndex(doc,form,progress);
+                else Output(doc,form,progress:progress);
+                progress.Finish();
+            }
+            catch(OperationCanceledException) when(progress.CancelRequested)
+            {
+                progress.Finish();
+                ed.WriteMessage("\n已取消批量打印。");
+            }
+            catch(System.Exception ex){progress.Finish(ex.Message);throw;}
         }
         catch(System.Exception ex){ed.WriteMessage("\n批量打印停止："+ex.Message);}
     }
@@ -339,7 +350,7 @@ public sealed class BatchPlotCommands
         return true;
     }
 
-    private static void CreateIndex(Document doc,BatchPlotForm form)
+    private static void CreateIndex(Document doc,BatchPlotForm form,PlotProgress progress)
     {
         string target=Path.Combine(form.Folder,form.Prefix+"-图纸目录.xlsx");
         if(File.Exists(target))throw new IOException("请修改前缀，目录已存在："+target);
@@ -355,7 +366,7 @@ public sealed class BatchPlotCommands
         var db=doc.Database;
         using var data=new MemoryStream();
         DrawingIndex.WriteExcel(data,pages,form.StartNumber);
-        if(form.Mode!=3)Output(doc,form);
+        if(form.Mode!=3)Output(doc,form,progress:progress);
         using var tr=db.TransactionManager.StartTransaction();
         var model=(BlockTableRecord)tr.GetObject(db.CurrentSpaceId,OpenMode.ForWrite);
         using var table=new Table{TableStyle=db.Tablestyle,Position=point};
@@ -382,7 +393,7 @@ public sealed class BatchPlotCommands
         ed.WriteMessage($"\n已插入 {pages.Length} 张图纸的目录，Excel：{target}");
     }
 
-    private static void Output(Document doc,BatchPlotForm form,PrintSheet? preview=null)
+    private static void Output(Document doc,BatchPlotForm form,PrintSheet? preview=null,PlotProgress? progress=null)
     {
         var pages=preview==null?form.Pages:new[]{preview};
         var files=preview!=null||form.Mode==2?new string[0]:form.Mode==1?
@@ -399,12 +410,16 @@ public sealed class BatchPlotCommands
             Matrix3d.Displacement(view.Target-Point3d.Origin)*Matrix3d.PlaneToWorld(view.ViewDirection)).Inverse();
         object old=AcApp.GetSystemVariable("BACKGROUNDPLOT");
         string[] parts=preview==null&&form.Mode==1?pages.Select(_=>Path.Combine(Path.GetTempPath(),"TYPC-"+Guid.NewGuid().ToString("N")+".pdf")).ToArray():new string[0];
+        progress?.Start(AcApp.MainWindow.Handle,pages.Select((s,i)=>new[]{
+            (form.StartNumber+i).ToString(),s.Number,s.Title,s.Paper,"等待打印"}).ToArray(),
+            form.Mode,form.Mode==2&&!form.MakeIndex?"":form.Folder);
         int done=0;
         try
         {
             AcApp.SetSystemVariable("BACKGROUNDPLOT",0);
             for(int i=0;i<pages.Length;i++)
             {
+                progress?.Begin(i);
                 var s=pages[i];
                 using var ps=new PlotSettings(true);
                 ps.CopyFrom(layout);
@@ -441,12 +456,14 @@ public sealed class BatchPlotCommands
                 }
                 else Publish(info,doc.Name,path);
                 if(form.Mode!=1)done++;
+                progress?.Done(i);
             }
             if(form.Mode==1)
             {
-                PdfBatch.Merge(parts,files[0]);
+                PdfBatch.Merge(parts,files[0],count=>progress?.Merge(count));
                 done=pages.Length;
             }
+            progress?.Printed();
         }
         finally
         {

@@ -22,13 +22,14 @@ internal static class PdfBatch
         string.Equals(args.Name,"PdfSharp, Version=1.50.5147.0, Culture=neutral, PublicKeyToken=f94615aa0424f9eb",StringComparison.OrdinalIgnoreCase) ? Library.Value : null;
 
     // Render each window separately so CAD never has to switch media in one job.
-    internal static void Merge(string[] inputs,string target)
+    internal static void Merge(string[] inputs,string target,Action<int> report)
     {
         string tmp=Path.Combine(Path.GetDirectoryName(target)!,"TYPC-"+Guid.NewGuid().ToString("N")+".pdf");
         AppDomain.CurrentDomain.AssemblyResolve+=Resolve;
         try
         {
-            Write(inputs,tmp);
+            Write(inputs,tmp,report);
+            report(inputs.Length);
             File.Move(tmp,target);
         }
         finally
@@ -72,14 +73,16 @@ internal static class PdfBatch
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void Write(string[] inputs,string path)
+    private static void Write(string[] inputs,string path,Action<int> report)
     {
         using var result=new PdfDocument();
+        report(0);
         foreach(string file in inputs)
         {
             using var source=PdfReader.Open(file,PdfDocumentOpenMode.Import);
             if(source.PageCount!=1)throw new IOException("单张打印的 PDF 页数异常。");
             result.AddPage(source.Pages[0]);
+            report(result.PageCount);
         }
         result.Save(path);
     }
