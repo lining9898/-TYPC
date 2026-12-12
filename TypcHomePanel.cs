@@ -36,7 +36,7 @@ internal sealed class TypcHomePanel : UserControl
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,31));
         Controls.Add(layout);
         var header=Header=new Label{Dock=DockStyle.Fill,BackColor=TypcBlue.Tint,ForeColor=TypcBlue.Ink,
-            Text="TYPC  工具箱",Padding=new Padding(44,0,0,0),Margin=Padding.Empty,
+            Text=ModernToolPanel.TitleText,Padding=new Padding(44,0,0,0),Margin=Padding.Empty,
             TextAlign=ContentAlignment.MiddleLeft,Font=new Font(Font,FontStyle.Bold)};
         // The first 60 x 59 pixels of the TYDI lockup are the red symbol.
         using (var stream=typeof(TypcHomePanel).Assembly.GetManifestResourceStream("TYPC.TYDI.png"))
