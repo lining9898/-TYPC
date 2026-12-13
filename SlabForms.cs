@@ -54,7 +54,7 @@ internal sealed class SlabSetup:Form
         foreach(DataGridViewColumn c in grid.Columns){c.SortMode=DataGridViewColumnSortMode.NotSortable;c.ReadOnly=c!=role;}
         for(int i=0;i<layers.Length;i++)
             grid.Rows.Add(layers[i],counts[i],Roles[prefs.Num("layer."+layers[i],0,0,4)]);
-        Add(new Label{Text="仅提示超限边。闭合轮廓按板内侧量取，独立线和开放轮廓按较近支座边估算。"},16,368,580,24);
+        Add(new Label{Text="跨越支座单独提示，不受伸入限值影响。独立线和开放轮廓按较近支座边估算。"},16,368,580,24);
         var run=new Button{Text="开始检查"};Add(run,382,402,104,32);
         var cancel=new Button{Text="取消",DialogResult=DialogResult.Cancel};Add(cancel,498,402,96,32);
         CancelButton=cancel;
@@ -88,12 +88,12 @@ internal sealed class SlabResults:Form
     internal SlabResults(string summary,string[][] rows)
     {
         Text="TYPC  ·  叠合板轮廓检查结果";Font=new Font("Microsoft YaHei UI",9);
-        ClientSize=new Size(740,385);StartPosition=FormStartPosition.CenterParent;
+        ClientSize=new Size(850,385);StartPosition=FormStartPosition.CenterParent;
         MinimumSize=new Size(710,340);
         var title=new Label{Text=summary,Dock=DockStyle.Top,Height=56,Padding=new Padding(12,8,5,0)};
         list.Dock=DockStyle.Fill;list.View=View.Details;list.FullRowSelect=true;list.MultiSelect=false;list.HideSelection=false;
         list.HeaderStyle=ColumnHeaderStyle.Nonclickable;
-        foreach(var c in new[]{"类别","轮廓图层","伸入 (mm)","超出 (mm)","量取方式","位置 X, Y"})
+        foreach(var c in new[]{"问题","类别","轮廓图层","距离 (mm)","超出 (mm)","量取方式","位置 X, Y"})
             list.Columns.Add(c,c=="轮廓图层"?145:c=="位置 X, Y"?188:94);
         foreach(var row in rows)list.Items.Add(new ListViewItem(row));
         var footer=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=46,FlowDirection=FlowDirection.RightToLeft,Padding=new Padding(5)};

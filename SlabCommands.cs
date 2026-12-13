@@ -21,6 +21,22 @@ public sealed partial class BeamSectionCommands
         {Edge=edge;Inside=inside;Layer=layer;OriginalStart=start;OriginalEnd=end;}
     }
 
+    // Merge only adjacent straight runs of the same polyline, never separate objects.
+    private static void JoinSlabRuns(List<Point3d> points,bool closed)
+    {
+        if(closed&&points.Count>3&&points[0].DistanceTo(points.Last())<1e-6)
+            points.RemoveAt(points.Count-1);
+        BeamEdge Segment(Point3d a,Point3d b)=>new BeamEdge(a.X,a.Y,b.X,b.Y);
+        for(int i=points.Count-1;i>=0&&points.Count>(closed?3:2);i--)
+        {
+            int n=points.Count;
+            if(!closed&&(i==0||i==n-1))continue;
+            var a=points[(i+n-1)%n];var b=points[i];var c=points[(i+1)%n];
+            if(a.DistanceTo(b)<1e-6||SlabCrossings.Continues(Segment(a,b),Segment(b,c)))
+                points.RemoveAt(i);
+        }
+    }
+
     [CommandMethod("DHBLK",CommandFlags.Modal)]
     public void CheckSlab()
     {
@@ -53,6 +69,7 @@ public sealed partial class BeamSectionCommands
                     if(name==ResultLayer)return;
                     for(int i=0;i<points.Count;i++)points[i]=points[i].TransformBy(matrix);
                     if(!closed&&points.Count>=4&&points[0].DistanceTo(points.Last())<1e-6)closed=true;
+                    if(points.Count>=3&&BeamPolylineGeometry.IsStraight(bulges))JoinSlabRuns(points,closed);
                     double area=0;
                     if(closed&&BeamPolylineGeometry.IsStraight(bulges))
                         for(int i=1;i<points.Count-1;i++)
@@ -118,37 +135,48 @@ public sealed partial class BeamSectionCommands
             if(missing.Length>0)System.Windows.Forms.MessageBox.Show("以下柱图层没有可检查的闭合直边多段线："+string.Join("、",missing));
             var hits=new List<SlabDepth>();
             var rows=new List<string[]>();
-            int checkedCount=0,unmatched=0;
+            int checkedCount=0,unmatched=0,crossings=0;
             for(int i=0;i<groups.Length;i++)
             {
                 int role=roles[i];if(role!=1&&role!=2)continue;
                 foreach(var line in groups[i])
                 {
                     var beam=SlabDepth.Measure(line.Edge,line.Inside,supports,setup.WidthLimit);
+                    int before=crossings;
+                    foreach(var cross in SlabCrossings.Beams(line.Edge,supports,setup.WidthLimit))
+                        Report(cross,"梁墙");
                     SlabDepth? pillar=null;
                     foreach(var column in columns)
                     {
+                        bool through=false;
+                        foreach(var cross in SlabCrossings.Column(line.Edge,column))
+                        {
+                            through=true;
+                            Report(cross,"柱");
+                        }
+                        if(through)continue;
                         var candidate=column.Measure(line.Edge,line.Inside,setup.WidthLimit,line.OriginalStart,line.OriginalEnd);
                         if(candidate!=null&&(pillar==null||candidate.Depth>pillar.Depth))pillar=candidate;
                     }
-                    if(beam==null&&pillar==null){unmatched++;continue;}
+                    if(beam==null&&pillar==null&&before==crossings){unmatched++;continue;}
                     checkedCount++;
                     void Report(SlabDepth? hit,string support)
                     {
-                        if(hit==null||!hit.Exceeds(setup.Limit))return;
+                        if(hit==null||(!hit.Crossing&&!hit.Exceeds(setup.Limit)))return;
+                        if(hit.Crossing)crossings++;
                         hits.Add(hit);
-                        string method=hit.AtEnd?"端部":line.Inside==0?"近边估算":"板内侧";
-                        rows.Add(new[]{SlabSetup.Roles[role],line.Layer,hit.Depth.ToString("0.######"),
-                            (hit.Depth-setup.Limit).ToString("0.######"),support+"·"+method,
+                        string method=hit.Crossing?"贯穿":hit.AtEnd?"端部":line.Inside==0?"近边估算":"板内侧";
+                        rows.Add(new[]{hit.Crossing?"跨越支座":"伸入超限",SlabSetup.Roles[role],line.Layer,hit.Depth.ToString("0.######"),
+                            hit.Crossing?"—":(hit.Depth-setup.Limit).ToString("0.######"),support+"·"+method,
                             $"{hit.X:0.##}, {hit.Y:0.##}"});
                     }
                     Report(beam,"梁墙");
                     Report(pillar,"柱");
                 }
             }
-            string summary=$"限值 {setup.Limit} mm    柱轮廓 {columns.Length} 个    已量取 {checkedCount} 条    超限 {hits.Count} 项    未匹配 {unmatched} 条\r\n"+
+            string summary=$"限值 {setup.Limit} mm    柱轮廓 {columns.Length} 个    已量取 {checkedCount} 条    超限 {hits.Count-crossings} 项    跨越 {crossings} 项    未匹配 {unmatched} 条\r\n"+
                 (checkedCount==0?"未量取到支座，请核对图层、支座宽度和框选范围。":
-                "仅列超限边。未匹配边不参与判断，双击结果可定位。");
+                "距离列显示伸入深度或跨越长度，双击结果可定位。未匹配边不参与判断。");
             ed.WriteMessage("\n"+summary);
             using var result=new SlabResults(summary,rows.ToArray());
             while(Application.ShowModalDialog(result)==System.Windows.Forms.DialogResult.OK)
@@ -158,7 +186,9 @@ public sealed partial class BeamSectionCommands
                 var delta=new Vector3d(radius,radius,0);
                 FocusWidthIssue(ed,new WidthIssueLocation(ObjectId.Null,center,new Extents3d(center-delta,center+delta)));
                 ed.UpdateScreen();
-                ed.GetString($"\n伸入 {hit.Depth:0.######} mm，超出 {hit.Depth-setup.Limit:0.######} mm。按 Esc 或回车返回检查结果列表：");
+                string detail=hit.Crossing?$"跨越支座，穿越长度 {hit.Depth:0.######} mm":
+                    $"伸入 {hit.Depth:0.######} mm，超出 {hit.Depth-setup.Limit:0.######} mm";
+                ed.GetString($"\n{detail}。按 Esc 或回车返回检查结果列表：");
                 result.DialogResult=System.Windows.Forms.DialogResult.None;
             }
         }

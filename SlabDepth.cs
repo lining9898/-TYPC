@@ -13,7 +13,9 @@ internal sealed class SlabDepth
     }
     internal readonly double Depth,X,Y;
     internal readonly bool AtEnd;
-    internal SlabDepth(double depth,double x,double y,bool atEnd=false){Depth=depth;X=x;Y=y;AtEnd=atEnd;}
+    internal readonly bool Crossing;
+    internal SlabDepth(double depth,double x,double y,bool atEnd=false,bool crossing=false)
+    {Depth=depth;X=x;Y=y;AtEnd=atEnd;Crossing=crossing;}
 
     // Work in the contour edge's tangent/normal frame. Never pair faces
     // that do not cover the same portion of the edge.
@@ -113,5 +115,115 @@ internal sealed class ColumnOutline
         // A long run along a column face is a side overlap, not a short end intrusion.
         if(length<=eps||length>=hit.Depth)return hit;
         return new SlabDepth(length,edge.X+mid*edge.U,edge.Y+mid*edge.V,true);
+    }
+}
+
+// Distances along a finite contour segment. A crossing must have a real
+// entry and exit, with contour remaining on the outside at both ends.
+internal static class SlabCrossings
+{
+    private const double Eps=1e-6;
+    internal static bool Continues(BeamEdge a,BeamEdge b)=>
+        a.Length>Eps&&b.Length>Eps&&a.U*b.U+a.V*b.V>0&&
+        Math.Abs(a.U*b.V-a.V*b.U)*Math.Max(a.Length,b.Length)<=Eps;
+
+    private sealed class Cut
+    {
+        internal readonly double T;
+        internal readonly BeamEdge Face;
+        internal Cut(double t,BeamEdge face){T=t;Face=face;}
+    }
+
+    private static Cut? Intersect(BeamEdge e,BeamEdge face,bool polygon)
+    {
+        double x=face.X-e.X,y=face.Y-e.Y;
+        double a=e.U*y-e.V*x;
+        double b=a+face.Length*(e.U*face.V-e.V*face.U);
+        if(Math.Abs(a)<Eps)a=0;
+        if(Math.Abs(b)<Eps)b=0;
+        // Half-open vertex rule for polygons. A free line ending at the
+        // contour alone cannot establish a crossing.
+        if(polygon?(a>0)==(b>0):a*b>=0)return null;
+        double t=x*e.U+y*e.V+face.Length*(e.U*face.U+e.V*face.V)*a/(a-b);
+        return new Cut(t,face);
+    }
+
+    private static bool Parallel(BeamEdge a,BeamEdge b)=>
+        Math.Abs(a.U*b.V-a.V*b.U)<Eps;
+
+    private static SlabDepth Hit(BeamEdge edge,double first,double last)
+    {
+        double mid=(first+last)/2;
+        return new SlabDepth(last-first,edge.X+mid*edge.U,edge.Y+mid*edge.V,crossing:true);
+    }
+
+    internal static IEnumerable<SlabDepth> Beams(BeamEdge edge,BeamEdge[] faces,double maximum)
+    {
+        var cuts=new List<Cut>();
+        foreach(var face in faces)
+        {
+            var c=Intersect(edge,face,false);
+            if(c!=null)cuts.Add(c);
+        }
+        cuts.Sort((a,b)=>a.T.CompareTo(b.T));
+        var used=new bool[cuts.Count];
+        for(int i=0;i<cuts.Count;i++)
+        {
+            if(used[i])continue;
+            var first=cuts[i];var f=first.Face;
+            double sine=Math.Abs(edge.U*f.V-edge.V*f.U);
+            if(sine<Eps)continue;
+            var positions=new List<double>{first.T};
+            for(int j=i+1;j<cuts.Count;j++)
+            {
+                if(used[j]||!Parallel(f,cuts[j].Face))continue;
+                used[j]=true;
+                if(cuts[j].T-positions.Last()>Eps)positions.Add(cuts[j].T);
+            }
+            for(int k=0;k+1<positions.Count;k++)
+            {
+                double a=positions[k],b=positions[k+1];
+                if((b-a)*sine>maximum+Eps)continue;
+                // Do not pair the gap to the next beam when a closer face follows.
+                if(k+2<positions.Count&&positions[k+2]-b<b-a-Eps&&
+                    (k+3>=positions.Count||positions[k+3]-positions[k+2]>b-a+Eps))continue;
+                if(a>Eps&&b<edge.Length-Eps)yield return Hit(edge,a,b);
+                k++;
+            }
+        }
+    }
+
+    internal static IEnumerable<SlabDepth> Column(BeamEdge edge,ColumnOutline column)
+    {
+        var cuts=new List<Cut>();
+        foreach(var face in column.Edges)
+        {
+            var cut=Intersect(edge,face,true);
+            if(cut!=null)cuts.Add(cut);
+        }
+        cuts.Sort((a,b)=>a.T.CompareTo(b.T));
+        for(int i=1;i<cuts.Count;i+=2)
+        {
+            var a=cuts[i-1];var b=cuts[i];
+            if(a.T<=Eps||b.T>=edge.Length-Eps||b.T-a.T<=Eps)continue;
+            // A corner clip between adjacent sides is not a full crossing.
+            if(!Parallel(a.Face,b.Face))
+            {
+                // A diagonal passing exactly through two opposite vertices can
+                // meet different face directions under the half-open rule.
+                bool Vertex(double t)=>column.Edges.Any(f=>
+                    Math.Abs(f.X-edge.X-t*edge.U)<Eps&&Math.Abs(f.Y-edge.Y-t*edge.V)<Eps);
+                if(!Vertex(a.T)||!Vertex(b.T))continue;
+            }
+            var hit=Hit(edge,a.T,b.T);
+            bool alongBoundary=false;
+            foreach(var face in column.Edges)
+            {
+                double x=hit.X-face.X,y=hit.Y-face.Y,t=x*face.U+y*face.V;
+                if(t>=-Eps&&t<=face.Length+Eps&&Math.Abs(x*face.V-y*face.U)<Eps)
+                {alongBoundary=true;break;}
+            }
+            if(!alongBoundary)yield return hit;
+        }
     }
 }
