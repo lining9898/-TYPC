@@ -23,6 +23,15 @@ internal static class TypcMenuChecks
         Test(TypcToolCatalog.Roots.Where(x=>x.Area=="图纸校审").Select(x=>x.Code).SequenceEqual(new[]{"LJJSDB","DHBLK"}),"review roots");
         Test(TypcToolCatalog.WidthActions.Select(x=>x.Code).SequenceEqual(new[]{"LJJSDB","LJJSJG","LJJSFH","LJJSSZ","LJJSQF","LJJSQC"}),"six width actions");
         Test(TypcToolCatalog.Roots.Where(x=>x.Area=="通用工具").GroupBy(x=>x.Group).Select(g=>g.Count()).SequenceEqual(new[]{1,2,3,1,3}),"group actions");
+        ColumnOutline Column(string layer,double x,double y,double w)=>new ColumnOutline(layer,new[]{
+            new BeamEdge(x,y,x+w,y),new BeamEdge(x+w,y,x+w,y+w),new BeamEdge(x+w,y+w,x,y+w),new BeamEdge(x,y+w,x,y)});
+        var col=Column("柱",1000,2000,500);
+        Test(col.Contains(1250,2250,0)&&col.Contains(1000,2250,0)&&col.Contains(1500,2500,0),"column interior boundary vertex");
+        Test(!col.Contains(990,2100,2)&&col.Contains(999,2100,2),"pick tolerance");
+        Test(ColumnOutline.Candidates(new[]{Column("板",0,0,6000),col,col},1100,2100,0).SequenceEqual(new[]{"柱","板"}),"overlap candidate layers");
+        var rotated=new ColumnOutline("旋转柱",new[]{new BeamEdge(-2,0,0,2),new BeamEdge(0,2,2,0),new BeamEdge(2,0,0,-2),new BeamEdge(0,-2,-2,0)});
+        Test(rotated.Contains(0,0,0)&&!rotated.Contains(1.9,1.9,0),"rotated outline");
+        Test(SlabDepth.Measure(new BeamEdge(900,2015,1600,2015),-1,col.Edges,1500)!.Depth==15,"single column depth");
         var contour=new BeamEdge(0,0,1000,0);
         BeamEdge Face(double y,double start=0,double end=1000)=>new BeamEdge(start,y,end,y);
         SlabDepth? Depth(params BeamEdge[] faces)=>SlabDepth.Measure(contour,0,faces,1500);

@@ -19,6 +19,32 @@ public sealed partial class BeamSectionCommands
         internal SlabLine(BeamEdge edge,int inside,string layer){Edge=edge;Inside=inside;Layer=layer;}
     }
 
+    private static HashSet<string>? PickColumns(Editor ed,BeamReviewWindow window,List<ColumnOutline> outlines)
+    {
+        var selected=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if(outlines.Count==0){ed.WriteMessage("\n框内没有闭合直边多段线，请检查轮廓和图层可见性。");return null;}
+        while(true)
+        {
+            var pick=ed.GetPoint(new PromptPointOptions(
+                $"\n点柱内或柱边（已选 {selected.Count} 个柱图层，回车确认，Esc 放弃本轮）："){AllowNone=true});
+            if(pick.Status==PromptStatus.None)return selected;
+            if(pick.Status!=PromptStatus.OK)return null;
+            var p=pick.Value.TransformBy(ed.CurrentUserCoordinateSystem);
+            if(!window.Contains(p)){ed.WriteMessage("\n请在原框选范围内点选。");continue;}
+            using var view=ed.GetCurrentView();
+            var names=ColumnOutline.Candidates(outlines,p.X,p.Y,Math.Min(10,view.Height/400));
+            if(names.Length==0){ed.WriteMessage("\n此处没有闭合直边多段线，请重新点选。");continue;}
+            string name=names[0];
+            if(names.Length>1)
+            {
+                using var choice=new ColumnLayerChoice(names);
+                if(Application.ShowModalDialog(choice)!=System.Windows.Forms.DialogResult.OK)continue;
+                name=choice.Choice;
+            }
+            ed.WriteMessage(selected.Add(name)?"\n已选柱图层："+name:"\n已选过该图层："+name);
+        }
+    }
+
     [CommandMethod("DHBLK",CommandFlags.Modal)]
     public void CheckSlab()
     {
@@ -33,6 +59,7 @@ public sealed partial class BeamSectionCommands
             if(b.Status!=PromptStatus.OK)return;
             var window=new BeamReviewWindow(a.Value,b.Value,ed.CurrentUserCoordinateSystem);
             var lines=new List<SlabLine>();
+            var outlines=new List<ColumnOutline>();
             var clipped=new List<BeamEdge>();
             int arcs=0;
             var ids=SelectWindowIds(db,window,out var stats);
@@ -49,17 +76,23 @@ public sealed partial class BeamSectionCommands
                     var name=((LayerTableRecord)tx.GetObject(layer,OpenMode.ForRead)).Name;
                     if(name==ResultLayer)return;
                     for(int i=0;i<points.Count;i++)points[i]=points[i].TransformBy(matrix);
+                    if(!closed&&points.Count>=4&&points[0].DistanceTo(points.Last())<1e-6)closed=true;
                     double area=0;
                     if(closed&&BeamPolylineGeometry.IsStraight(bulges))
                         for(int i=1;i<points.Count-1;i++)
                             area+=(points[i]-points[0]).CrossProduct(points[i+1]-points[0]).Z;
+                    var outline=Math.Abs(area)>1e-6?new List<BeamEdge>():null;
+                    int before=lines.Count;
                     for(int i=0;i<points.Count-(closed?0:1);i++)
                     {
                         var p=points[i];var q=points[(i+1)%points.Count];
                         if(Math.Abs(bulges[i])>1e-10){if(window.Intersects(p,q))arcs++;continue;}
+                        if(outline!=null&&p.DistanceTo(q)>1e-6)outline.Add(new BeamEdge(p.X,p.Y,q.X,q.Y));
                         clipped.Clear();window.AddEdge(p,q,clipped);
                         if(clipped.Count!=0)lines.Add(new SlabLine(clipped[0],Math.Sign(area),name));
                     }
+                    if(outline!=null&&outline.Count>=3&&lines.Count>before)
+                        outlines.Add(new ColumnOutline(name,outline.ToArray()));
                 });
                 foreach(var id in ids)walker.Visit(id);
             }
@@ -75,6 +108,21 @@ public sealed partial class BeamSectionCommands
                 if(response!=System.Windows.Forms.DialogResult.Retry)return;
                 setup.DialogResult=System.Windows.Forms.DialogResult.None;
                 int role=setup.PickRole;
+                if(role==4)
+                {
+                    var names=PickColumns(ed,window,outlines);
+                    if(names!=null)
+                        foreach(string name in names)
+                        {
+                            int index=Array.FindIndex(groups,g=>g.Key==name);
+                            if(index<0)continue;
+                            if(setup.Role(index)>0&&setup.Role(index)!=4&&
+                                System.Windows.Forms.MessageBox.Show($"图层 {name} 已用于{SlabSetup.Roles[setup.Role(index)]}，改为柱图层？",
+                                "柱图层",System.Windows.Forms.MessageBoxButtons.YesNo)!=System.Windows.Forms.DialogResult.Yes)continue;
+                            setup.Assign(index,4);
+                        }
+                    continue;
+                }
                 using var preview=new BeamLayerPreview(db,ed);
                 var selected=BeamReviewSelection.PickLayers(ed,db,preview,BeamReviewRole.Edge,
                     allowEmpty:true,edgeDescription:SlabSetup.Roles[role]+"边线");
@@ -96,6 +144,10 @@ public sealed partial class BeamSectionCommands
             if(!prefs.Save())ed.WriteMessage("\n未能保存本次设置。");
             var roles=groups.Select((g,i)=>setup.Role(i)).ToArray();
             var supports=groups.Where((g,i)=>roles[i]==3).SelectMany(g=>g).Select(l=>l.Edge).ToArray();
+            var columnLayers=new HashSet<string>(groups.Where((g,i)=>roles[i]==4).Select(g=>g.Key));
+            var columns=outlines.Where(c=>columnLayers.Contains(c.Layer)).ToArray();
+            var missing=columnLayers.Except(columns.Select(c=>c.Layer)).ToArray();
+            if(missing.Length>0)System.Windows.Forms.MessageBox.Show("以下柱图层没有可检查的闭合直边多段线："+string.Join("、",missing));
             var hits=new List<SlabDepth>();
             var rows=new List<string[]>();
             int checkedCount=0,unmatched=0;
@@ -105,16 +157,22 @@ public sealed partial class BeamSectionCommands
                 foreach(var line in groups[i])
                 {
                     var hit=SlabDepth.Measure(line.Edge,line.Inside,supports,setup.WidthLimit);
+                    bool columnHit=false;
+                    foreach(var column in columns)
+                    {
+                        var candidate=SlabDepth.Measure(line.Edge,line.Inside,column.Edges,setup.WidthLimit);
+                        if(candidate!=null&&(hit==null||candidate.Depth>hit.Depth)){hit=candidate;columnHit=true;}
+                    }
                     if(hit==null){unmatched++;continue;}
                     checkedCount++;
                     if(!hit.Exceeds(setup.Limit))continue;
                     hits.Add(hit);
                     rows.Add(new[]{SlabSetup.Roles[role],line.Layer,hit.Depth.ToString("0.######"),
-                        (hit.Depth-setup.Limit).ToString("0.######"),line.Inside==0?"近边估算":"板内侧",
+                        (hit.Depth-setup.Limit).ToString("0.######"),(columnHit?"柱·":"")+(line.Inside==0?"近边估算":"板内侧"),
                         $"{hit.X:0.##}, {hit.Y:0.##}"});
                 }
             }
-            string summary=$"限值 {setup.Limit} mm    已量取 {checkedCount} 条    超限 {hits.Count} 条    未匹配 {unmatched} 条\r\n"+
+            string summary=$"限值 {setup.Limit} mm    柱轮廓 {columns.Length} 个    已量取 {checkedCount} 条    超限 {hits.Count} 条    未匹配 {unmatched} 条\r\n"+
                 (checkedCount==0?"未量取到支座，请核对图层、支座宽度和框选范围。":
                 "仅列超限边。未匹配边不参与判断，双击结果可定位。");
             ed.WriteMessage("\n"+summary);

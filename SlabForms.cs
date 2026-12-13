@@ -7,7 +7,7 @@ namespace CadDrawingNumber;
 
 internal sealed class SlabSetup:Form
 {
-    internal static readonly string[] Roles={"忽略","叠合板","后浇带","梁 / 墙支座"};
+    internal static readonly string[] Roles={"忽略","叠合板","后浇带","梁 / 墙支座","柱"};
     readonly DataGridView grid=new DataGridView();
     readonly NumericUpDown limit=new NumericUpDown(),width=new NumericUpDown();
     internal double Limit=>(double)limit.Value;
@@ -36,11 +36,11 @@ internal sealed class SlabSetup:Form
         Field("允许伸入深度 (mm)",limit,16,"limit",10);
         Field("支座最大宽度 (mm)",width,310,"width",1500);
         Add(new Label{Text="1 图形单位 = 1 mm。可连续点选多个图层，回车确认，Esc 放弃本轮。也可直接修改用途。"},16,57,580,26);
-        for(int n=1;n<=3;n++)
+        for(int n=1;n<=4;n++)
         {
             int roleIndex=n;
             var pick=new Button{Text="点选"+(n==3?"梁墙支座":Roles[n])+"图层"};
-            Add(pick,16+(n-1)*195,82,186,31);
+            Add(pick,16+(n-1)*146,82,140,31);
             pick.Click+=(_,__)=>{grid.EndEdit();PickRole=roleIndex;DialogResult=DialogResult.Retry;};
         }
         Add(grid,16,120,578,234);
@@ -53,7 +53,7 @@ internal sealed class SlabSetup:Form
         grid.Columns[0].FillWeight=205;grid.Columns[1].FillWeight=75;role.FillWeight=120;
         foreach(DataGridViewColumn c in grid.Columns){c.SortMode=DataGridViewColumnSortMode.NotSortable;c.ReadOnly=c!=role;}
         for(int i=0;i<layers.Length;i++)
-            grid.Rows.Add(layers[i],counts[i],Roles[prefs.Num("layer."+layers[i],0,0,3)]);
+            grid.Rows.Add(layers[i],counts[i],Roles[prefs.Num("layer."+layers[i],0,0,4)]);
         Add(new Label{Text="仅提示超限边。闭合轮廓按板内侧量取，独立线和开放轮廓按较近支座边估算。"},16,368,580,24);
         var run=new Button{Text="开始检查"};Add(run,382,402,104,32);
         var cancel=new Button{Text="取消",DialogResult=DialogResult.Cancel};Add(cancel,498,402,96,32);
@@ -61,8 +61,8 @@ internal sealed class SlabSetup:Form
         run.Click+=(_,__)=>{
             grid.EndEdit();
             var roles=Enumerable.Range(0,layers.Length).Select(Role).ToArray();
-            if(!roles.Contains(3)||!roles.Any(r=>r==1||r==2))
-            {MessageBox.Show(this,"请选择支座图层，以及叠合板或后浇带图层。");return;}
+            if(!roles.Any(r=>r==3||r==4)||!roles.Any(r=>r==1||r==2))
+            {MessageBox.Show(this,"请选择梁墙或柱图层，以及叠合板或后浇带图层。");return;}
             if(WidthLimit<=Limit){MessageBox.Show(this,"支座最大宽度须大于允许伸入深度。");return;}
             prefs.Set("limit",Limit);prefs.Set("width",WidthLimit);
             for(int i=0;i<layers.Length;i++)prefs.Set("layer."+layers[i],roles[i]);
@@ -94,5 +94,23 @@ internal sealed class SlabResults:Form
         if(rows.Length>0)list.Items[0].Selected=true;
         footer.Controls.Add(close);footer.Controls.Add(locate);CancelButton=close;
         Controls.Add(list);Controls.Add(title);Controls.Add(footer);
+    }
+}
+
+internal sealed class ColumnLayerChoice:Form
+{
+    readonly ListBox layers=new ListBox();
+    internal string Choice=>(string)layers.SelectedItem;
+    internal ColumnLayerChoice(string[] names)
+    {
+        Text="轮廓重叠，请选择柱图层";Font=new Font("Microsoft YaHei UI",9);
+        StartPosition=FormStartPosition.CenterParent;ClientSize=new Size(380,238);
+        layers.SetBounds(12,12,356,178);layers.HorizontalScrollbar=true;
+        layers.Items.AddRange(names);layers.SelectedIndex=0;
+        var ok=new Button{Text="选择",DialogResult=DialogResult.OK};
+        var cancel=new Button{Text="跳过",DialogResult=DialogResult.Cancel};
+        ok.SetBounds(196,198,80,30);cancel.SetBounds(288,198,80,30);
+        Controls.AddRange(new Control[]{layers,ok,cancel});AcceptButton=ok;CancelButton=cancel;
+        layers.DoubleClick+=(_,__)=>DialogResult=DialogResult.OK;
     }
 }

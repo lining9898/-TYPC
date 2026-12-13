@@ -70,3 +70,29 @@ internal sealed class SlabDepth
     }
     internal bool Exceeds(double limit)=>Depth>limit+1e-6;
 }
+
+internal sealed class ColumnOutline
+{
+    internal readonly string Layer;
+    internal readonly BeamEdge[] Edges;
+    internal ColumnOutline(string layer,BeamEdge[] edges){Layer=layer;Edges=edges;}
+
+    internal bool Contains(double x,double y,double tolerance)
+    {
+        bool inside=false;
+        foreach(var edge in Edges)
+        {
+            double dx=x-edge.X,dy=y-edge.Y;
+            double along=Math.Max(0,Math.Min(edge.Length,dx*edge.U+dy*edge.V));
+            double a=dx-edge.U*along,b=dy-edge.V*along;
+            if(a*a+b*b<=tolerance*tolerance)return true;
+            // Half-open crossing rule counts a shared vertex only once.
+            if((edge.Y>y)!=(edge.Y+edge.V*edge.Length>y)&&dx<dy*edge.U/edge.V)inside=!inside;
+        }
+        return inside;
+    }
+
+    internal static string[] Candidates(IEnumerable<ColumnOutline> shapes,double x,double y,double tolerance)=>
+        shapes.Where(p=>p.Contains(x,y,tolerance)).OrderBy(p=>p.Edges.Sum(e=>e.Length))
+            .Select(p=>p.Layer).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+}
