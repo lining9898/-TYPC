@@ -21,6 +21,7 @@ internal static class TypcMenuChecks
         Test(TypcToolCatalog.DefaultFavorites.Distinct().Count()==6,"six distinct default home tiles");
         Test(TypcToolCatalog.DefaultFavorites.Select(TypcToolCatalog.Glyph).Distinct().Count()==6,"default tiles use meaningful distinct glyphs");
         Test(TypcToolCatalog.Roots.Where(x=>x.Area=="图纸校审").Select(x=>x.Code).SequenceEqual(new[]{"LJJSDB","DHBLK"}),"review roots");
+        Test(TypcToolCatalog.SlabActions.Select(x=>x.Code).SequenceEqual(new[]{"DHBLK","DHBLKCLEAR"}),"slab actions");
         Test(TypcToolCatalog.WidthActions.Select(x=>x.Code).SequenceEqual(new[]{"LJJSDB","LJJSJG","LJJSFH","LJJSSZ","LJJSQF","LJJSQC"}),"six width actions");
         Test(TypcToolCatalog.Roots.Where(x=>x.Area=="通用工具").GroupBy(x=>x.Group).Select(g=>g.Count()).SequenceEqual(new[]{1,2,3,1,3}),"group actions");
         ColumnOutline Column(string layer,double x,double y,double w)=>new ColumnOutline(layer,new[]{

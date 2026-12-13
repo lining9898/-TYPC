@@ -103,10 +103,16 @@ internal sealed class SlabResults:Form
         list.Focus();
     }
     private readonly Button generate=new Button{Size=new Size(190,29)};
+    private readonly int total;
+    internal void ResetMarks()
+    {
+        generate.Text=$"生成问题粗轮廓（{total} 个）";
+        generate.Enabled=true;
+    }
     internal void Marked(int count)
     {
-        generate.Text=$"已生成 {count} 个 · DHBLKCLEAR 清除";
-        generate.Width=250;generate.Enabled=false;
+        generate.Text=$"已生成 {count} 个粗轮廓";
+        generate.Width=190;generate.Enabled=false;
     }
     internal SlabResults(string summary,string[][] rows,int markCount=0)
     {
@@ -131,6 +137,13 @@ internal sealed class SlabResults:Form
         locate.Click+=(_,__)=>Locate();list.DoubleClick+=(_,__)=>Locate();
         if(rows.Length>0)Selected=0;
         footer.Controls.Add(close);footer.Controls.Add(locate);CancelButton=close;
+        total=markCount;
+        var clear=new Button{Text="清除标记…",Size=new Size(110,29)};
+        clear.Click+=(_,__)=>{
+            Selected=list.SelectedIndices.Count>0?list.SelectedIndices[0]:-1;
+            DialogResult=DialogResult.Retry;
+        };
+        footer.Controls.Add(clear);
         if(markCount>0)
         {
             generate.Text=$"生成问题粗轮廓（{markCount} 个）";
@@ -141,5 +154,32 @@ internal sealed class SlabResults:Form
             footer.Controls.Add(generate);
         }
         Controls.Add(list);Controls.Add(title);Controls.Add(footer);
+    }
+}
+
+internal sealed class SlabClearForm:Form
+{
+    internal SlabClearForm(bool hasSelection)
+    {
+        Text="TYPC  ·  清除叠合板标记";
+        Font=new Font("Microsoft YaHei UI",9);
+        ClientSize=new Size(386,224);
+        FormBorderStyle=FormBorderStyle.FixedDialog;
+        StartPosition=FormStartPosition.CenterParent;
+        MaximizeBox=MinimizeBox=false;
+        var current=new RadioButton{Text="当前选中结果对应的整块板",Checked=hasSelection,Enabled=hasSelection};
+        var window=new RadioButton{Text="框选范围内完整包含的标记",Checked=!hasSelection};
+        var all=new RadioButton{Text="当前空间的全部叠合板标记"};
+        var run=new Button();
+        var cancel=new Button{Text="取消",DialogResult=DialogResult.Cancel};
+        void Add(Control c,int x,int y,int w,int h){c.SetBounds(x,y,w,h);Controls.Add(c);}
+        Add(new Label{Text="只清除 TYPC 生成的粗轮廓，保留原图。"},18,15,355,26);
+        Add(current,20,46,340,28);Add(window,20,81,340,28);Add(all,20,116,340,28);
+        Add(run,143,173,130,32);Add(cancel,282,173,86,32);
+        CancelButton=cancel;
+        void UpdateAction()=>run.Text=all.Checked?"确认清除全部":window.Checked?"去框选…":"清除当前板";
+        foreach(var radio in new[]{current,window,all})radio.CheckedChanged+=(_,__)=>UpdateAction();
+        UpdateAction();
+        run.Click+=(_,__)=>DialogResult=all.Checked?DialogResult.Yes:window.Checked?DialogResult.Retry:DialogResult.OK;
     }
 }

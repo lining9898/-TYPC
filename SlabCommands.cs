@@ -258,6 +258,13 @@ public sealed partial class BeamSectionCommands
             while(true)
             {
                 var action=Application.ShowModalDialog(result);
+                if(action==System.Windows.Forms.DialogResult.Retry)
+                {
+                    result.DialogResult=System.Windows.Forms.DialogResult.None;
+                    var key=result.Selected>=0?evidence[result.Selected].Source?.HandlePath:null;
+                    if(ChooseSlabClear(ed,db,key)>0)result.ResetMarks();
+                    continue;
+                }
                 if(action==System.Windows.Forms.DialogResult.Yes)
                 {
                     result.DialogResult=System.Windows.Forms.DialogResult.None;
@@ -266,7 +273,7 @@ public sealed partial class BeamSectionCommands
                         int count=WriteSlabOutlines(db,marks);
                         ed.UpdateScreen();
                         result.Marked(count);
-                        ed.WriteMessage($"\n已生成或更新 {count} 个问题粗轮廓，图层 {OutlineLayer} 不打印。输入 DHBLKCLEAR 可清除。");
+                        ed.WriteMessage($"\n已生成或更新 {count} 个问题粗轮廓，图层 {OutlineLayer} 不打印。点击“清除标记”可选择清除范围。");
                     }
                     catch(System.Exception ex){System.Windows.Forms.MessageBox.Show("生成粗轮廓失败："+ex.Message);}
                     continue;

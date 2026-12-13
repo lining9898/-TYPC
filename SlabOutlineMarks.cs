@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
+using Autodesk.AutoCAD.EditorInput;
 using Autodesk.AutoCAD.Runtime;
 
 namespace CadDrawingNumber;
@@ -11,7 +12,7 @@ public sealed partial class BeamSectionCommands
     private const string OutlineLayer="TYPC_叠合板问题轮廓";
     private const string OutlineApp="TYPC_SLAB_OUTLINE";
 
-    private static int WriteSlabOutlines(Database db,Dictionary<string,BeamEdge[]>? targets)
+    private static int WriteSlabOutlines(Database db,Dictionary<string,BeamEdge[]>? targets,string? selected=null,BeamReviewWindow? window=null)
     {
         using var tx=db.TransactionManager.StartTransaction();
         var layers=(LayerTable)tx.GetObject(db.LayerTableId,OpenMode.ForRead);
@@ -34,8 +35,16 @@ public sealed partial class BeamSectionCommands
             using var data=p.GetXDataForApplication(OutlineApp);
             if(data==null)continue;
             var values=data.AsArray();
-            if(values.Length==2&&values[1].Value is string key&&(targets==null||targets.ContainsKey(key)))
-                old.Add(id);
+            if(values.Length!=2||!(values[1].Value is string key))continue;
+            if(targets!=null&&!targets.ContainsKey(key)||selected!=null&&key!=selected)continue;
+            if(window!=null)
+            {
+                bool inside=true;
+                for(int i=0;i<p.NumberOfVertices;i++)
+                    if(!window.Contains(p.GetPoint3dAt(i))){inside=false;break;}
+                if(!inside)continue;
+            }
+            old.Add(id);
         }
         foreach(var id in old)tx.GetObject(id,OpenMode.ForWrite).Erase();
         if(targets!=null)
@@ -69,14 +78,32 @@ public sealed partial class BeamSectionCommands
     public void ClearSlabOutlines()
     {
         var doc=Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument;
-        if(doc==null)return;
+        if(doc!=null)ChooseSlabClear(doc.Editor,doc.Database,null);
+    }
+
+    private static int ChooseSlabClear(Editor ed,Database db,string? key)
+    {
         try
         {
-            if(System.Windows.Forms.MessageBox.Show("清除当前空间内 TYPC 生成的全部叠合板粗轮廓？","清除问题粗轮廓",
-                System.Windows.Forms.MessageBoxButtons.YesNo)!=System.Windows.Forms.DialogResult.Yes)return;
-            int count=WriteSlabOutlines(doc.Database,null);
-            doc.Editor.WriteMessage($"\n清除问题粗轮廓 {count} 个。");
+            using var choice=new SlabClearForm(key!=null);
+            var mode=Autodesk.AutoCAD.ApplicationServices.Application.ShowModalDialog(choice);
+            BeamReviewWindow? window=null;
+            string? selected=null;
+            if(mode==System.Windows.Forms.DialogResult.OK&&key!=null)selected=key;
+            else if(mode==System.Windows.Forms.DialogResult.Retry)
+            {
+                var a=ed.GetPoint("\n框选完整包含的粗轮廓，第一角点：");
+                if(a.Status!=PromptStatus.OK)return 0;
+                var b=ed.GetCorner("\n另一角点：",a.Value);
+                if(b.Status!=PromptStatus.OK)return 0;
+                window=new BeamReviewWindow(a.Value,b.Value,ed.CurrentUserCoordinateSystem);
+            }
+            else if(mode!=System.Windows.Forms.DialogResult.Yes)return 0;
+            int count=WriteSlabOutlines(db,null,selected,window);
+            ed.WriteMessage($"\n清除问题粗轮廓 {count} 个。");
+            if(count==0)System.Windows.Forms.MessageBox.Show("所选范围内没有可清除的粗轮廓。","清除标记");
+            return count;
         }
-        catch(System.Exception ex){doc.Editor.WriteMessage("\n清除失败："+ex.Message);}
+        catch(System.Exception ex){System.Windows.Forms.MessageBox.Show("清除失败："+ex.Message);return 0;}
     }
 }

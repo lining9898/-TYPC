@@ -28,6 +28,7 @@ internal static class TypcToolCatalog
         new("通用工具","线型管理","线型管理","LINETYPE","打开 CAD 线型管理器"),
         new("图纸校审","梁校审","梁宽校审","LJJSDB","选层、抽测和标记梁宽差异"),
         new("图纸校审","叠合板","叠合板轮廓检查","DHBLK","检查叠合板、后浇带伸入梁墙支座的深度"),
+        new("图纸校审","叠合板","清除标记","DHBLKCLEAR","框选或清除当前空间的叠合板问题粗轮廓"),
         new("图纸校审","梁校审","结果定位","LJJSJG","查看、定位和导出校审结果"),
         new("图纸校审","梁校审","单点复核","LJJSFH","手动选两侧梁边，复核一个测点"),
         new("图纸校审","梁校审","梁宽校审设置","LJJSSZ","单位、找边范围及偏差容差"),
@@ -38,12 +39,14 @@ internal static class TypcToolCatalog
     };
     internal static readonly TypcTool[] WidthActions = All
         .Where(t=>t.Area=="图纸校审" && t.Group=="梁校审").ToArray();
+    internal static readonly TypcTool[] SlabActions = All.Where(t=>t.Group=="叠合板").ToArray();
     internal static readonly TypcTool[] Roots = All
-        .Where(t=>t.Code=="LJJSDB" || !WidthActions.Contains(t)).ToArray();
+        .Where(t=>t.Code=="LJJSDB" || (!WidthActions.Contains(t)&&t.Code!="DHBLKCLEAR")).ToArray();
 
     internal static string ActionLabel(TypcTool tool) => tool.Code switch
     {
         "LJJSDB" => "开始校审",
+        "DHBLK" => "开始检查",
         "LJJSSZ" => "校审设置",
         "LJJSQC" => "清当前空间标记",
         _ => tool.Label
@@ -60,7 +63,7 @@ internal static class TypcToolCatalog
     {
         "LJJSDB" or "LJJSFH" => "ruler", "LJJSJG" => "target", "THBH" or "PLDY" or "TZML" => "pages",
         "TYAIREV" => "review", "TYAICFG" => "settings",
-        "DHBLK" => "slab", "BBLK" or "ADDBLK" or "SELBLK" => "block", "WZQF" => "text",
+        "DHBLK" or "DHBLKCLEAR" => "slab", "BBLK" or "ADDBLK" or "SELBLK" => "block", "WZQF" => "text",
         "WZXX" or "TAXX" or "LINETYPE" => "line", _ => "command"
     };
 
