@@ -1,29 +1,32 @@
-using System;
 using System.Collections.Generic;
 
 namespace CadDrawingNumber;
 
-// Only display paths are bounded. Counts and review geometry are complete.
+// One entry per in-window instance, even for repeated inserts of the same block.
 internal sealed class LayerPreviewIndex<T> where T:notnull
 {
-    internal const int MaxSamples=32;
-    internal readonly Dictionary<T,int> Counts=new Dictionary<T,int>();
-    private readonly Dictionary<T,List<T[]>> paths=new Dictionary<T,List<T[]>>();
-
-    internal void Add(T layer,List<T> containers,T leaf)
+    internal sealed class Entry
     {
-        Counts.TryGetValue(layer,out int count);
-        Counts[layer]=count+1;
-        if(count>=MaxSamples)return;
-        if(!paths.TryGetValue(layer,out var list))paths[layer]=list=new List<T[]>();
+        internal readonly T[] Path;
+        internal readonly BeamEdge[] Edges;
+        internal Entry(T[] path,BeamEdge[] edges){Path=path;Edges=edges;}
+    }
+    internal readonly Dictionary<T,int> Counts=new Dictionary<T,int>();
+    private readonly Dictionary<T,List<Entry>> entries=new Dictionary<T,List<Entry>>();
+
+    internal void Add(T layer,List<T> containers,T leaf,BeamEdge[] edges)
+    {
+        if(edges.Length==0)return;
+        if(!entries.TryGetValue(layer,out var list))entries[layer]=list=new List<Entry>();
         var path=new T[containers.Count+1];
         containers.CopyTo(path);
         path[containers.Count]=leaf;
-        list.Add(path);
+        list.Add(new Entry(path,edges));
+        Counts[layer]=list.Count;
     }
-    internal IEnumerable<T[]> Samples(T layer)
+    internal IEnumerable<Entry> Objects(T layer)
     {
-        if(paths.TryGetValue(layer,out var list))return list;
-        return new T[0][];
+        if(entries.TryGetValue(layer,out var list))return list;
+        return new Entry[0];
     }
 }

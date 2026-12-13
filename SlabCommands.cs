@@ -53,6 +53,13 @@ public sealed partial class BeamSectionCommands
             var window=new BeamReviewWindow(a.Value,b.Value,ed.CurrentUserCoordinateSystem);
             var lines=new List<SlabLine>();
             var previews=new LayerPreviewIndex<ObjectId>();
+            var columnPreviews=new LayerPreviewIndex<ObjectId>();
+            BeamEdge[] PreviewEdges(int start)
+            {
+                var edges=new BeamEdge[lines.Count-start];
+                for(int i=start;i<lines.Count;i++)edges[i-start]=lines[i].Edge;
+                return edges;
+            }
             var outlines=new List<ColumnOutline>();
             var clipped=new List<BeamEdge>();
             int arcs=0,mlineFailed=0,mlineSegments=0;
@@ -81,7 +88,7 @@ public sealed partial class BeamSectionCommands
                                 if(clipped.Count!=0)lines.Add(new SlabLine(clipped[0],0,origin,window.Contains(p),window.Contains(q)));
                             }
                             mlineSegments+=lines.Count-start;
-                            if(lines.Count>start)previews.Add(layer,path,entity.ObjectId);
+                            if(lines.Count>start)previews.Add(layer,path,entity.ObjectId,PreviewEdges(start));
                         }
                         finally{foreach(DBObject part in parts)part.Dispose();}
                         return;
@@ -112,9 +119,14 @@ public sealed partial class BeamSectionCommands
                         clipped.Clear();window.AddEdge(p,q,clipped);
                         if(clipped.Count!=0)lines.Add(new SlabLine(clipped[0],Math.Sign(area),source,window.Contains(p),window.Contains(q)));
                     }
-                    if(lines.Count>before)previews.Add(layer,path,entity.ObjectId);
-                    if(outline!=null&&outline.Count>=3&&lines.Count>before)
+                    if(lines.Count==before)return;
+                    var visible=PreviewEdges(before);
+                    previews.Add(layer,path,entity.ObjectId,visible);
+                    if(outline!=null&&outline.Count>=3)
+                    {
+                        columnPreviews.Add(layer,path,entity.ObjectId,visible);
                         outlines.Add(new ColumnOutline(name,outline.ToArray()));
+                    }
                 });
                 foreach(var id in ids)walker.Visit(id);
             }
@@ -133,7 +145,7 @@ public sealed partial class BeamSectionCommands
                 int role=setup.PickRole;
                 using var preview=new BeamLayerPreview(db,ed);
                 var selected=BeamReviewSelection.PickLayers(ed,db,preview,BeamReviewRole.Edge,
-                    allowEmpty:true,previews:previews,edgeDescription:role==4?"柱轮廓线（请点边线）":SlabSetup.Roles[role]+"边线");
+                    allowEmpty:true,previews:role==4?columnPreviews:previews,edgeDescription:role==4?"柱轮廓线（请点边线）":SlabSetup.Roles[role]+"边线");
                 if(selected==null)continue;
                 using var read=db.TransactionManager.StartOpenCloseTransaction();
                 var skipped=new List<string>();
@@ -164,7 +176,10 @@ public sealed partial class BeamSectionCommands
             var otherLayers=groups.Where((g,i)=>setup.ScanOther&&roles[i]==0&&g.Count()>=2)
                 .ToDictionary(g=>g.Key,g=>g.Select(l=>l.Edge).ToArray());
             var columnLayers=new HashSet<string>(groups.Where((g,i)=>roles[i]==4).Select(g=>g.Key));
-            var columns=outlines.Where(c=>columnLayers.Contains(c.Layer)).ToArray();
+            var rawColumns=outlines.Where(c=>columnLayers.Contains(c.Layer)).ToArray();
+            var columns=rawColumns.GroupBy(c=>new{c.Layer,Key=c.GeometryKey()}).Select(g=>g.First()).ToArray();
+            if(rawColumns.Length>columns.Length)
+                ed.WriteMessage($"\n柱轮廓 {rawColumns.Length} 个，同层重合 {rawColumns.Length-columns.Length} 个，按 {columns.Length} 个检查。");
             var missing=columnLayers.Except(columns.Select(c=>c.Layer)).ToArray();
             if(missing.Length>0)System.Windows.Forms.MessageBox.Show("以下柱图层没有可检查的闭合直边多段线："+string.Join("、",missing));
             var evidence=new List<ReviewEvidence>();

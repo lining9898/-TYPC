@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.EditorInput;
 using Autodesk.AutoCAD.Geometry;
+using Graphics=Autodesk.AutoCAD.GraphicsInterface;
 
 namespace CadDrawingNumber;
 
@@ -18,6 +19,74 @@ internal sealed class BeamLayerPreview : IDisposable
         _database = database;
         _editor = editor;
     }
+
+    private readonly List<Polyline> _overlays=new();
+    private readonly IntegerCollection _viewports=new();
+    private double _width;
+
+    // Use clipped world-space geometry. Native nested highlights can address
+    // the same definition leaf in many different (including mirrored) inserts.
+    internal bool HighlightWindowObject(Transaction tx,LayerPreviewIndex<ObjectId>.Entry item)
+    {
+        int first=_overlays.Count;
+        try
+        {
+            if(_width<=0)
+            {
+                using var view=_editor.GetCurrentView();
+                _width=Math.Max(0.001,Math.Min(view.Width,view.Height)/450);
+            }
+            var edges=item.Edges;
+            for(int i=0;i<edges.Length;)
+            {
+                int start=i;
+                var point=new Point2d(edges[i].X,edges[i].Y);
+                var p=new Polyline();
+                bool added=false;
+                try
+                {
+                    p.ColorIndex=6;
+                    p.AddVertexAt(0,point,0,_width,_width);
+                    while(i<edges.Length)
+                    {
+                        var e=edges[i];
+                        if(point.GetDistanceTo(new Point2d(e.X,e.Y))>1e-6)break;
+                        point=new Point2d(e.X+e.U*e.Length,e.Y+e.V*e.Length);
+                        i++;
+                        if(i-start>=3&&point.GetDistanceTo(p.GetPoint2dAt(0))<1e-6)
+                        {
+                            p.Closed=true;
+                            break;
+                        }
+                        p.AddVertexAt(i-start,point,0,_width,_width);
+                    }
+                    added=Graphics.TransientManager.CurrentTransientManager.AddTransient(p,
+                        Graphics.TransientDrawingMode.DirectTopmost,128,_viewports);
+                    if(!added)throw new InvalidOperationException();
+                    _overlays.Add(p);
+                }
+                finally{if(!added)p.Dispose();}
+            }
+            return true;
+        }
+        catch(Exception ex) when(ex is Autodesk.AutoCAD.Runtime.Exception||ex is InvalidOperationException)
+        {
+            RemoveOverlays(first);
+            return HighlightPath(tx,item.Path);
+        }
+    }
+
+    private void RemoveOverlays(int first)
+    {
+        for(int i=_overlays.Count-1;i>=first;i--)
+        {
+            var p=_overlays[i];
+            try{Graphics.TransientManager.CurrentTransientManager.EraseTransient(p,_viewports);}
+            catch(Autodesk.AutoCAD.Runtime.Exception){_refresh=true;}
+            finally{p.Dispose();_overlays.RemoveAt(i);}
+        }
+    }
+    private bool _refresh;
 
     internal int HighlightLayer(Transaction transaction, ObjectId layer, BeamReviewRole role, bool edgeLayer)
     {
@@ -104,8 +173,8 @@ internal sealed class BeamLayerPreview : IDisposable
 
     public void Dispose()
     {
-        if (_highlighted.Count == 0)
-            return;
+        if (_highlighted.Count == 0 && _overlays.Count==0 && !_refresh)return;
+        RemoveOverlays(0);
         using var transaction = _database.TransactionManager.StartOpenCloseTransaction();
         bool refresh = false;
         foreach (var path in _highlighted)
@@ -114,7 +183,7 @@ internal sealed class BeamLayerPreview : IDisposable
         transaction.Commit();
         _highlighted.Clear();
         _activePaths.Clear();
-        if (refresh)
+        if (refresh||_refresh)
             _editor.Regen();
         else
             _editor.UpdateScreen();

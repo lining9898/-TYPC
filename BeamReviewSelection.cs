@@ -171,7 +171,6 @@ internal sealed class BeamReviewSelection
 
             using var transaction = database.TransactionManager.StartOpenCloseTransaction();
             ObjectId layerId;
-            ObjectId[]? clicked=null;
             if (pick.Status == PromptStatus.Keyword)
             {
                 layerId = previews==null?ChooseLayer(editor, database, transaction, ObjectId.Null, role, beamLayers):
@@ -200,29 +199,13 @@ internal sealed class BeamReviewSelection
                     var containers = new List<LayerContainer<ObjectId, ObjectId>>();
                     if (entity is AttributeReference && transaction.GetObject(entity.OwnerId, OpenMode.ForRead) is BlockReference owner)
                         containers.Add(new LayerContainer<ObjectId, ObjectId>(owner.ObjectId, owner.OwnerId, owner.LayerId));
-                    var instances=new Dictionary<ObjectId,ObjectId>();
                     foreach (ObjectId parent in pick.GetContainers() ?? new ObjectId[0])
                         if (transaction.GetObject(parent, OpenMode.ForRead) is BlockReference container)
                         {
-                            instances[container.BlockTableRecord]=parent;
                             containers.Add(new LayerContainer<ObjectId, ObjectId>(container.BlockTableRecord, container.OwnerId, container.LayerId));
                         }
                     var layerTable = (LayerTable)transaction.GetObject(database.LayerTableId, OpenMode.ForRead);
                     layerId = BeamNestedLayer.Resolve(entity.LayerId, entity.OwnerId, layerTable["0"], containers);
-                    if(previews!=null)
-                    {
-                        var path=new List<ObjectId>{entity.ObjectId};
-                        var parentId=entity.OwnerId;
-                        for(int depth=0;depth<containers.Count;depth++)
-                        {
-                            var parent=containers.Find(c=>c.Definition==parentId);
-                            if(parent==null)break;
-                            parentId=parent.Owner;
-                            path.Add(instances[parent.Definition]);
-                        }
-                        path.Reverse();
-                        if(path.Count==containers.Count+1)clicked=path.ToArray();
-                    }
                 }
             }
             if (layerId.IsNull) continue;
@@ -239,21 +222,16 @@ internal sealed class BeamReviewSelection
                     if(!previews.Counts.ContainsKey(layerId))
                     {
                         layers.Remove(layerId);
-                        editor.WriteMessage($"\n图层 {layerName} 在检查范围内没有可用线段。");
+                        editor.WriteMessage($"\n图层 {layerName} 在检查范围内没有符合要求的{description}。");
                         continue;
                     }
-                    if(clicked!=null&&preview.HighlightPath(transaction,clicked))count++;
-                    foreach(var path in previews.Samples(layerId))
-                    {
-                        if(count>=LayerPreviewIndex<ObjectId>.MaxSamples)break;
-                        if(clicked!=null&&System.Linq.Enumerable.SequenceEqual(path,clicked))continue;
-                        if(preview.HighlightPath(transaction,path))count++;
-                    }
+                    foreach(var item in previews.Objects(layerId))
+                        if(preview.HighlightWindowObject(transaction,item))count++;
                 }
                 transaction.Commit();
                 editor.UpdateScreen();
                 editor.WriteMessage(previews==null?$"\n已加入图层 {layerName}，高亮 {count} 个图元。":
-                    $"\n已加入图层 {layerName}，框内共 {previews.Counts[layerId]} 个图元，预览 {count} 个，检查全部。");
+                    $"\n已加入图层 {layerName}，框内共 {previews.Counts[layerId]} 个图元，已高亮 {count} 个。");
                 if (count == 0)
                     editor.WriteMessage("\n该层已选，但没高亮到可读取对象。请核对图层和标注格式；可以继续选层。");
             }

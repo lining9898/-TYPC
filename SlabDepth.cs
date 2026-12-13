@@ -92,6 +92,17 @@ internal sealed class ColumnOutline
     internal readonly BeamEdge[] Edges;
     internal ColumnOutline(string layer,BeamEdge[] edges){Layer=layer;Edges=edges;}
 
+    // Compare the complete edge set at 0.001 mm precision, independent of
+    // winding and first vertex. Equal extents alone do not imply equal outlines.
+    internal string GeometryKey()
+    {
+        string Point(double x,double y)=>Math.Round(x*1000)+","+Math.Round(y*1000);
+        return string.Join(";",Edges.Select(e=>{
+            string a=Point(e.X,e.Y),b=Point(e.X+e.Length*e.U,e.Y+e.Length*e.V);
+            return string.CompareOrdinal(a,b)<=0?a+":"+b:b+":"+a;
+        }).OrderBy(s=>s,StringComparer.Ordinal));
+    }
+
     internal SlabDepth? Measure(BeamEdge edge,int inside,double maxWidth,bool originalStart=true,bool originalEnd=true)
     {
         var hit=SlabDepth.Measure(edge,inside,Edges,maxWidth);
