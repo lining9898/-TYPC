@@ -140,15 +140,15 @@ public sealed partial class BeamSectionCommands
             var evidence=new List<ReviewEvidence>();
             var hits=new List<SlabDepth>();
             var rows=new List<string[]>();
-            int checkedCount=0,unmatched=0,crossings=0;
+            int checkedCount=0,unmatched=0,crossings=0,pending=0;
             for(int i=0;i<groups.Length;i++)
             {
                 int role=roles[i];if(role!=1&&role!=2)continue;
                 foreach(var line in groups[i])
                 {
                     var beam=SlabDepth.Measure(line.Edge,line.Inside,supports,setup.WidthLimit);
-                    int before=crossings;
-                    foreach(var cross in SlabCrossings.Beams(line.Edge,supports,setup.WidthLimit))
+                    int before=crossings+pending;
+                    foreach(var cross in SlabCrossings.Beams(line.Edge,supports,setup.WidthLimit,true))
                         Report(cross,"梁墙");
                     SlabDepth? pillar=null;
                     foreach(var column in columns)
@@ -163,19 +163,22 @@ public sealed partial class BeamSectionCommands
                         var candidate=column.Measure(line.Edge,line.Inside,setup.WidthLimit,line.OriginalStart,line.OriginalEnd);
                         if(candidate!=null&&(pillar==null||candidate.Depth>pillar.Depth))pillar=candidate;
                     }
-                    if(beam==null&&pillar==null&&before==crossings){unmatched++;continue;}
+                    if(beam==null&&pillar==null&&before==crossings+pending){unmatched++;continue;}
                     checkedCount++;
                     void Report(SlabDepth? hit,string support)
                     {
                         if(hit==null||(!hit.Crossing&&!hit.Exceeds(setup.Limit)))return;
-                        if(hit.Crossing)crossings++;
+                        bool uncertain=hit.ReviewReason.Length!=0;
+                        if(uncertain)pending++;
+                        else if(hit.Crossing)crossings++;
                         hits.Add(hit);
-                        string method=hit.Crossing?"贯穿":hit.AtEnd?"端部":line.Inside==0?"近边估算":"板内侧";
+                        string status=uncertain?"跨越待核":hit.Crossing?"跨越支座":"伸入超限";
+                        string method=uncertain?hit.ReviewReason:hit.Crossing?"贯穿":hit.AtEnd?"端部":line.Inside==0?"近边估算":"板内侧";
                         var edge=hit.Segment;
                         string basis=$"{support}·{method}，命中段 ({edge.X:0.###}, {edge.Y:0.###}) 至 ({edge.X+edge.U*edge.Length:0.###}, {edge.Y+edge.V*edge.Length:0.###})";
-                        evidence.Add(new ReviewEvidence(line.Source,SlabSetup.Roles[role],hit.Crossing?"跨越支座":"伸入超限",
+                        evidence.Add(new ReviewEvidence(line.Source,SlabSetup.Roles[role],status,
                             basis,hit.X,hit.Y,hit.Depth,"限值",hit.Crossing?(double?)null:setup.Limit));
-                        rows.Add(new[]{hit.Crossing?"跨越支座":"伸入超限",SlabSetup.Roles[role],line.Layer,hit.Depth.ToString("0.######"),
+                        rows.Add(new[]{status,SlabSetup.Roles[role],line.Layer,hit.Depth.ToString("0.######"),
                             hit.Crossing?"—":(hit.Depth-setup.Limit).ToString("0.######"),support+"·"+method,
                             $"{hit.X:0.##}, {hit.Y:0.##}"});
                     }
@@ -183,21 +186,31 @@ public sealed partial class BeamSectionCommands
                     Report(pillar,"柱");
                 }
             }
-            string summary=$"限值 {setup.Limit} mm    柱轮廓 {columns.Length} 个    已量取 {checkedCount} 条    超限 {hits.Count-crossings} 项    跨越 {crossings} 项    未匹配 {unmatched} 条\r\n"+
+            string summary=$"限值 {setup.Limit} mm    柱轮廓 {columns.Length} 个    已量取 {checkedCount} 条    超限 {hits.Count-crossings-pending} 项    跨越 {crossings} 项    待核 {pending} 项    未匹配 {unmatched} 条\r\n"+
                 (checkedCount==0?"未量取到支座，请核对图层、支座宽度和框选范围。":
-                "距离列显示伸入深度或跨越长度，双击定位并高亮。未匹配边不参与判断。");
+                "双击定位并高亮。漏检时用「点查板边」查看梁墙交点及图层。");
             History(db).Store(new ReviewBatch("叠合板轮廓检查",summary.Split('\r')[0],evidence));
             ed.WriteMessage("\n"+summary);
             using var result=new SlabResults(summary,rows.ToArray());
-            while(Application.ShowModalDialog(result)==System.Windows.Forms.DialogResult.OK)
+            while(true)
             {
+                var action=Application.ShowModalDialog(result);
+                if(action==System.Windows.Forms.DialogResult.Retry)
+                {
+                    result.DialogResult=System.Windows.Forms.DialogResult.None;
+                    var assigned=groups.Select((g,i)=>new{g.Key,Role=roles[i]}).ToDictionary(x=>x.Key,x=>x.Role);
+                    ProbeSlabEdge(ed,db,lines,assigned,setup.WidthLimit);
+                    continue;
+                }
+                if(action!=System.Windows.Forms.DialogResult.OK)break;
                 var hit=hits[result.Selected];var center=new Point3d(hit.X,hit.Y,0);
                 double radius=Math.Max(100,2*hit.Depth);
                 var delta=new Vector3d(radius,radius,0);
                 FocusWidthIssue(ed,new WidthIssueLocation(ObjectId.Null,center,new Extents3d(center-delta,center+delta)));
                 using var highlight=new SlabHighlight(ed,hit);
                 ed.UpdateScreen();
-                string detail=hit.Crossing?$"跨越支座，穿越长度 {hit.Depth:0.######} mm":
+                string detail=hit.ReviewReason.Length>0?$"跨越待核，{hit.ReviewReason}，交点间距 {hit.Depth:0.######} mm":
+                    hit.Crossing?$"跨越支座，穿越长度 {hit.Depth:0.######} mm":
                     $"伸入 {hit.Depth:0.######} mm，超出 {hit.Depth-setup.Limit:0.######} mm";
                 ed.GetString($"\n{detail}。{highlight.Legend}按 Esc 或回车返回检查结果列表：");
                 result.DialogResult=System.Windows.Forms.DialogResult.None;

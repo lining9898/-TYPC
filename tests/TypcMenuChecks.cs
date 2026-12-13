@@ -85,6 +85,18 @@ internal static class TypcMenuChecks
         Test(Cross(new BeamEdge(0,0,0,200),new BeamEdge(0,600,0,200),Upright(200)).Length==1,"split wall at contour");
         Test(Cross(Upright(600),Upright(750),Upright(801)).Single().Depth==150,"outside face after slab end");
         Test(Cross(new BeamEdge(0,0,0,200),new BeamEdge(0,200,0,0),Upright(200)).Length==0,"touching twice on same side");
+        SlabDepth[] Inspect(params BeamEdge[] faces)=>SlabCrossings.Beams(crossingEdge,faces,1500,true).ToArray();
+        var tilted=new BeamEdge(200,0,201,600);
+        Test(Inspect(Upright(0),tilted).Single().ReviewReason=="","small skew confirmed");
+        Test(Inspect(Upright(0),new BeamEdge(200,0,240,600)).Single().ReviewReason!="","skewed two intersections pending");
+        Test(Inspect(new BeamEdge(0,0,0,200),new BeamEdge(200,0,200,200)).Single().ReviewReason!="","support ends pending");
+        Test(Inspect(Upright(0),Upright(0.005)).Length==0,"deduplicate near-coincident cuts");
+        Test(Inspect(Upright(0),Upright(800)).Length==0,"slab endpoint excluded from pending");
+        Test(Inspect(Upright(0),Upright(200),Upright(400),Upright(600)).Length==2,"no phantom gaps");
+        var cuts=new List<SlabCrossings.Cut>();
+        var inspected=SlabCrossings.Beams(crossingEdge,new[]{Upright(-200),Upright(-100),Upright(0),Upright(200),Upright(800)},1500,true,cuts).ToArray();
+        Test(cuts.Count==4&&inspected.Length==1&&inspected[0].X==100,"probe includes endpoints but excludes extensions");
+        Test(Inspect(Upright(500)).Length==0,"one point insufficient");
         var contour=new BeamEdge(0,0,1000,0);
         BeamEdge Face(double y,double start=0,double end=1000)=>new BeamEdge(start,y,end,y);
         SlabDepth? Depth(params BeamEdge[] faces)=>SlabDepth.Measure(contour,0,faces,1500);

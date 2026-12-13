@@ -14,14 +14,15 @@ internal sealed class SlabDepth
     internal readonly double Depth,X,Y;
     internal readonly bool AtEnd;
     internal readonly bool Crossing;
+    internal readonly string ReviewReason;
     // Keep the measured interval in world coordinates, including the sign of
     // the support offset. A result row must not re-pick a nearby support.
     internal readonly BeamEdge Segment;
     internal readonly double FaceX,FaceY;
-    internal SlabDepth(BeamEdge edge,double mid,double length,double signedDepth,bool atEnd=false,bool crossing=false)
+    internal SlabDepth(BeamEdge edge,double mid,double length,double signedDepth,bool atEnd=false,bool crossing=false,string reviewReason="")
     {
         Depth=Math.Abs(signedDepth);X=edge.X+mid*edge.U;Y=edge.Y+mid*edge.V;
-        AtEnd=atEnd;Crossing=crossing;
+        AtEnd=atEnd;Crossing=crossing;ReviewReason=reviewReason;
         Segment=new BeamEdge(X-length/2*edge.U,Y-length/2*edge.V,
             X+length/2*edge.U,Y+length/2*edge.V);
         FaceX=X-edge.V*signedDepth;FaceY=Y+edge.U*signedDepth;
@@ -137,7 +138,7 @@ internal static class SlabCrossings
         a.Length>Eps&&b.Length>Eps&&a.U*b.U+a.V*b.V>0&&
         Math.Abs(a.U*b.V-a.V*b.U)*Math.Max(a.Length,b.Length)<=Eps;
 
-    private sealed class Cut
+    internal sealed class Cut
     {
         internal readonly double T;
         internal readonly BeamEdge Face;
@@ -145,7 +146,7 @@ internal static class SlabCrossings
         internal Cut(double t,BeamEdge face,int sides){T=t;Face=face;Sides=sides;}
     }
 
-    private static Cut? Intersect(BeamEdge e,BeamEdge face,bool polygon)
+    internal static Cut? Intersect(BeamEdge e,BeamEdge face,bool polygon)
     {
         double x=face.X-e.X,y=face.Y-e.Y;
         double a=e.U*y-e.V*x;
@@ -155,7 +156,7 @@ internal static class SlabCrossings
         // Keep split beam endpoints until both continuations have been checked.
         if(polygon?(a>0)==(b>0):a*b>0||a==b)return null;
         double t=x*e.U+y*e.V+face.Length*(e.U*face.U+e.V*face.V)*a/(a-b);
-        if(!polygon&&(t<=Eps||t>=e.Length-Eps))return null;
+        if(!polygon&&(t < -Eps||t>e.Length+Eps))return null;
         int sides=(a>0||b>0?1:0)|(a<0||b<0?2:0);
         return new Cut(t,face,sides);
     }
@@ -169,15 +170,20 @@ internal static class SlabCrossings
         return new SlabDepth(edge,mid,last-first,last-first,crossing:true);
     }
 
-    internal static IEnumerable<SlabDepth> Beams(BeamEdge edge,BeamEdge[] faces,double maximum)
+    internal static IEnumerable<SlabDepth> Beams(BeamEdge edge,BeamEdge[] faces,double maximum,
+        bool includePending=false,List<Cut>? diagnostics=null)
     {
+        const double merge=0.01;
         var cuts=new List<Cut>();
         foreach(var face in faces)
         {
             var c=Intersect(edge,face,false);
-            if(c!=null)cuts.Add(c);
+            if(c==null)continue;
+            diagnostics?.Add(c);
+            if(c.T>Eps&&c.T<edge.Length-Eps)cuts.Add(c);
         }
         cuts.Sort((a,b)=>a.T.CompareTo(b.T));
+        var confirmed=new List<SlabDepth>();
         var used=new bool[cuts.Count];
         for(int i=0;i<cuts.Count;i++)
         {
@@ -190,9 +196,10 @@ internal static class SlabCrossings
             int sides=first.Sides;
             for(int j=i+1;j<cuts.Count;j++)
             {
-                if(used[j]||!Parallel(f,cuts[j].Face))continue;
+                // Allow small drafting skew (up to half a degree) on beam faces.
+                if(used[j]||Math.Abs(f.U*cuts[j].Face.V-f.V*cuts[j].Face.U)>0.0087265355)continue;
                 used[j]=true;
-                if(cuts[j].T-current>Eps)
+                if(cuts[j].T-current>merge)
                 {
                     if(sides==3)positions.Add(current);
                     current=cuts[j].T;
@@ -208,9 +215,36 @@ internal static class SlabCrossings
                 // Do not pair the gap to the next beam when a closer face follows.
                 if(k+2<positions.Count&&positions[k+2]-b<b-a-Eps&&
                     (k+3>=positions.Count||positions[k+3]-positions[k+2]>b-a+Eps))continue;
-                if(a>Eps&&b<edge.Length-Eps)yield return Hit(edge,a,b);
+                var hit=Hit(edge,a,b);
+                confirmed.Add(hit);
+                yield return hit;
                 k++;
             }
+        }
+        if(!includePending||cuts.Count<2)yield break;
+        // Count distinct finite intersections even if their directions could not
+        // be paired. Never turn two touches into a confirmed penetration.
+        Cut? previous=null;
+        foreach(var c in cuts)
+        {
+            if(previous!=null&&c.T-previous.T<=merge)continue;
+            double t=c.T;
+            if(confirmed.Any(h=>{
+                double mid=(h.X-edge.X)*edge.U+(h.Y-edge.Y)*edge.V;
+                return Math.Abs(t-mid)<=h.Depth/2+merge;
+            })){previous=null;continue;}
+            if(previous!=null)
+            {
+                double length=t-previous.T;
+                double sine=Math.Max(Math.Abs(edge.U*c.Face.V-edge.V*c.Face.U),
+                    Math.Abs(edge.U*previous.Face.V-edge.V*previous.Face.U));
+                if(length*sine<=maximum+Eps)
+                {
+                    string reason=c.Sides!=3||previous.Sides!=3?"支座端点相接":"支座方向或配对待核";
+                    yield return new SlabDepth(edge,(previous.T+t)/2,length,length,crossing:true,reviewReason:reason);
+                }
+            }
+            previous=c;
         }
     }
 

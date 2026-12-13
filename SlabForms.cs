@@ -88,13 +88,13 @@ internal sealed class SlabResults:Form
     internal SlabResults(string summary,string[][] rows)
     {
         Text="TYPC  ·  叠合板轮廓检查结果";Font=new Font("Microsoft YaHei UI",9);
-        ClientSize=new Size(850,385);StartPosition=FormStartPosition.CenterParent;
+        ClientSize=new Size(930,385);StartPosition=FormStartPosition.CenterParent;
         MinimumSize=new Size(710,340);
         var title=new Label{Text=summary,Dock=DockStyle.Top,Height=56,Padding=new Padding(12,8,5,0)};
         list.Dock=DockStyle.Fill;list.View=View.Details;list.FullRowSelect=true;list.MultiSelect=false;list.HideSelection=false;
         list.HeaderStyle=ColumnHeaderStyle.Nonclickable;
         foreach(var c in new[]{"问题","类别","轮廓图层","距离 (mm)","超出 (mm)","量取方式","位置 X, Y"})
-            list.Columns.Add(c,c=="轮廓图层"?145:c=="位置 X, Y"?188:94);
+            list.Columns.Add(c,c=="轮廓图层"?145:c=="位置 X, Y"?188:c=="量取方式"?170:94);
         foreach(var row in rows)list.Items.Add(new ListViewItem(row));
         var footer=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=46,FlowDirection=FlowDirection.RightToLeft,Padding=new Padding(5)};
         var close=new Button{Text="关闭",DialogResult=DialogResult.Cancel,Size=new Size(86,29)};
@@ -107,7 +107,29 @@ internal sealed class SlabResults:Form
         }
         locate.Click+=(_,__)=>Locate();list.DoubleClick+=(_,__)=>Locate();
         if(rows.Length>0)Selected=0;
-        footer.Controls.Add(close);footer.Controls.Add(locate);CancelButton=close;
+        var probe=new Button{Text="点查板边",Size=new Size(108,29),DialogResult=DialogResult.Retry};
+        footer.Controls.Add(close);footer.Controls.Add(locate);footer.Controls.Add(probe);CancelButton=close;
         Controls.Add(list);Controls.Add(title);Controls.Add(footer);
+    }
+}
+
+internal sealed class SlabProbeForm:Form
+{
+    internal SlabProbeForm(string report)
+    {
+        Text="TYPC  ·  点查板边";Font=new Font("Microsoft YaHei UI",9);
+        ClientSize=new Size(780,408);StartPosition=FormStartPosition.CenterParent;
+        var content=new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,
+            BackColor=Color.White,Text=report};
+        var footer=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=46,FlowDirection=FlowDirection.RightToLeft,Padding=new Padding(5)};
+        var back=new Button{Text="返回列表",Size=new Size(105,29),DialogResult=DialogResult.Cancel};
+        var copy=new Button{Text="复制明细",Size=new Size(104,29)};
+        copy.Click+=(_,__)=>{
+            try{Clipboard.SetText(report);copy.Text="已复制";}
+            catch(System.Runtime.InteropServices.ExternalException){MessageBox.Show(this,"剪贴板暂不可用，请稍后重试。");}
+        };
+        footer.Controls.Add(back);footer.Controls.Add(copy);CancelButton=back;
+        Controls.Add(content);Controls.Add(footer);
+        Shown+=(_,__)=>content.Select(0,0);
     }
 }
