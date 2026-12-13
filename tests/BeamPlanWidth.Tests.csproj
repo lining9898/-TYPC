@@ -9,6 +9,7 @@
     <Compile Include="..\SlabDepth.cs" />
     <Compile Include="..\BatchPlotPlan.cs" />
     <Compile Include="..\PlotMemory.cs" />
+    <Compile Include="..\AssistantCore.cs" />
     <Compile Include="..\TitleRules.cs" />
     <Compile Include="..\DrawingIndex.cs" />
     <Compile Include="..\TypcToolCatalog.cs" Link="TypcToolCatalog.cs" />

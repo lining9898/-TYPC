@@ -1320,6 +1320,8 @@ public sealed partial class BeamSectionCommands
         internal readonly Extents3d? Bounds;
         internal readonly short Color;
         internal readonly string Text;
+        internal readonly DrawingSource? Source;
+        internal readonly string Component;
         internal BeamWidthDifference? Difference;
         internal double? MeasuredWidth, ExpectedWidth;
         internal bool Partial, NoMeasurement;
@@ -1355,6 +1357,8 @@ public sealed partial class BeamSectionCommands
 
         internal Marker(Point3d point, SectionLabel label, short color, string text)
         {
+            Source=label.Source;
+            Component=label.Id.Length>0?label.Id:"梁";
             Point = point;
             Height = label.TextHeight > 0 ? label.TextHeight : 100 * _unitsPerMillimeter;
             Color = color;

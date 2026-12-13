@@ -56,7 +56,7 @@ internal sealed class TypcHomePanel : UserControl
         AddNav("常用","", "home");
         foreach(var area in TypcToolCatalog.SidebarAreas())
             AddNav(area,area,area switch {
-                "图纸校审"=>"review","计算工具"=>"calculator","构件深化"=>"block",_=>"draft"
+                "图纸校审"=>"review","计算工具"=>"calculator","构件深化"=>"block","AI 助手"=>"assistant",_=>"draft"
             });
         layout.Controls.Add(_nav,0,1);
         _content.Dock=DockStyle.Fill;_content.Padding=new Padding(12,11,12,0);_content.Margin=Padding.Empty;
@@ -118,7 +118,7 @@ internal sealed class TypcHomePanel : UserControl
     }
     private void AddNav(string text,string area,string glyph)
     {
-        var item=new TypcGlyphButton(text,glyph,true){Tag=area,Width=91,Height=33};
+        var item=new TypcGlyphButton(text,glyph,true){Tag=area,Width=91,Height=31,Margin=new Padding(3,1,3,1)};
         item.Click+=(_,__)=>ShowArea(area);_nav.Controls.Add(item);
     }
     private void ShowArea(string area)
@@ -209,6 +209,7 @@ internal sealed class TypcHomePanel : UserControl
         _manage.Text=back?"返回上级":_allFavorites?"完成":"管理常用";
         _title.Text=_widthMenu?"梁宽校审":q.Length>0?"搜索结果":_area.Length>0?_area:"常用工具";
         _status.Text=groupList?"点击分组查看功能":_widthMenu?"选择梁宽校审操作":_area=="图纸校审"&&q.Length==0?"选择要运行的校审工具":"点击运行命令　·　右键设置常用";
+        if(_area=="AI 助手"&&q.Length==0)_status.Text="本地模式　·　未连接 AI 服务";
         TypcTool[] chosen=groupList?new TypcTool[0]:_widthMenu?TypcToolCatalog.WidthActions:q.Length>0?TypcToolCatalog.Search(q):_area.Length==0
             ?( _allFavorites?TypcToolCatalog.All:TypcToolCatalog.All.Where(x=>ModernToolPanel.IsFavorite(x.Code)).OrderBy(x=>TypcToolCatalog.FavoriteOrder(x.Code)).ToArray() )
             :TypcToolCatalog.Roots.Where(x=>x.Area==_area && (_groups.SelectedIndex==0 || x.Group==(_groups.SelectedItem as string))).ToArray();
@@ -355,6 +356,12 @@ internal sealed class TypcGlyphButton : Button
                 case "line":L(5,11,9,3,13,11);L(7,8,11,8);L(1,16,6,16);L(8,16,10,16);L(12,16,18,16);break;
                 case "home":L(2,8,9,2,17,8,17,17,12,17,12,11,7,11,7,17,2,17,2,8);break;
                 case "draft":L(2,16,4,12,14,2,17,5,7,15,2,16);L(12,4,15,7);break;
+                case "assistant":
+                    L(2,3,16,3,16,14,9,14,5,17,5,14,2,14,2,3);
+                    L(6,8,6,9);L(9,8,9,9);L(12,8,12,9);break;
+                case "settings":
+                    L(2,5,6,5);L(10,5,17,5);g.DrawEllipse(p,6,3,4,4);
+                    L(2,13,11,13);L(15,13,17,13);g.DrawEllipse(p,11,11,4,4);break;
                 case "slab":
                     L(1,6,10,2,18,6,9,10,1,6,1,10,9,14,18,10,18,6);
                     L(9,10,9,14);L(1,13,9,17,18,13);break;

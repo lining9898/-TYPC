@@ -14,6 +14,7 @@ namespace CadDrawingNumber
             @"(?<width>" + Number + @")\s*[xX×*]\s*(?<height>" + Number + @")\s*(?:mm|毫米)?$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+        internal DrawingSource? Source;
         internal string Id = string.Empty;
         internal int SpanCount;
         internal string EndCode = string.Empty;

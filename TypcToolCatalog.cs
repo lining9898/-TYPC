@@ -33,6 +33,8 @@ internal static class TypcToolCatalog
         new("图纸校审","梁校审","梁宽校审设置","LJJSSZ","单位、找边范围及偏差容差"),
         new("图纸校审","梁校审","框选清除标记","LJJSQF","只清除框内校审标记"),
         new("图纸校审","梁校审","清除当前空间标记","LJJSQC","仅清除当前空间校审标记"),
+        new("AI 助手","本机","校审记录","TYAIREV","查看当前空间最近的梁宽及叠合板测量依据"),
+        new("AI 助手","本机","模型设置","TYAICFG","仅保存本机模型预设，尚未联网"),
     };
     internal static readonly TypcTool[] WidthActions = All
         .Where(t=>t.Area=="图纸校审" && t.Group=="梁校审").ToArray();
@@ -57,13 +59,14 @@ internal static class TypcToolCatalog
     internal static string Glyph(string code) => code switch
     {
         "LJJSDB" or "LJJSFH" => "ruler", "LJJSJG" => "target", "THBH" or "PLDY" or "TZML" => "pages",
+        "TYAIREV" => "review", "TYAICFG" => "settings",
         "DHBLK" => "slab", "BBLK" or "ADDBLK" or "SELBLK" => "block", "WZQF" => "text",
         "WZXX" or "TAXX" or "LINETYPE" => "line", _ => "command"
     };
 
-    internal static string[] Areas() => All.Select(x=>x.Area).Distinct().ToArray();
+    internal static string[] Areas() => All.Select(x=>x.Area).Where(a=>a!="AI 助手").Distinct().ToArray();
     internal static string[] SidebarAreas() =>
-        Areas().Union(new[]{"计算工具","构件深化"}).ToArray();
+        Areas().Union(new[]{"计算工具","构件深化","AI 助手"}).ToArray();
     internal static string[] Groups(string area) =>
         All.Where(x=>x.Area==area).Select(x=>x.Group).Distinct().ToArray();
     internal static TypcTool[] Search(string? query) {

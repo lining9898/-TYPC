@@ -10,7 +10,7 @@ internal static class TypcMenuChecks
         Test(commands.Distinct(StringComparer.OrdinalIgnoreCase).Count()==commands.Length,"one real command per catalog entry");
         Test(TypcToolCatalog.Areas().SequenceEqual(new[]{"通用工具","图纸校审"}),"no empty future feature in top level");
         Test(TypcToolCatalog.Groups("通用工具").SequenceEqual(new[]{"图纸编号","批量打印","图块处理","文字处理","线型管理"}),"drafting has stable second-level groups");
-        Test(TypcToolCatalog.SidebarAreas().SequenceEqual(new[]{"通用工具","图纸校审","计算工具","构件深化"}),"sidebar sections");
+        Test(TypcToolCatalog.SidebarAreas().SequenceEqual(new[]{"通用工具","图纸校审","计算工具","构件深化","AI 助手"}),"sidebar sections");
         Test(TypcToolCatalog.Search("计算工具").Length==0&&TypcToolCatalog.Search("构件深化").Length==0,"reserved sections have no commands");
         Test(TypcToolCatalog.Groups("构件深化").Length==0,"future modules can register later and are not shown as disabled commands");
         Test(TypcToolCatalog.Search("  ljjsdb ").Single().Label=="梁宽校审","case-insensitive search by command");
@@ -166,6 +166,20 @@ internal static class TypcMenuChecks
         var saved=settings.Region(enlarged,0,out _);
         Test(saved!=null&&saved(enlarged,new TitleLabel(79100,3000,"当前","0","",0)),"remember geometry across scale");
         Test(settings.Region(extended,0,out _)==null,"different frames never reuse regions");
+        var history=new ReviewHistory();
+        var ev=new ReviewEvidence(new DrawingSource("Line","S-BEAM","1/2"),"梁","不一致","集中",1,2,210,"标注",200,1);
+        history.Store(new ReviewBatch("梁宽","",new[]{ev}));
+        history.Store(new ReviewBatch("叠合板","",new ReviewEvidence[0]));
+        history.Store(new ReviewBatch("梁宽","复测",new[]{ev}));
+        Test(history.Read().Length==2&&history.Read().Single(b=>b.Module=="梁宽").Summary=="复测","latest per module");
+        Test(ev.Description().Contains("S-BEAM")&&ev.Description().Contains("210")&&ev.Description().Contains("1/2"),"measurement source");
+        var profile=new ModelProfile(settings,0){Model="example",Endpoint="https://example.com/v1"};
+        Test(profile.Validate()=="","offline config valid");
+        profile.Store(settings);
+        Test(new ModelProfile(settings,0).Model=="example"&&new ModelProfile(settings,1).Model=="","independent profiles");
+        profile.Endpoint="https://example.com/?key=example";
+        Test(profile.Validate()!="","reject query strings");
+        Test(TypcToolCatalog.Search("TYAIREV").Single().Label=="校审记录","review entry");
         return n;
     }
 }

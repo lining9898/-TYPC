@@ -17,8 +17,11 @@ public sealed partial class BeamSectionCommands
     // Non-errors live only in the review list; no orange/gray CAD entities.
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Database, Dictionary<ObjectId,List<Marker>>> DeskDetails
         = new System.Runtime.CompilerServices.ConditionalWeakTable<Database, Dictionary<ObjectId,List<Marker>>>();
-    private static void StoreWidthDetails(Database db, List<Marker> details) =>
+    private static void StoreWidthDetails(Database db, List<Marker> details)
+    {
         DeskDetails.GetOrCreateValue(db)[db.CurrentSpaceId] = details.FindAll(m => m.Difference == null);
+        RecordWidths(db,details);
+    }
     private static void ClearWidthDetails(Database db, BeamReviewWindow? window)
     {
         if (!DeskDetails.TryGetValue(db, out var spaces) || !spaces.TryGetValue(db.CurrentSpaceId, out var rows)) return;

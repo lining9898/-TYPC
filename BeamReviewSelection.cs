@@ -297,7 +297,13 @@ internal sealed class BeamReviewSelection
                 ReadSupport(entity, transform);
             bool central = _centralLayers.Contains(layer);
             bool local = _localLayers.Contains(layer);
-            if (central || local) ReadLabel(entity, transform, central, local);
+            if (central || local)
+            {
+                int first=Labels.Count;
+                ReadLabel(entity,transform,central,local);
+                for(int i=first;i<Labels.Count;i++)
+                    Labels[i].Source=DrawingReader.Capture(_transaction,entity,layer,containers);
+            }
             if (BeamReviewRolePolicy.AcceptLeader(entity is Leader, _edgeLayers.Contains(layer),
                     _leaderLayers.Contains(layer)) &&
                 TryGetLeaderPoints(entity, _transaction, out var points))

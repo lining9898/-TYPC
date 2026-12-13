@@ -15,10 +15,11 @@ public sealed partial class BeamSectionCommands
     {
         internal readonly BeamEdge Edge;
         internal readonly int Inside;
-        internal readonly string Layer;
+        internal readonly DrawingSource Source;
+        internal string Layer=>Source.Layer;
         internal readonly bool OriginalStart,OriginalEnd;
-        internal SlabLine(BeamEdge edge,int inside,string layer,bool start,bool end)
-        {Edge=edge;Inside=inside;Layer=layer;OriginalStart=start;OriginalEnd=end;}
+        internal SlabLine(BeamEdge edge,int inside,DrawingSource source,bool start,bool end)
+        {Edge=edge;Inside=inside;Source=source;OriginalStart=start;OriginalEnd=end;}
     }
 
     // Merge only adjacent straight runs of the same polyline, never separate objects.
@@ -65,7 +66,8 @@ public sealed partial class BeamSectionCommands
                         bulges=new List<double>{0,0};closed=false;
                     }
                     else if(!BeamPolylineGeometry.Read(entity,tx,out points,out bulges,out closed))return;
-                    var name=((LayerTableRecord)tx.GetObject(layer,OpenMode.ForRead)).Name;
+                    var source=DrawingReader.Capture(tx,entity,layer,path);
+                    var name=source.Layer;
                     if(name==ResultLayer)return;
                     for(int i=0;i<points.Count;i++)points[i]=points[i].TransformBy(matrix);
                     if(!closed&&points.Count>=4&&points[0].DistanceTo(points.Last())<1e-6)closed=true;
@@ -82,7 +84,7 @@ public sealed partial class BeamSectionCommands
                         if(Math.Abs(bulges[i])>1e-10){if(window.Intersects(p,q))arcs++;continue;}
                         if(outline!=null&&p.DistanceTo(q)>1e-6)outline.Add(new BeamEdge(p.X,p.Y,q.X,q.Y));
                         clipped.Clear();window.AddEdge(p,q,clipped);
-                        if(clipped.Count!=0)lines.Add(new SlabLine(clipped[0],Math.Sign(area),name,window.Contains(p),window.Contains(q)));
+                        if(clipped.Count!=0)lines.Add(new SlabLine(clipped[0],Math.Sign(area),source,window.Contains(p),window.Contains(q)));
                     }
                     if(outline!=null&&outline.Count>=3&&lines.Count>before)
                         outlines.Add(new ColumnOutline(name,outline.ToArray()));
@@ -133,6 +135,7 @@ public sealed partial class BeamSectionCommands
             var columns=outlines.Where(c=>columnLayers.Contains(c.Layer)).ToArray();
             var missing=columnLayers.Except(columns.Select(c=>c.Layer)).ToArray();
             if(missing.Length>0)System.Windows.Forms.MessageBox.Show("以下柱图层没有可检查的闭合直边多段线："+string.Join("、",missing));
+            var evidence=new List<ReviewEvidence>();
             var hits=new List<SlabDepth>();
             var rows=new List<string[]>();
             int checkedCount=0,unmatched=0,crossings=0;
@@ -166,6 +169,10 @@ public sealed partial class BeamSectionCommands
                         if(hit.Crossing)crossings++;
                         hits.Add(hit);
                         string method=hit.Crossing?"贯穿":hit.AtEnd?"端部":line.Inside==0?"近边估算":"板内侧";
+                        var edge=line.Edge;
+                        string basis=$"{support}·{method}，轮廓段 ({edge.X:0.###}, {edge.Y:0.###}) 至 ({edge.X+edge.U*edge.Length:0.###}, {edge.Y+edge.V*edge.Length:0.###})";
+                        evidence.Add(new ReviewEvidence(line.Source,SlabSetup.Roles[role],hit.Crossing?"跨越支座":"伸入超限",
+                            basis,hit.X,hit.Y,hit.Depth,"限值",hit.Crossing?(double?)null:setup.Limit));
                         rows.Add(new[]{hit.Crossing?"跨越支座":"伸入超限",SlabSetup.Roles[role],line.Layer,hit.Depth.ToString("0.######"),
                             hit.Crossing?"—":(hit.Depth-setup.Limit).ToString("0.######"),support+"·"+method,
                             $"{hit.X:0.##}, {hit.Y:0.##}"});
@@ -177,6 +184,7 @@ public sealed partial class BeamSectionCommands
             string summary=$"限值 {setup.Limit} mm    柱轮廓 {columns.Length} 个    已量取 {checkedCount} 条    超限 {hits.Count-crossings} 项    跨越 {crossings} 项    未匹配 {unmatched} 条\r\n"+
                 (checkedCount==0?"未量取到支座，请核对图层、支座宽度和框选范围。":
                 "距离列显示伸入深度或跨越长度，双击结果可定位。未匹配边不参与判断。");
+            History(db).Store(new ReviewBatch("叠合板轮廓检查",summary.Split('\r')[0],evidence));
             ed.WriteMessage("\n"+summary);
             using var result=new SlabResults(summary,rows.ToArray());
             while(Application.ShowModalDialog(result)==System.Windows.Forms.DialogResult.OK)
