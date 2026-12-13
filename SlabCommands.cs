@@ -55,12 +55,37 @@ public sealed partial class BeamSectionCommands
             var previews=new LayerPreviewIndex<ObjectId>();
             var outlines=new List<ColumnOutline>();
             var clipped=new List<BeamEdge>();
-            int arcs=0;
+            int arcs=0,mlineFailed=0,mlineSegments=0;
             var ids=SelectWindowIds(db,window,out var stats);
             using(var tx=db.TransactionManager.StartOpenCloseTransaction())
             {
                 var walker=new BeamEntityWalker(tx,(entity,layer,matrix,path)=>{
                     List<Point3d> points;List<double> bulges;bool closed;
+                    if(entity is Mline multi)
+                    {
+                        // Explode into temporary geometry only. Keep the original handle and layer.
+                        using var parts=new DBObjectCollection();
+                        int start=lines.Count;
+                        try
+                        {
+                            try{multi.Explode(parts);}
+                            catch(Autodesk.AutoCAD.Runtime.Exception){mlineFailed++;return;}
+                            var origin=DrawingReader.Capture(tx,entity,layer,path);
+                            if(origin.Layer==ResultLayer)return;
+                            foreach(DBObject part in parts)
+                            {
+                                if(!(part is Line face))continue;
+                                var p=face.StartPoint.TransformBy(matrix);
+                                var q=face.EndPoint.TransformBy(matrix);
+                                clipped.Clear();window.AddEdge(p,q,clipped);
+                                if(clipped.Count!=0)lines.Add(new SlabLine(clipped[0],0,origin,window.Contains(p),window.Contains(q)));
+                            }
+                            mlineSegments+=lines.Count-start;
+                            if(lines.Count>start)previews.Add(layer,path,entity.ObjectId);
+                        }
+                        finally{foreach(DBObject part in parts)part.Dispose();}
+                        return;
+                    }
                     if(entity is Line line)
                     {
                         points=new List<Point3d>{line.StartPoint,line.EndPoint};
@@ -93,6 +118,7 @@ public sealed partial class BeamSectionCommands
                 });
                 foreach(var id in ids)walker.Visit(id);
             }
+            if(mlineFailed+mlineSegments>0)ed.WriteMessage($"\n多线 MLINE 读取 {mlineSegments} 段，展开失败 {mlineFailed} 个。");
             if(arcs>0||stats.ExtentsFailed>0)ed.WriteMessage($"\n跳过弧段 {arcs}，无法读取范围的对象 {stats.ExtentsFailed}。");
             if(lines.Count==0){ed.WriteMessage("\n框内没有可检查的直线段。");return;}
             var groups=lines.GroupBy(l=>l.Layer).OrderBy(g=>g.Key).ToArray();
@@ -135,6 +161,8 @@ public sealed partial class BeamSectionCommands
             var supports=groups.Where((g,i)=>roles[i]==3).SelectMany(g=>g).Select(l=>l.Edge).ToArray();
             var supportLayers=groups.Where((g,i)=>roles[i]==3)
                 .Select(g=>g.Select(l=>l.Edge).ToArray()).ToArray();
+            var otherLayers=groups.Where((g,i)=>setup.ScanOther&&roles[i]==0&&g.Count()>=2)
+                .ToDictionary(g=>g.Key,g=>g.Select(l=>l.Edge).ToArray());
             var columnLayers=new HashSet<string>(groups.Where((g,i)=>roles[i]==4).Select(g=>g.Key));
             var columns=outlines.Where(c=>columnLayers.Contains(c.Layer)).ToArray();
             var missing=columnLayers.Except(columns.Select(c=>c.Layer)).ToArray();
@@ -152,8 +180,8 @@ public sealed partial class BeamSectionCommands
                     if(shape.Any(l=>l.Inside==0||!l.OriginalStart||!l.OriginalEnd))continue;
                     var perimeter=shape.Select(l=>l.Edge).ToArray();
                     if(perimeter.Length>=4)panels++;
-                    foreach(var layer in supportLayers)
-                    foreach(var check in SlabPanelCheck.Find(perimeter,layer,setup.WidthLimit))
+                    var confirmed=supportLayers.SelectMany(layer=>SlabPanelCheck.Find(perimeter,layer,setup.WidthLimit));
+                    foreach(var check in confirmed.Concat(SlabPanelCheck.Candidates(perimeter,otherLayers,setup.WidthLimit)))
                     {
                         if(!interior.TryGetValue(check.Contour,out var found))
                             interior.Add(check.Contour,found=new List<SlabDepth>());
@@ -213,7 +241,7 @@ public sealed partial class BeamSectionCommands
             }
             string summary=$"限值 {setup.Limit} mm    柱轮廓 {columns.Length} 个    已量取 {checkedCount} 条    超限 {hits.Count-crossings-pending} 项    跨越 {crossings} 项    待核 {pending} 项    未匹配 {unmatched} 条\r\n"+
                 $"完整闭合轮廓 {panels} 个    梁墙支座 {supportLayers.Length} 层 / {supports.Length} 段    "+
-                (panels==0?"未读取到完整板轮廓，仅逐边检查。":checkedCount==0?"未量取到支座，请核对图层和范围。":"双击结果定位并高亮。");
+                (hits.Count==0&&unmatched>0?$"有 {unmatched} 条未匹配，请核对梁层及线型。":panels==0?"未读取到完整板轮廓，仅逐边检查。":checkedCount==0?"未量取到支座，请核对图层和范围。":"双击结果定位并高亮。");
             foreach(var g in groups.Where((g,i)=>roles[i]==3))
                 ed.WriteMessage($"\n梁墙支座图层 {g.Key}：{g.Count()} 段。");
             History(db).Store(new ReviewBatch("叠合板轮廓检查",summary.Split('\r')[0],evidence));
@@ -222,13 +250,6 @@ public sealed partial class BeamSectionCommands
             while(true)
             {
                 var action=Application.ShowModalDialog(result);
-                if(action==System.Windows.Forms.DialogResult.Retry)
-                {
-                    result.DialogResult=System.Windows.Forms.DialogResult.None;
-                    var assigned=groups.Select((g,i)=>new{g.Key,Role=roles[i]}).ToDictionary(x=>x.Key,x=>x.Role);
-                    ProbeSlabEdge(ed,db,lines,assigned,setup.WidthLimit);
-                    continue;
-                }
                 if(action!=System.Windows.Forms.DialogResult.OK)break;
                 var hit=hits[result.Selected];var center=new Point3d(hit.X,hit.Y,0);
                 double radius=Math.Max(100,2*hit.Depth);

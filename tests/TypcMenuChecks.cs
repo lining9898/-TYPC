@@ -104,6 +104,14 @@ internal static class TypcMenuChecks
         var frame=new[]{VerticalFace(1000),VerticalFace(1300),VerticalFace(5400),VerticalFace(5700)};
         var full=Panel(frame);
         Test(full.Length==2&&full.All(h=>h.Depth==300&&h.X==1150&&h.ReviewReason==""),"panel across two sides with beam at right boundary");
+        var other=new Dictionary<string,BeamEdge[]>{{"次梁",new[]{VerticalFace(1000),VerticalFace(1300)}},
+            {"轴线",new[]{VerticalFace(1150)}},{"边梁",new[]{VerticalFace(5400),VerticalFace(5700)}}};
+        var hints=SlabPanelCheck.Candidates(rect,other,1500).ToArray();
+        Test(hints.Length==2&&hints.All(h=>h.ReviewReason.Contains("次梁")&&h.Depth==300&&h.X==1150),"unassigned pair across board");
+        other.Remove("次梁");
+        Test(!SlabPanelCheck.Candidates(rect,other,1500).Any(),"no axis or boundary hints");
+        other["孤线"]=new[]{VerticalFace(1300)};
+        Test(!SlabPanelCheck.Candidates(rect,other,1500).Any(),"no hints across layers");
         Test(Panel(VerticalFace(1000)).Length==0,"single axis");
         Test(Panel(VerticalFace(5400),VerticalFace(5700)).Length==0,"adjacent beam only");
         Test(Panel(VerticalFace(1000,2,1798),VerticalFace(1300,2,1798)).Count(h=>h.ReviewReason.Contains("2 mm"))==2,"panel near end warning");

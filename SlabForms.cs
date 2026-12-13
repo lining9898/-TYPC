@@ -10,6 +10,8 @@ internal sealed class SlabSetup:Form
     internal static readonly string[] Roles={"忽略","叠合板","后浇带","梁 / 墙支座","柱"};
     readonly DataGridView grid=new DataGridView();
     readonly NumericUpDown limit=new NumericUpDown(),width=new NumericUpDown();
+    readonly CheckBox scan=new CheckBox{Text="自动复查忽略层的成对贯穿线，仅列为待核"};
+    internal bool ScanOther=>scan.Checked;
     internal double Limit=>(double)limit.Value;
     internal double WidthLimit=>(double)width.Value;
     internal int Role(int row)=>Array.IndexOf(Roles,grid.Rows[row].Cells[2].Value);
@@ -55,6 +57,8 @@ internal sealed class SlabSetup:Form
         for(int i=0;i<layers.Length;i++)
             grid.Rows.Add(layers[i],counts[i],Roles[prefs.Num("layer."+layers[i],0,0,4)]);
         Add(new Label{Text="跨越支座单独提示，不受伸入限值影响。独立线和开放轮廓按较近支座边估算。"},16,368,580,24);
+        scan.Checked=prefs.Num("scanOther",1,0,1)==1;
+        Add(scan,16,402,360,32);
         var run=new Button{Text="开始检查"};Add(run,382,402,104,32);
         var cancel=new Button{Text="取消",DialogResult=DialogResult.Cancel};Add(cancel,498,402,96,32);
         CancelButton=cancel;
@@ -64,7 +68,7 @@ internal sealed class SlabSetup:Form
             if(!roles.Any(r=>r==3||r==4)||!roles.Any(r=>r==1||r==2))
             {MessageBox.Show(this,"请选择梁墙或柱图层，以及叠合板或后浇带图层。");return;}
             if(WidthLimit<=Limit){MessageBox.Show(this,"支座最大宽度须大于允许伸入深度。");return;}
-            prefs.Set("limit",Limit);prefs.Set("width",WidthLimit);
+            prefs.Set("scanOther",ScanOther?1:0);prefs.Set("limit",Limit);prefs.Set("width",WidthLimit);
             for(int i=0;i<layers.Length;i++)prefs.Set("layer."+layers[i],roles[i]);
             DialogResult=DialogResult.OK;
         };
@@ -91,11 +95,11 @@ internal sealed class SlabResults:Form
         ClientSize=new Size(930,385);StartPosition=FormStartPosition.CenterParent;
         MinimumSize=new Size(710,340);
         var title=new Label{Text=summary,Dock=DockStyle.Top,Height=56,Padding=new Padding(12,8,5,0)};
-        list.Dock=DockStyle.Fill;list.View=View.Details;list.FullRowSelect=true;list.MultiSelect=false;list.HideSelection=false;
+        list.ShowItemToolTips=true;list.Dock=DockStyle.Fill;list.View=View.Details;list.FullRowSelect=true;list.MultiSelect=false;list.HideSelection=false;
         list.HeaderStyle=ColumnHeaderStyle.Nonclickable;
         foreach(var c in new[]{"问题","类别","轮廓图层","距离 (mm)","超出 (mm)","量取方式","位置 X, Y"})
             list.Columns.Add(c,c=="轮廓图层"?145:c=="位置 X, Y"?188:c=="量取方式"?170:94);
-        foreach(var row in rows)list.Items.Add(new ListViewItem(row));
+        foreach(var row in rows)list.Items.Add(new ListViewItem(row){ToolTipText=row[5]});
         var footer=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=46,FlowDirection=FlowDirection.RightToLeft,Padding=new Padding(5)};
         var close=new Button{Text="关闭",DialogResult=DialogResult.Cancel,Size=new Size(86,29)};
         var locate=new Button{Text="定位并高亮",Enabled=rows.Length>0,Size=new Size(120,29)};
@@ -107,29 +111,7 @@ internal sealed class SlabResults:Form
         }
         locate.Click+=(_,__)=>Locate();list.DoubleClick+=(_,__)=>Locate();
         if(rows.Length>0)Selected=0;
-        var probe=new Button{Text="点查板边",Size=new Size(108,29),DialogResult=DialogResult.Retry};
-        footer.Controls.Add(close);footer.Controls.Add(locate);footer.Controls.Add(probe);CancelButton=close;
+        footer.Controls.Add(close);footer.Controls.Add(locate);CancelButton=close;
         Controls.Add(list);Controls.Add(title);Controls.Add(footer);
-    }
-}
-
-internal sealed class SlabProbeForm:Form
-{
-    internal SlabProbeForm(string report)
-    {
-        Text="TYPC  ·  点查板边";Font=new Font("Microsoft YaHei UI",9);
-        ClientSize=new Size(780,408);StartPosition=FormStartPosition.CenterParent;
-        var content=new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,
-            BackColor=Color.White,Text=report};
-        var footer=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=46,FlowDirection=FlowDirection.RightToLeft,Padding=new Padding(5)};
-        var back=new Button{Text="返回列表",Size=new Size(105,29),DialogResult=DialogResult.Cancel};
-        var copy=new Button{Text="复制明细",Size=new Size(104,29)};
-        copy.Click+=(_,__)=>{
-            try{Clipboard.SetText(report);copy.Text="已复制";}
-            catch(System.Runtime.InteropServices.ExternalException){MessageBox.Show(this,"剪贴板暂不可用，请稍后重试。");}
-        };
-        footer.Controls.Add(back);footer.Controls.Add(copy);CancelButton=back;
-        Controls.Add(content);Controls.Add(footer);
-        Shown+=(_,__)=>content.Select(0,0);
     }
 }

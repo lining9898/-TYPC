@@ -192,7 +192,7 @@ internal sealed class BeamReviewSelection
                     bool textLayerPick = entity.Layer != "梁截面校审_结果" &&
                         BeamReviewRolePolicy.CanPickLayerFromText(role, entity is DBText || entity is MText ||
                             entity is MLeader textLeader && textLeader.ContentType == ContentType.MTextContent);
-                    if (!textLayerPick && !IsSample(entity, transaction, role))
+                    if (!textLayerPick && !(previews!=null && role==BeamReviewRole.Edge && entity is Mline) && !IsSample(entity, transaction, role))
                     {
                         editor.WriteMessage($"\n选中对象为 {entity.GetType().Name}，不属于可读取的{description}；可输入 L 列出图层。");
                         continue;

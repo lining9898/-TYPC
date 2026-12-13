@@ -31,6 +31,20 @@ internal static class SlabPanelCheck
         return along>Eps&&along<side.Length-Eps;
     }
 
+    // Unassigned layers provide hints only. Never pair lines across layers.
+    internal static IEnumerable<SlabDepth> Candidates(BeamEdge[] perimeter,
+        Dictionary<string,BeamEdge[]> layers,double maximum)
+    {
+        foreach(var layer in layers)
+        foreach(var hit in Find(perimeter,layer.Value,maximum))
+        {
+            double mid=(hit.X-hit.Contour.X)*hit.Contour.U+(hit.Y-hit.Contour.Y)*hit.Contour.V;
+            string note="未指定支座层："+layer.Key;
+            if(hit.ReviewReason.Length>0)note+="，"+hit.ReviewReason;
+            yield return new SlabDepth(hit.Contour,mid,hit.Depth,hit.Depth,crossing:true,reviewReason:note);
+        }
+    }
+
     internal static IEnumerable<SlabDepth> Find(BeamEdge[] perimeter,BeamEdge[] faces,double maximum)
     {
         if(perimeter.Length<4||faces.Length<2)yield break;
