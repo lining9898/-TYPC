@@ -200,7 +200,7 @@ internal sealed class TypcHomePanel : UserControl
     {
         if(_prompt)return;
         string q=Query().Trim();
-        bool hasGroup=!_widthMenu&&q.Length==0&&_groups.Items.Count>2;
+        bool hasGroup=_area!="图纸校审"&&!_widthMenu&&q.Length==0&&_groups.Items.Count>2;
         bool groupList=hasGroup&&_groups.SelectedIndex==0;
         bool back=_widthMenu||(hasGroup&&!groupList);
         _content.RowStyles[2].Height=hasGroup?33:0;
@@ -208,7 +208,7 @@ internal sealed class TypcHomePanel : UserControl
         _manage.Visible=back||(q.Length==0&&_area.Length==0);
         _manage.Text=back?"返回上级":_allFavorites?"完成":"管理常用";
         _title.Text=_widthMenu?"梁宽校审":q.Length>0?"搜索结果":_area.Length>0?_area:"常用工具";
-        _status.Text=groupList?"点击分组查看功能":_widthMenu?"选择梁宽校审操作":_area=="图纸校审"&&q.Length==0?"点击梁宽校审查看操作":"点击运行命令　·　右键设置常用";
+        _status.Text=groupList?"点击分组查看功能":_widthMenu?"选择梁宽校审操作":_area=="图纸校审"&&q.Length==0?"选择要运行的校审工具":"点击运行命令　·　右键设置常用";
         TypcTool[] chosen=groupList?new TypcTool[0]:_widthMenu?TypcToolCatalog.WidthActions:q.Length>0?TypcToolCatalog.Search(q):_area.Length==0
             ?( _allFavorites?TypcToolCatalog.All:TypcToolCatalog.All.Where(x=>ModernToolPanel.IsFavorite(x.Code)).OrderBy(x=>TypcToolCatalog.FavoriteOrder(x.Code)).ToArray() )
             :TypcToolCatalog.Roots.Where(x=>x.Area==_area && (_groups.SelectedIndex==0 || x.Group==(_groups.SelectedItem as string))).ToArray();
@@ -321,8 +321,8 @@ internal sealed class TypcGlyphButton : Button
             if(!_nav)gp.DrawPath(border,shape);
         }
         if(_nav&&Active)using(var indicator=new Pen(TypcBlue.Accent,2))gp.DrawLine(indicator,2,9,2,Height-9);
-        DrawGlyph(gp,_glyph,10,(Height-19)/2);
-        const int labelX=34;
+        DrawGlyph(gp,_glyph,_glyph=="slab"&&Width<130?5:10,(Height-19)/2);
+        int labelX=_glyph=="slab"&&Width<130?28:34;
         TextRenderer.DrawText(gp,Text,Font,new Rectangle(labelX,0,Math.Max(0,Width-labelX-4),Height),
             Active?TypcBlue.Accent:TypcBlue.Ink,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
         if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(gp,new Rectangle(4,4,Math.Max(1,Width-8),Math.Max(1,Height-8)));
@@ -355,6 +355,9 @@ internal sealed class TypcGlyphButton : Button
                 case "line":L(5,11,9,3,13,11);L(7,8,11,8);L(1,16,6,16);L(8,16,10,16);L(12,16,18,16);break;
                 case "home":L(2,8,9,2,17,8,17,17,12,17,12,11,7,11,7,17,2,17,2,8);break;
                 case "draft":L(2,16,4,12,14,2,17,5,7,15,2,16);L(12,4,15,7);break;
+                case "slab":
+                    L(1,6,10,2,18,6,9,10,1,6,1,10,9,14,18,10,18,6);
+                    L(9,10,9,14);L(1,13,9,17,18,13);break;
                 case "calculator":
                     g.DrawRectangle(p,3,1,13,17);g.DrawRectangle(p,5,3,9,4);
                     for(int row=10;row<=16;row+=3)for(int col=6;col<=12;col+=3)L(col,row,col+1,row);

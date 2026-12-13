@@ -27,6 +27,7 @@ internal static class TypcToolCatalog
         new("通用工具","线型管理","图案线型","TAXX","创建点线及常用图案线型"),
         new("通用工具","线型管理","线型管理","LINETYPE","打开 CAD 线型管理器"),
         new("图纸校审","梁校审","梁宽校审","LJJSDB","选层、抽测和标记梁宽差异"),
+        new("图纸校审","叠合板","叠合板轮廓检查","DHBLK","检查叠合板、后浇带伸入梁墙支座的深度"),
         new("图纸校审","梁校审","结果定位","LJJSJG","查看、定位和导出校审结果"),
         new("图纸校审","梁校审","单点复核","LJJSFH","手动选两侧梁边，复核一个测点"),
         new("图纸校审","梁校审","梁宽校审设置","LJJSSZ","单位、找边范围及偏差容差"),
@@ -56,7 +57,7 @@ internal static class TypcToolCatalog
     internal static string Glyph(string code) => code switch
     {
         "LJJSDB" or "LJJSFH" => "ruler", "LJJSJG" => "target", "THBH" or "PLDY" or "TZML" => "pages",
-        "BBLK" or "ADDBLK" or "SELBLK" => "block", "WZQF" => "text",
+        "DHBLK" => "slab", "BBLK" or "ADDBLK" or "SELBLK" => "block", "WZQF" => "text",
         "WZXX" or "TAXX" or "LINETYPE" => "line", _ => "command"
     };
 

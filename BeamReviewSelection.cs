@@ -123,12 +123,12 @@ internal sealed class BeamReviewSelection
     }
 
     internal static HashSet<ObjectId>? PickLayers(Editor editor, Database database, BeamLayerPreview preview,
-        BeamReviewRole role, HashSet<ObjectId>? beamLayers = null, bool allowEmpty = false)
+        BeamReviewRole role, HashSet<ObjectId>? beamLayers = null, bool allowEmpty = false, string? edgeDescription = null)
     {
         var layers = new HashSet<ObjectId>();
         string description = role switch
         {
-            BeamReviewRole.Edge => "梁边线",
+            BeamReviewRole.Edge => edgeDescription ?? "梁边线",
             BeamReviewRole.Central => "集中标注",
             BeamReviewRole.Local => "原位截面尺寸",
             BeamReviewRole.Leader => "独立引线",
