@@ -35,7 +35,7 @@ internal sealed class SlabSetup:Form
         }
         Field("允许伸入深度 (mm)",limit,16,"limit",10);
         Field("支座最大宽度 (mm)",width,310,"width",1500);
-        Add(new Label{Text="1 图形单位 = 1 mm。可连续点选多个图层，回车确认，Esc 放弃本轮。也可直接修改用途。"},16,57,580,26);
+        Add(new Label{Text="1 图形单位 = 1 mm。用拾取框点选轮廓边线，可选多层。回车确认，Esc 放弃本轮。"},16,57,580,26);
         for(int n=1;n<=4;n++)
         {
             int roleIndex=n;
@@ -94,23 +94,5 @@ internal sealed class SlabResults:Form
         if(rows.Length>0)list.Items[0].Selected=true;
         footer.Controls.Add(close);footer.Controls.Add(locate);CancelButton=close;
         Controls.Add(list);Controls.Add(title);Controls.Add(footer);
-    }
-}
-
-internal sealed class ColumnLayerChoice:Form
-{
-    readonly ListBox layers=new ListBox();
-    internal string Choice=>(string)layers.SelectedItem;
-    internal ColumnLayerChoice(string[] names)
-    {
-        Text="轮廓重叠，请选择柱图层";Font=new Font("Microsoft YaHei UI",9);
-        StartPosition=FormStartPosition.CenterParent;ClientSize=new Size(380,238);
-        layers.SetBounds(12,12,356,178);layers.HorizontalScrollbar=true;
-        layers.Items.AddRange(names);layers.SelectedIndex=0;
-        var ok=new Button{Text="选择",DialogResult=DialogResult.OK};
-        var cancel=new Button{Text="跳过",DialogResult=DialogResult.Cancel};
-        ok.SetBounds(196,198,80,30);cancel.SetBounds(288,198,80,30);
-        Controls.AddRange(new Control[]{layers,ok,cancel});AcceptButton=ok;CancelButton=cancel;
-        layers.DoubleClick+=(_,__)=>DialogResult=DialogResult.OK;
     }
 }

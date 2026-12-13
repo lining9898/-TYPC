@@ -19,32 +19,6 @@ public sealed partial class BeamSectionCommands
         internal SlabLine(BeamEdge edge,int inside,string layer){Edge=edge;Inside=inside;Layer=layer;}
     }
 
-    private static HashSet<string>? PickColumns(Editor ed,BeamReviewWindow window,List<ColumnOutline> outlines)
-    {
-        var selected=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if(outlines.Count==0){ed.WriteMessage("\n框内没有闭合直边多段线，请检查轮廓和图层可见性。");return null;}
-        while(true)
-        {
-            var pick=ed.GetPoint(new PromptPointOptions(
-                $"\n点柱内或柱边（已选 {selected.Count} 个柱图层，回车确认，Esc 放弃本轮）："){AllowNone=true});
-            if(pick.Status==PromptStatus.None)return selected;
-            if(pick.Status!=PromptStatus.OK)return null;
-            var p=pick.Value.TransformBy(ed.CurrentUserCoordinateSystem);
-            if(!window.Contains(p)){ed.WriteMessage("\n请在原框选范围内点选。");continue;}
-            using var view=ed.GetCurrentView();
-            var names=ColumnOutline.Candidates(outlines,p.X,p.Y,Math.Min(10,view.Height/400));
-            if(names.Length==0){ed.WriteMessage("\n此处没有闭合直边多段线，请重新点选。");continue;}
-            string name=names[0];
-            if(names.Length>1)
-            {
-                using var choice=new ColumnLayerChoice(names);
-                if(Application.ShowModalDialog(choice)!=System.Windows.Forms.DialogResult.OK)continue;
-                name=choice.Choice;
-            }
-            ed.WriteMessage(selected.Add(name)?"\n已选柱图层："+name:"\n已选过该图层："+name);
-        }
-    }
-
     [CommandMethod("DHBLK",CommandFlags.Modal)]
     public void CheckSlab()
     {
@@ -108,24 +82,9 @@ public sealed partial class BeamSectionCommands
                 if(response!=System.Windows.Forms.DialogResult.Retry)return;
                 setup.DialogResult=System.Windows.Forms.DialogResult.None;
                 int role=setup.PickRole;
-                if(role==4)
-                {
-                    var names=PickColumns(ed,window,outlines);
-                    if(names!=null)
-                        foreach(string name in names)
-                        {
-                            int index=Array.FindIndex(groups,g=>g.Key==name);
-                            if(index<0)continue;
-                            if(setup.Role(index)>0&&setup.Role(index)!=4&&
-                                System.Windows.Forms.MessageBox.Show($"图层 {name} 已用于{SlabSetup.Roles[setup.Role(index)]}，改为柱图层？",
-                                "柱图层",System.Windows.Forms.MessageBoxButtons.YesNo)!=System.Windows.Forms.DialogResult.Yes)continue;
-                            setup.Assign(index,4);
-                        }
-                    continue;
-                }
                 using var preview=new BeamLayerPreview(db,ed);
                 var selected=BeamReviewSelection.PickLayers(ed,db,preview,BeamReviewRole.Edge,
-                    allowEmpty:true,edgeDescription:SlabSetup.Roles[role]+"边线");
+                    allowEmpty:true,edgeDescription:role==4?"柱轮廓线（请点边线）":SlabSetup.Roles[role]+"边线");
                 if(selected==null)continue;
                 using var read=db.TransactionManager.StartOpenCloseTransaction();
                 var skipped=new List<string>();
@@ -134,8 +93,15 @@ public sealed partial class BeamSectionCommands
                     string name=((LayerTableRecord)read.GetObject(id,OpenMode.ForRead)).Name;
                     int index=Array.FindIndex(groups,g=>g.Key==name);
                     if(index<0)skipped.Add(name+"（框内无可用线段）");
+                    else if(role==4&&!outlines.Any(c=>c.Layer==name))
+                        skipped.Add(name+"（框内没有闭合直边多段线）");
                     else if(setup.Role(index)>0&&setup.Role(index)!=role)
-                        skipped.Add(name+"（已有其他用途）");
+                    {
+                        if(role!=4)skipped.Add(name+"（已有其他用途）");
+                        else if(System.Windows.Forms.MessageBox.Show($"图层 {name} 已用于{SlabSetup.Roles[setup.Role(index)]}，改为柱图层？",
+                            "柱图层",System.Windows.Forms.MessageBoxButtons.YesNo)==System.Windows.Forms.DialogResult.Yes)
+                            setup.Assign(index,role);
+                    }
                     else setup.Assign(index,role);
                 }
                 if(skipped.Count>0)System.Windows.Forms.MessageBox.Show(
