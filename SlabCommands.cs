@@ -150,8 +150,7 @@ public sealed partial class BeamSectionCommands
                 var delta=new Vector3d(radius,radius,0);
                 FocusWidthIssue(ed,new WidthIssueLocation(ObjectId.Null,center,new Extents3d(center-delta,center+delta)));
                 ed.UpdateScreen();
-                var next=ed.GetString($"\n伸入 {hit.Depth:0.######} mm，超出 {hit.Depth-setup.Limit:0.######} mm。回车返回列表，Esc 结束：");
-                if(next.Status==PromptStatus.Cancel)break;
+                ed.GetString($"\n伸入 {hit.Depth:0.######} mm，超出 {hit.Depth-setup.Limit:0.######} mm。按 Esc 或回车返回检查结果列表：");
                 result.DialogResult=System.Windows.Forms.DialogResult.None;
             }
         }

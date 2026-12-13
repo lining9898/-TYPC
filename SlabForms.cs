@@ -74,7 +74,17 @@ internal sealed class SlabSetup:Form
 internal sealed class SlabResults:Form
 {
     readonly ListView list=new ListView();
-    internal int Selected=>list.SelectedIndices[0];
+    internal int Selected{get;private set;}=-1;
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if(!Visible||Selected<0)return;
+        var row=list.Items[Selected];
+        row.Selected=true;
+        row.Focused=true;
+        row.EnsureVisible();
+        list.Focus();
+    }
     internal SlabResults(string summary,string[][] rows)
     {
         Text="TYPC  ·  叠合板轮廓检查结果";Font=new Font("Microsoft YaHei UI",9);
@@ -89,9 +99,14 @@ internal sealed class SlabResults:Form
         var footer=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=46,FlowDirection=FlowDirection.RightToLeft,Padding=new Padding(5)};
         var close=new Button{Text="关闭",DialogResult=DialogResult.Cancel,Size=new Size(86,29)};
         var locate=new Button{Text="定位选中边",Enabled=rows.Length>0,Size=new Size(120,29)};
-        void Locate(){if(list.SelectedIndices.Count!=0)DialogResult=DialogResult.OK;}
+        void Locate()
+        {
+            if(list.SelectedIndices.Count==0)return;
+            Selected=list.SelectedIndices[0];
+            DialogResult=DialogResult.OK;
+        }
         locate.Click+=(_,__)=>Locate();list.DoubleClick+=(_,__)=>Locate();
-        if(rows.Length>0)list.Items[0].Selected=true;
+        if(rows.Length>0)Selected=0;
         footer.Controls.Add(close);footer.Controls.Add(locate);CancelButton=close;
         Controls.Add(list);Controls.Add(title);Controls.Add(footer);
     }
