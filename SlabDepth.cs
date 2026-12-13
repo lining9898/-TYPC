@@ -14,8 +14,18 @@ internal sealed class SlabDepth
     internal readonly double Depth,X,Y;
     internal readonly bool AtEnd;
     internal readonly bool Crossing;
-    internal SlabDepth(double depth,double x,double y,bool atEnd=false,bool crossing=false)
-    {Depth=depth;X=x;Y=y;AtEnd=atEnd;Crossing=crossing;}
+    // Keep the measured interval in world coordinates, including the sign of
+    // the support offset. A result row must not re-pick a nearby support.
+    internal readonly BeamEdge Segment;
+    internal readonly double FaceX,FaceY;
+    internal SlabDepth(BeamEdge edge,double mid,double length,double signedDepth,bool atEnd=false,bool crossing=false)
+    {
+        Depth=Math.Abs(signedDepth);X=edge.X+mid*edge.U;Y=edge.Y+mid*edge.V;
+        AtEnd=atEnd;Crossing=crossing;
+        Segment=new BeamEdge(X-length/2*edge.U,Y-length/2*edge.V,
+            X+length/2*edge.U,Y+length/2*edge.V);
+        FaceX=X-edge.V*signedDepth;FaceY=Y+edge.U*signedDepth;
+    }
 
     // Work in the contour edge's tangent/normal frame. Never pair faces
     // that do not cover the same portion of the edge.
@@ -55,7 +65,7 @@ internal sealed class SlabDepth
                     double flush=inside>0&&!negativeFace?offsets[right+1]:
                         inside<0&&!positiveFace?-offsets[right-1]:0;
                     if(worst==null||flush>worst.Depth)
-                        worst=new SlabDepth(flush,edge.X+edge.U*t,edge.Y+edge.V*t);
+                        worst=new SlabDepth(edge,t,cuts[i]-cuts[i-1],inside<0?-flush:flush);
                 }
                 continue;
             }
@@ -67,7 +77,7 @@ internal sealed class SlabDepth
                right+1<offsets.Count&&offsets[right+1]-offsets[right]<width-eps)continue;
             double depth=inside>0?positive:inside<0?left:Math.Min(left,positive);
             if(worst==null||depth>worst.Depth)
-                worst=new SlabDepth(depth,edge.X+edge.U*t,edge.Y+edge.V*t);
+                worst=new SlabDepth(edge,t,cuts[i]-cuts[i-1],inside<0||inside==0&&left<=positive?-depth:depth);
         }
         return worst;
     }
@@ -114,7 +124,7 @@ internal sealed class ColumnOutline
         else return hit;
         // A long run along a column face is a side overlap, not a short end intrusion.
         if(length<=eps||length>=hit.Depth)return hit;
-        return new SlabDepth(length,edge.X+mid*edge.U,edge.Y+mid*edge.V,true);
+        return new SlabDepth(edge,mid,length,length,atEnd:true);
     }
 }
 
@@ -154,7 +164,7 @@ internal static class SlabCrossings
     private static SlabDepth Hit(BeamEdge edge,double first,double last)
     {
         double mid=(first+last)/2;
-        return new SlabDepth(last-first,edge.X+mid*edge.U,edge.Y+mid*edge.V,crossing:true);
+        return new SlabDepth(edge,mid,last-first,last-first,crossing:true);
     }
 
     internal static IEnumerable<SlabDepth> Beams(BeamEdge edge,BeamEdge[] faces,double maximum)

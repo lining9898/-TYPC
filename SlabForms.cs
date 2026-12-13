@@ -98,7 +98,7 @@ internal sealed class SlabResults:Form
         foreach(var row in rows)list.Items.Add(new ListViewItem(row));
         var footer=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=46,FlowDirection=FlowDirection.RightToLeft,Padding=new Padding(5)};
         var close=new Button{Text="关闭",DialogResult=DialogResult.Cancel,Size=new Size(86,29)};
-        var locate=new Button{Text="定位选中边",Enabled=rows.Length>0,Size=new Size(120,29)};
+        var locate=new Button{Text="定位并高亮",Enabled=rows.Length>0,Size=new Size(120,29)};
         void Locate()
         {
             if(list.SelectedIndices.Count==0)return;

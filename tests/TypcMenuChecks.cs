@@ -35,6 +35,7 @@ internal static class TypcMenuChecks
             var endEdge=new BeamEdge(-1000,offset,10,offset);
             Test(SlabDepth.Measure(endEdge,-1,corner.Edges,1500)!.Depth==offset,"reproduce side measurement "+offset);
             var endHit=corner.Measure(endEdge,-1,1500)!;
+            Test(endHit.Segment.X==0&&endHit.Segment.Y==offset&&endHit.Segment.Length==10,"highlight only the end inside column");
             Test(endHit.AtEnd&&endHit.Depth==10&&endHit.X==5&&!endHit.Exceeds(11),"short end "+offset);
             Test(corner.Measure(new BeamEdge(10,offset,-1000,offset),1,1500)!.Depth==10,"reversed end");
             Test(corner.Measure(new BeamEdge(offset,10,offset,-1000),-1,1500)!.Depth==10,"vertical end");
@@ -50,6 +51,9 @@ internal static class TypcMenuChecks
         Test(!SlabCrossings.Continues(new BeamEdge(0,0,100,0),new BeamEdge(100,0,0,0)),"keep reversal");
         Test(!SlabCrossings.Continues(new BeamEdge(0,0,100,0),new BeamEdge(100,0,100,200)),"keep corner");
         var through=SlabCrossings.Column(crossingEdge,corner).Single();
+        Test(through.Segment.X==0&&through.Segment.Y==200&&through.Segment.Length==600,"column crossing highlight");
+        var multiple=SlabCrossings.Beams(crossingEdge,new[]{Upright(0),Upright(200),Upright(400),Upright(600)},1500).ToArray();
+        Test(multiple[0].Segment.X==0&&multiple[1].Segment.X==400&&multiple[1].Segment.Length==200,"separate crossing highlights");
         Test(through.Crossing&&through.Depth==600&&through.X==300&&through.Y==200,"column crossing midpoint");
         Test(!SlabCrossings.Column(new BeamEdge(-50,210,10,210),corner).Any(),"short corner is not through");
         Test(!SlabCrossings.Column(new BeamEdge(-50,0,650,0),corner).Any(),"along boundary");
@@ -77,6 +81,14 @@ internal static class TypcMenuChecks
         Test(!Depth(Face(11),Face(-189))!.Exceeds(12),"custom limit");
         Test(Depth(Face(12))==null&&Depth(Face(10),Face(210))==null,"one face or outside");
         Test(Depth(Face(12,0,500),Face(-188,500,1000))==null,"no shared span");
+        var worst=Depth(Face(5,0,500),Face(20,1000,500),Face(-180))!;
+        Test(worst.Segment.X==500&&worst.Segment.Length==500&&worst.FaceX==750&&worst.FaceY==20,"highlight actual overlap and face");
+        var reversed=SlabDepth.Measure(new BeamEdge(1000,0,0,0),1,new[]{Face(180),Face(-20)},1500)!;
+        Test(reversed.FaceX==500&&reversed.FaceY==-20,"reversed face direction");
+        var far=SlabDepth.Measure(contour,1,new[]{Face(0),Face(200)},1500)!;
+        Test(far.FaceY==200,"far face witness");
+        var slope=SlabDepth.Measure(new BeamEdge(0,0,300,400),0,new[]{new BeamEdge(-12,9,288,409),new BeamEdge(148,-111,448,289)},1500)!;
+        Test(Math.Abs(slope.FaceX-138)<1e-6&&Math.Abs(slope.FaceY-209)<1e-6,"oblique witness point");
         Test(Depth(Face(5,0,500),Face(20,1000,500),Face(-180))!.X==750,"split support worst span");
         Test(Depth(Face(100),Face(-1600))==null,"maximum width");
         Test(Depth(Face(210),Face(410),Face(-210),Face(-410))==null,"gap between supports");

@@ -169,8 +169,8 @@ public sealed partial class BeamSectionCommands
                         if(hit.Crossing)crossings++;
                         hits.Add(hit);
                         string method=hit.Crossing?"贯穿":hit.AtEnd?"端部":line.Inside==0?"近边估算":"板内侧";
-                        var edge=line.Edge;
-                        string basis=$"{support}·{method}，轮廓段 ({edge.X:0.###}, {edge.Y:0.###}) 至 ({edge.X+edge.U*edge.Length:0.###}, {edge.Y+edge.V*edge.Length:0.###})";
+                        var edge=hit.Segment;
+                        string basis=$"{support}·{method}，命中段 ({edge.X:0.###}, {edge.Y:0.###}) 至 ({edge.X+edge.U*edge.Length:0.###}, {edge.Y+edge.V*edge.Length:0.###})";
                         evidence.Add(new ReviewEvidence(line.Source,SlabSetup.Roles[role],hit.Crossing?"跨越支座":"伸入超限",
                             basis,hit.X,hit.Y,hit.Depth,"限值",hit.Crossing?(double?)null:setup.Limit));
                         rows.Add(new[]{hit.Crossing?"跨越支座":"伸入超限",SlabSetup.Roles[role],line.Layer,hit.Depth.ToString("0.######"),
@@ -183,7 +183,7 @@ public sealed partial class BeamSectionCommands
             }
             string summary=$"限值 {setup.Limit} mm    柱轮廓 {columns.Length} 个    已量取 {checkedCount} 条    超限 {hits.Count-crossings} 项    跨越 {crossings} 项    未匹配 {unmatched} 条\r\n"+
                 (checkedCount==0?"未量取到支座，请核对图层、支座宽度和框选范围。":
-                "距离列显示伸入深度或跨越长度，双击结果可定位。未匹配边不参与判断。");
+                "距离列显示伸入深度或跨越长度，双击定位并高亮。未匹配边不参与判断。");
             History(db).Store(new ReviewBatch("叠合板轮廓检查",summary.Split('\r')[0],evidence));
             ed.WriteMessage("\n"+summary);
             using var result=new SlabResults(summary,rows.ToArray());
@@ -193,10 +193,11 @@ public sealed partial class BeamSectionCommands
                 double radius=Math.Max(100,2*hit.Depth);
                 var delta=new Vector3d(radius,radius,0);
                 FocusWidthIssue(ed,new WidthIssueLocation(ObjectId.Null,center,new Extents3d(center-delta,center+delta)));
+                using var highlight=new SlabHighlight(ed,hit);
                 ed.UpdateScreen();
                 string detail=hit.Crossing?$"跨越支座，穿越长度 {hit.Depth:0.######} mm":
                     $"伸入 {hit.Depth:0.######} mm，超出 {hit.Depth-setup.Limit:0.######} mm";
-                ed.GetString($"\n{detail}。按 Esc 或回车返回检查结果列表：");
+                ed.GetString($"\n{detail}。{highlight.Legend}按 Esc 或回车返回检查结果列表：");
                 result.DialogResult=System.Windows.Forms.DialogResult.None;
             }
         }
