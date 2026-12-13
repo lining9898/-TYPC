@@ -92,6 +92,12 @@ internal sealed class SlabResults:Form
 {
     readonly ListView list=new ListView();
     internal int Selected{get;private set;}=-1;
+    internal bool MoveNext()
+    {
+        if(Selected<0||Selected+1>=list.Items.Count)return false;
+        Selected++;
+        return true;
+    }
     protected override void OnVisibleChanged(EventArgs e)
     {
         base.OnVisibleChanged(e);

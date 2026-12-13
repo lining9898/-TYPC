@@ -279,23 +279,29 @@ public sealed partial class BeamSectionCommands
                     continue;
                 }
                 if(action!=System.Windows.Forms.DialogResult.OK)break;
-                var hit=hits[result.Selected];var center=new Point3d(hit.X,hit.Y,0);
-                double radius=Math.Max(100,2*hit.Depth);
-                var delta=new Vector3d(radius,radius,0);
-                var bounds=new Extents3d(center-delta,center+delta);
-                if(contours.TryGetValue(evidence[result.Selected].Source!,out var perimeter))
+                do
                 {
-                    bounds=new Extents3d(center,center);
-                    foreach(var side in perimeter)bounds.AddPoint(new Point3d(side.X,side.Y,0));
-                    center=bounds.MinPoint+(bounds.MaxPoint-bounds.MinPoint)*0.5;
-                }
-                FocusWidthIssue(ed,new WidthIssueLocation(ObjectId.Null,center,bounds));
-                using var highlight=new SlabHighlight(ed,hit,perimeter);
-                ed.UpdateScreen();
-                string detail=hit.ReviewReason.Length>0?$"跨越待核，{hit.ReviewReason}，交点间距 {hit.Depth:0.######} mm":
-                    hit.Crossing?$"跨越支座，穿越长度 {hit.Depth:0.######} mm":
-                    $"伸入 {hit.Depth:0.######} mm，超出 {hit.Depth-setup.Limit:0.######} mm";
-                ed.GetString($"\n{detail}。{highlight.Legend}按 Esc 或回车返回检查结果列表：");
+                    var hit=hits[result.Selected];var center=new Point3d(hit.X,hit.Y,0);
+                    double radius=Math.Max(100,2*hit.Depth);
+                    var delta=new Vector3d(radius,radius,0);
+                    var bounds=new Extents3d(center-delta,center+delta);
+                    if(contours.TryGetValue(evidence[result.Selected].Source!,out var perimeter))
+                    {
+                        bounds=new Extents3d(center,center);
+                        foreach(var side in perimeter)bounds.AddPoint(new Point3d(side.X,side.Y,0));
+                        center=bounds.MinPoint+(bounds.MaxPoint-bounds.MinPoint)*0.5;
+                    }
+                    FocusWidthIssue(ed,new WidthIssueLocation(ObjectId.Null,center,bounds));
+                    using var highlight=new SlabHighlight(ed,hit,perimeter);
+                    ed.UpdateScreen();
+                    string detail=hit.ReviewReason.Length>0?$"跨越待核，{hit.ReviewReason}，交点间距 {hit.Depth:0.######} mm":
+                        hit.Crossing?$"跨越支座，穿越长度 {hit.Depth:0.######} mm":
+                        $"伸入 {hit.Depth:0.######} mm，超出 {hit.Depth-setup.Limit:0.######} mm";
+                    string hint=result.Selected+1<hits.Count?"回车查看下一条，Esc 返回检查结果":"已是最后一条，回车或 Esc 返回检查结果";
+                    var input=ed.GetString($"\n【{result.Selected+1}/{hits.Count}】{detail}。{highlight.Legend}{hint}：");
+                    if(input.Status!=PromptStatus.None&&
+                        (input.Status!=PromptStatus.OK||!string.IsNullOrEmpty(input.StringResult)))break;
+                }while(result.MoveNext());
                 result.DialogResult=System.Windows.Forms.DialogResult.None;
             }
         }
