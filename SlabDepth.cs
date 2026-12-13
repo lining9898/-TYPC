@@ -12,7 +12,8 @@ internal sealed class SlabDepth
         internal Span(double a,double b,double d){start=a;end=b;offset=d;}
     }
     internal readonly double Depth,X,Y;
-    internal SlabDepth(double depth,double x,double y){Depth=depth;X=x;Y=y;}
+    internal readonly bool AtEnd;
+    internal SlabDepth(double depth,double x,double y,bool atEnd=false){Depth=depth;X=x;Y=y;AtEnd=atEnd;}
 
     // Work in the contour edge's tangent/normal frame. Never pair faces
     // that do not cover the same portion of the edge.
@@ -76,4 +77,41 @@ internal sealed class ColumnOutline
     internal readonly string Layer;
     internal readonly BeamEdge[] Edges;
     internal ColumnOutline(string layer,BeamEdge[] edges){Layer=layer;Edges=edges;}
+
+    internal SlabDepth? Measure(BeamEdge edge,int inside,double maxWidth,bool originalStart=true,bool originalEnd=true)
+    {
+        var hit=SlabDepth.Measure(edge,inside,Edges,maxWidth);
+        if(hit==null||hit.Depth<=0)return hit;
+        // Find the connected interval inside this column containing the measured point.
+        // A crossing-window clip must never create a new physical slab endpoint.
+        const double eps=1e-6;
+        double t=(hit.X-edge.X)*edge.U+(hit.Y-edge.Y)*edge.V;
+        double lo=double.NegativeInfinity,hi=double.PositiveInfinity;
+        foreach(var face in Edges)
+        {
+            double x=face.X-edge.X,y=face.Y-edge.Y;
+            double a=edge.U*y-edge.V*x;
+            double b=a+face.Length*(edge.U*face.V-edge.V*face.U);
+            if(Math.Abs(a)<eps)a=0;
+            if(Math.Abs(b)<eps)b=0;
+            if((a>0)==(b>0))continue;
+            double cross=x*edge.U+y*edge.V+face.Length*(edge.U*face.U+edge.V*face.V)*a/(a-b);
+            if(cross<t)lo=Math.Max(lo,cross);
+            else hi=Math.Min(hi,cross);
+        }
+        if(double.IsInfinity(lo)||double.IsInfinity(hi))return hit;
+        double length,mid;
+        if(originalEnd&&lo>eps&&hi>edge.Length+eps)
+        {
+            length=edge.Length-lo;mid=(lo+edge.Length)/2;
+        }
+        else if(originalStart&&lo < -eps&&hi<edge.Length-eps)
+        {
+            length=hi;mid=hi/2;
+        }
+        else return hit;
+        // A long run along a column face is a side overlap, not a short end intrusion.
+        if(length<=eps||length>=hit.Depth)return hit;
+        return new SlabDepth(length,edge.X+mid*edge.U,edge.Y+mid*edge.V,true);
+    }
 }

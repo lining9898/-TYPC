@@ -29,6 +29,21 @@ internal static class TypcMenuChecks
         var rotated=new ColumnOutline("旋转柱",new[]{new BeamEdge(-2,0,0,2),new BeamEdge(0,2,2,0),new BeamEdge(2,0,0,-2),new BeamEdge(0,-2,-2,0)});
         Test(SlabDepth.Measure(new BeamEdge(-2,-0.5,0,1.5),0,rotated.Edges,1500) is {} rotatedHit&&Math.Abs(rotatedHit.Depth-0.5/Math.Sqrt(2))<1e-6,"rotated column depth");
         Test(SlabDepth.Measure(new BeamEdge(900,2015,1600,2015),-1,col.Edges,1500)!.Depth==15,"single column depth");
+        var corner=Column("柱",0,0,600);
+        foreach(int offset in new[]{110,160,210})
+        {
+            var endEdge=new BeamEdge(-1000,offset,10,offset);
+            Test(SlabDepth.Measure(endEdge,-1,corner.Edges,1500)!.Depth==offset,"reproduce side measurement "+offset);
+            var endHit=corner.Measure(endEdge,-1,1500)!;
+            Test(endHit.AtEnd&&endHit.Depth==10&&endHit.X==5&&!endHit.Exceeds(11),"short end "+offset);
+            Test(corner.Measure(new BeamEdge(10,offset,-1000,offset),1,1500)!.Depth==10,"reversed end");
+            Test(corner.Measure(new BeamEdge(offset,10,offset,-1000),-1,1500)!.Depth==10,"vertical end");
+            Test(corner.Measure(endEdge,-1,1500,true,false)!.Depth==offset,"clipped end");
+        }
+        Test(corner.Measure(new BeamEdge(-1000,210,15,210),-1,1500) is {Depth:15,AtEnd:true} real&&real.Exceeds(11),"true end violation");
+        Test(corner.Measure(new BeamEdge(-1000,210,1000,210),-1,1500) is {Depth:210,AtEnd:false},"through column");
+        Test(corner.Measure(new BeamEdge(-1000,12,310,12),-1,1500) is {Depth:12,AtEnd:false},"long side");
+        Test(SlabDepth.Measure(new BeamEdge(-1000,210,10,210),-1,new[]{new BeamEdge(-1000,190,0,190),new BeamEdge(-1000,390,0,390)},1500)!.Depth==20,"independent beam violation");
         var contour=new BeamEdge(0,0,1000,0);
         BeamEdge Face(double y,double start=0,double end=1000)=>new BeamEdge(start,y,end,y);
         SlabDepth? Depth(params BeamEdge[] faces)=>SlabDepth.Measure(contour,0,faces,1500);

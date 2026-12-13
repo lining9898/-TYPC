@@ -16,7 +16,9 @@ public sealed partial class BeamSectionCommands
         internal readonly BeamEdge Edge;
         internal readonly int Inside;
         internal readonly string Layer;
-        internal SlabLine(BeamEdge edge,int inside,string layer){Edge=edge;Inside=inside;Layer=layer;}
+        internal readonly bool OriginalStart,OriginalEnd;
+        internal SlabLine(BeamEdge edge,int inside,string layer,bool start,bool end)
+        {Edge=edge;Inside=inside;Layer=layer;OriginalStart=start;OriginalEnd=end;}
     }
 
     [CommandMethod("DHBLK",CommandFlags.Modal)]
@@ -63,7 +65,7 @@ public sealed partial class BeamSectionCommands
                         if(Math.Abs(bulges[i])>1e-10){if(window.Intersects(p,q))arcs++;continue;}
                         if(outline!=null&&p.DistanceTo(q)>1e-6)outline.Add(new BeamEdge(p.X,p.Y,q.X,q.Y));
                         clipped.Clear();window.AddEdge(p,q,clipped);
-                        if(clipped.Count!=0)lines.Add(new SlabLine(clipped[0],Math.Sign(area),name));
+                        if(clipped.Count!=0)lines.Add(new SlabLine(clipped[0],Math.Sign(area),name,window.Contains(p),window.Contains(q)));
                     }
                     if(outline!=null&&outline.Count>=3&&lines.Count>before)
                         outlines.Add(new ColumnOutline(name,outline.ToArray()));
@@ -122,23 +124,29 @@ public sealed partial class BeamSectionCommands
                 int role=roles[i];if(role!=1&&role!=2)continue;
                 foreach(var line in groups[i])
                 {
-                    var hit=SlabDepth.Measure(line.Edge,line.Inside,supports,setup.WidthLimit);
-                    bool columnHit=false;
+                    var beam=SlabDepth.Measure(line.Edge,line.Inside,supports,setup.WidthLimit);
+                    SlabDepth? pillar=null;
                     foreach(var column in columns)
                     {
-                        var candidate=SlabDepth.Measure(line.Edge,line.Inside,column.Edges,setup.WidthLimit);
-                        if(candidate!=null&&(hit==null||candidate.Depth>hit.Depth)){hit=candidate;columnHit=true;}
+                        var candidate=column.Measure(line.Edge,line.Inside,setup.WidthLimit,line.OriginalStart,line.OriginalEnd);
+                        if(candidate!=null&&(pillar==null||candidate.Depth>pillar.Depth))pillar=candidate;
                     }
-                    if(hit==null){unmatched++;continue;}
+                    if(beam==null&&pillar==null){unmatched++;continue;}
                     checkedCount++;
-                    if(!hit.Exceeds(setup.Limit))continue;
-                    hits.Add(hit);
-                    rows.Add(new[]{SlabSetup.Roles[role],line.Layer,hit.Depth.ToString("0.######"),
-                        (hit.Depth-setup.Limit).ToString("0.######"),(columnHit?"柱·":"")+(line.Inside==0?"近边估算":"板内侧"),
-                        $"{hit.X:0.##}, {hit.Y:0.##}"});
+                    void Report(SlabDepth? hit,string support)
+                    {
+                        if(hit==null||!hit.Exceeds(setup.Limit))return;
+                        hits.Add(hit);
+                        string method=hit.AtEnd?"端部":line.Inside==0?"近边估算":"板内侧";
+                        rows.Add(new[]{SlabSetup.Roles[role],line.Layer,hit.Depth.ToString("0.######"),
+                            (hit.Depth-setup.Limit).ToString("0.######"),support+"·"+method,
+                            $"{hit.X:0.##}, {hit.Y:0.##}"});
+                    }
+                    Report(beam,"梁墙");
+                    Report(pillar,"柱");
                 }
             }
-            string summary=$"限值 {setup.Limit} mm    柱轮廓 {columns.Length} 个    已量取 {checkedCount} 条    超限 {hits.Count} 条    未匹配 {unmatched} 条\r\n"+
+            string summary=$"限值 {setup.Limit} mm    柱轮廓 {columns.Length} 个    已量取 {checkedCount} 条    超限 {hits.Count} 项    未匹配 {unmatched} 条\r\n"+
                 (checkedCount==0?"未量取到支座，请核对图层、支座宽度和框选范围。":
                 "仅列超限边。未匹配边不参与判断，双击结果可定位。");
             ed.WriteMessage("\n"+summary);
