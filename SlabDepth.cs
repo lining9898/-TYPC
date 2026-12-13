@@ -141,7 +141,8 @@ internal static class SlabCrossings
     {
         internal readonly double T;
         internal readonly BeamEdge Face;
-        internal Cut(double t,BeamEdge face){T=t;Face=face;}
+        internal readonly int Sides;
+        internal Cut(double t,BeamEdge face,int sides){T=t;Face=face;Sides=sides;}
     }
 
     private static Cut? Intersect(BeamEdge e,BeamEdge face,bool polygon)
@@ -151,11 +152,12 @@ internal static class SlabCrossings
         double b=a+face.Length*(e.U*face.V-e.V*face.U);
         if(Math.Abs(a)<Eps)a=0;
         if(Math.Abs(b)<Eps)b=0;
-        // Half-open vertex rule for polygons. A free line ending at the
-        // contour alone cannot establish a crossing.
-        if(polygon?(a>0)==(b>0):a*b>=0)return null;
+        // Keep split beam endpoints until both continuations have been checked.
+        if(polygon?(a>0)==(b>0):a*b>0||a==b)return null;
         double t=x*e.U+y*e.V+face.Length*(e.U*face.U+e.V*face.V)*a/(a-b);
-        return new Cut(t,face);
+        if(!polygon&&(t<=Eps||t>=e.Length-Eps))return null;
+        int sides=(a>0||b>0?1:0)|(a<0||b<0?2:0);
+        return new Cut(t,face,sides);
     }
 
     private static bool Parallel(BeamEdge a,BeamEdge b)=>
@@ -183,13 +185,22 @@ internal static class SlabCrossings
             var first=cuts[i];var f=first.Face;
             double sine=Math.Abs(edge.U*f.V-edge.V*f.U);
             if(sine<Eps)continue;
-            var positions=new List<double>{first.T};
+            var positions=new List<double>();
+            double current=first.T;
+            int sides=first.Sides;
             for(int j=i+1;j<cuts.Count;j++)
             {
                 if(used[j]||!Parallel(f,cuts[j].Face))continue;
                 used[j]=true;
-                if(cuts[j].T-positions.Last()>Eps)positions.Add(cuts[j].T);
+                if(cuts[j].T-current>Eps)
+                {
+                    if(sides==3)positions.Add(current);
+                    current=cuts[j].T;
+                    sides=0;
+                }
+                sides|=cuts[j].Sides;
             }
+            if(sides==3)positions.Add(current);
             for(int k=0;k+1<positions.Count;k++)
             {
                 double a=positions[k],b=positions[k+1];

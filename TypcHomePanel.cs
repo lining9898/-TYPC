@@ -185,6 +185,14 @@ internal sealed class TypcHomePanel : UserControl
         return true;
     }
 
+    internal void UpdateLayerPick(int count)
+    {
+        if(!_prompt||IsDisposed)return;
+        _cards.Enabled=true;
+        _status.Text=$"已选 {count} 层　·　回车确认　·　Esc 取消";
+        Update();
+    }
+
     internal void EndOptions()
     {
         if(!_prompt || IsDisposed)return;

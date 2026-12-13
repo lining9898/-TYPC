@@ -52,6 +52,7 @@ public sealed partial class BeamSectionCommands
             if(b.Status!=PromptStatus.OK)return;
             var window=new BeamReviewWindow(a.Value,b.Value,ed.CurrentUserCoordinateSystem);
             var lines=new List<SlabLine>();
+            var previews=new LayerPreviewIndex<ObjectId>();
             var outlines=new List<ColumnOutline>();
             var clipped=new List<BeamEdge>();
             int arcs=0;
@@ -86,6 +87,7 @@ public sealed partial class BeamSectionCommands
                         clipped.Clear();window.AddEdge(p,q,clipped);
                         if(clipped.Count!=0)lines.Add(new SlabLine(clipped[0],Math.Sign(area),source,window.Contains(p),window.Contains(q)));
                     }
+                    if(lines.Count>before)previews.Add(layer,path,entity.ObjectId);
                     if(outline!=null&&outline.Count>=3&&lines.Count>before)
                         outlines.Add(new ColumnOutline(name,outline.ToArray()));
                 });
@@ -105,7 +107,7 @@ public sealed partial class BeamSectionCommands
                 int role=setup.PickRole;
                 using var preview=new BeamLayerPreview(db,ed);
                 var selected=BeamReviewSelection.PickLayers(ed,db,preview,BeamReviewRole.Edge,
-                    allowEmpty:true,edgeDescription:role==4?"柱轮廓线（请点边线）":SlabSetup.Roles[role]+"边线");
+                    allowEmpty:true,previews:previews,edgeDescription:role==4?"柱轮廓线（请点边线）":SlabSetup.Roles[role]+"边线");
                 if(selected==null)continue;
                 using var read=db.TransactionManager.StartOpenCloseTransaction();
                 var skipped=new List<string>();

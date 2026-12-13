@@ -15,8 +15,39 @@ internal static class ToolboxPrompt
     internal static PromptEntityResult Entity(Editor editor,PromptEntityOptions options) =>
         Ask(editor,options,()=>editor.GetEntity(options));
 
-    internal static PromptNestedEntityResult Nested(Editor editor,PromptNestedEntityOptions options) =>
-        Ask(editor,options,()=>editor.GetNestedEntity(options));
+    // Keep a single set of option buttons alive throughout multi-layer picking.
+    internal sealed class LayerSession:IDisposable
+    {
+        readonly Editor editor;
+        readonly UI.TypcHomePanel? panel;
+        bool waiting;
+        internal LayerSession(Editor editor,string description)
+        {
+            this.editor=editor;
+            var home=DrawingNumberPaletteCommands.Home;
+            if(home!=null&&home.ShowOptions("点选"+description.Split('（')[0],new[]{"图层列表(L)"},_=>Submit()))
+                panel=home;
+        }
+        bool Submit()
+        {
+            if(!waiting||editor.Document!=CadApp.DocumentManager.MdiActiveDocument)return false;
+            try
+            {
+                CadApp.MainWindow.Focus();
+                editor.Document.SendStringToExecute("L\n",false,false,true);
+                return true;
+            }
+            catch(Autodesk.AutoCAD.Runtime.Exception){return false;}
+        }
+        internal PromptNestedEntityResult Pick(PromptNestedEntityOptions options,int count)
+        {
+            panel?.UpdateLayerPick(count);
+            waiting=true;
+            try{return editor.GetNestedEntity(options);}
+            finally{waiting=false;}
+        }
+        public void Dispose()=>panel?.EndOptions();
+    }
 
     private static T Ask<T>(Editor editor,PromptOptions options,Func<T> read)
     {
