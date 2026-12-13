@@ -102,7 +102,13 @@ internal sealed class SlabResults:Form
         row.EnsureVisible();
         list.Focus();
     }
-    internal SlabResults(string summary,string[][] rows)
+    private readonly Button generate=new Button{Size=new Size(190,29)};
+    internal void Marked(int count)
+    {
+        generate.Text=$"已生成 {count} 个 · DHBLKCLEAR 清除";
+        generate.Width=250;generate.Enabled=false;
+    }
+    internal SlabResults(string summary,string[][] rows,int markCount=0)
     {
         Text="TYPC  ·  叠合板轮廓检查结果";Font=new Font("Microsoft YaHei UI",9);
         ClientSize=new Size(930,385);StartPosition=FormStartPosition.CenterParent;
@@ -125,6 +131,15 @@ internal sealed class SlabResults:Form
         locate.Click+=(_,__)=>Locate();list.DoubleClick+=(_,__)=>Locate();
         if(rows.Length>0)Selected=0;
         footer.Controls.Add(close);footer.Controls.Add(locate);CancelButton=close;
+        if(markCount>0)
+        {
+            generate.Text=$"生成问题粗轮廓（{markCount} 个）";
+            generate.Click+=(_,__)=>{
+                if(list.SelectedIndices.Count>0)Selected=list.SelectedIndices[0];
+                DialogResult=DialogResult.Yes;
+            };
+            footer.Controls.Add(generate);
+        }
         Controls.Add(list);Controls.Add(title);Controls.Add(footer);
     }
 }

@@ -94,7 +94,7 @@ public sealed partial class BeamSectionCommands
                     else if(!BeamPolylineGeometry.Read(entity,tx,out points,out bulges,out closed))return;
                     var source=DrawingReader.Capture(tx,entity,layer,path);
                     var name=source.Layer;
-                    if(name==ResultLayer)return;
+                    if(name==ResultLayer||string.Equals(name,OutlineLayer,StringComparison.OrdinalIgnoreCase))return;
                     for(int i=0;i<points.Count;i++)points[i]=points[i].TransformBy(matrix);
                     if(!closed&&points.Count>=4&&points[0].DistanceTo(points.Last())<1e-6)closed=true;
                     if(points.Count>=3&&BeamPolylineGeometry.IsStraight(bulges))JoinSlabRuns(points,closed);
@@ -169,6 +169,8 @@ public sealed partial class BeamSectionCommands
             if(missing.Length>0)System.Windows.Forms.MessageBox.Show("以下柱图层没有可检查的闭合直边多段线："+string.Join("、",missing));
             var evidence=new List<ReviewEvidence>();
             var hits=new List<SlabDepth>();
+            var contours=new Dictionary<DrawingSource,BeamEdge[]>();
+            var marks=new Dictionary<string,BeamEdge[]>();
             var rows=new List<string[]>();
             int checkedCount=0,unmatched=0,crossings=0,pending=0,panels=0;
             for(int i=0;i<groups.Length;i++)
@@ -180,6 +182,7 @@ public sealed partial class BeamSectionCommands
                 {
                     if(shape.Any(l=>l.Inside==0||!l.OriginalStart||!l.OriginalEnd))continue;
                     var perimeter=shape.Select(l=>l.Edge).ToArray();
+                    if(perimeter.Length>=3)contours[shape.Key]=perimeter;
                     if(perimeter.Length>=4)panels++;
                     var confirmed=supportLayers.SelectMany(layer=>SlabPanelCheck.Support(perimeter,layer.Key,layer.Value,setup.WidthLimit)
                         .Select(hit=>{hitLayers[hit]=layer.Key;return hit;}));
@@ -226,6 +229,8 @@ public sealed partial class BeamSectionCommands
                         if(uncertain)pending++;
                         else if(hit.Crossing)crossings++;
                         hits.Add(hit);
+                        if(!uncertain&&contours.TryGetValue(line.Source,out var full))
+                            marks[line.Source.HandlePath]=full;
                         string status=uncertain?"跨越待核":hit.Crossing?"跨越支座":"伸入超限";
                         string method=uncertain?hit.ReviewReason:hit.Crossing?"贯穿":hit.AtEnd?"端部":line.Inside==0?"近边估算":"板内侧";
                         var edge=hit.Segment;
@@ -249,16 +254,36 @@ public sealed partial class BeamSectionCommands
                 ed.WriteMessage($"\n梁墙支座图层 {g.Key}：{g.Count()} 段。");
             History(db).Store(new ReviewBatch("叠合板轮廓检查",summary.Split('\r')[0],evidence));
             ed.WriteMessage("\n"+summary);
-            using var result=new SlabResults(summary,rows.ToArray());
+            using var result=new SlabResults(summary,rows.ToArray(),marks.Count);
             while(true)
             {
                 var action=Application.ShowModalDialog(result);
+                if(action==System.Windows.Forms.DialogResult.Yes)
+                {
+                    result.DialogResult=System.Windows.Forms.DialogResult.None;
+                    try
+                    {
+                        int count=WriteSlabOutlines(db,marks);
+                        ed.UpdateScreen();
+                        result.Marked(count);
+                        ed.WriteMessage($"\n已生成或更新 {count} 个问题粗轮廓，图层 {OutlineLayer} 不打印。输入 DHBLKCLEAR 可清除。");
+                    }
+                    catch(System.Exception ex){System.Windows.Forms.MessageBox.Show("生成粗轮廓失败："+ex.Message);}
+                    continue;
+                }
                 if(action!=System.Windows.Forms.DialogResult.OK)break;
                 var hit=hits[result.Selected];var center=new Point3d(hit.X,hit.Y,0);
                 double radius=Math.Max(100,2*hit.Depth);
                 var delta=new Vector3d(radius,radius,0);
-                FocusWidthIssue(ed,new WidthIssueLocation(ObjectId.Null,center,new Extents3d(center-delta,center+delta)));
-                using var highlight=new SlabHighlight(ed,hit);
+                var bounds=new Extents3d(center-delta,center+delta);
+                if(contours.TryGetValue(evidence[result.Selected].Source!,out var perimeter))
+                {
+                    bounds=new Extents3d(center,center);
+                    foreach(var side in perimeter)bounds.AddPoint(new Point3d(side.X,side.Y,0));
+                    center=bounds.MinPoint+(bounds.MaxPoint-bounds.MinPoint)*0.5;
+                }
+                FocusWidthIssue(ed,new WidthIssueLocation(ObjectId.Null,center,bounds));
+                using var highlight=new SlabHighlight(ed,hit,perimeter);
                 ed.UpdateScreen();
                 string detail=hit.ReviewReason.Length>0?$"跨越待核，{hit.ReviewReason}，交点间距 {hit.Depth:0.######} mm":
                     hit.Crossing?$"跨越支座，穿越长度 {hit.Depth:0.######} mm":

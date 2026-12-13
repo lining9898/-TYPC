@@ -15,13 +15,19 @@ internal sealed class SlabHighlight : IDisposable
     private readonly IntegerCollection viewports=new IntegerCollection();
     internal string Legend{get;private set;}="";
 
-    internal SlabHighlight(Editor ed,SlabDepth hit)
+    internal SlabHighlight(Editor ed,SlabDepth hit,BeamEdge[]? perimeter)
     {
         editor=ed;
         try
         {
             using var view=ed.GetCurrentView();
             double unit=Math.Min(view.Width,view.Height)/600;
+            if(perimeter!=null)
+            {
+                foreach(var edge in perimeter)
+                    Stroke(new Point2d(edge.X,edge.Y),new Point2d(edge.X+edge.U*edge.Length,edge.Y+edge.V*edge.Length),unit*6,6);
+                Legend="洋红粗线为完整轮廓。";
+            }
             var s=hit.Segment;
             var start=new Point2d(s.X,s.Y);
             var end=new Point2d(s.X+s.U*s.Length,s.Y+s.V*s.Length);
@@ -35,14 +41,14 @@ internal sealed class SlabHighlight : IDisposable
             {
                 Ring(start,unit*5,unit*2,2);
                 Ring(end,unit*5,unit*2,2);
-                Legend="红线为命中段，黄圈标示中点与两端。";
+                Legend+="红线为命中段，黄圈标示中点与两端。";
             }
             else
             {
                 var face=new Point2d(hit.FaceX,hit.FaceY);
                 Stroke(center,face,unit*2,2);
                 Ring(face,unit*4,unit*2,2);
-                Legend="红线为命中段，黄线为伸入距离。";
+                Legend+="红线为命中段，黄线为伸入距离。";
             }
         }
         catch(System.Exception ex)
