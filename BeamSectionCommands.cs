@@ -36,7 +36,7 @@ public sealed partial class BeamSectionCommands
     // miss entities outside the screen. Walk the current space instead and use
     // the geometric extents, which are independent of the view.
     private static ObjectId[] SelectWindowIds(Database database, BeamReviewWindow window,
-        out WindowSelectionStats stats)
+        out WindowSelectionStats stats, bool slab=false)
     {
         stats = new WindowSelectionStats();
         var ids = new List<ObjectId>();
@@ -48,7 +48,7 @@ public sealed partial class BeamSectionCommands
             string dxf;
             try { dxf = id.ObjectClass?.DxfName ?? string.Empty; }
             catch (Autodesk.AutoCAD.Runtime.Exception) { dxf = string.Empty; }
-            if (!ReadableDxfNames.Contains(dxf))
+            if (slab ? !SlabLayerPolicy.Readable(dxf) : !ReadableDxfNames.Contains(dxf))
             {
                 stats.FilteredByType++;
                 continue;

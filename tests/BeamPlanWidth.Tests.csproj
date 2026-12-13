@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\SlabLayerPolicy.cs" />
     <Compile Include="..\SlabDepth.cs" />
     <Compile Include="..\SlabPanelCheck.cs" />
     <Compile Include="..\BatchPlotPlan.cs" />

@@ -55,8 +55,17 @@ internal sealed class SlabSetup:Form
         grid.Columns[0].FillWeight=205;grid.Columns[1].FillWeight=75;role.FillWeight=120;
         foreach(DataGridViewColumn c in grid.Columns){c.SortMode=DataGridViewColumnSortMode.NotSortable;c.ReadOnly=c!=role;}
         for(int i=0;i<layers.Length;i++)
-            grid.Rows.Add(layers[i],counts[i],Roles[prefs.Num("layer."+layers[i],0,0,4)]);
-        Add(new Label{Text="跨越支座单独提示，不受伸入限值影响。独立线和开放轮廓按较近支座边估算。"},16,368,580,24);
+        {
+            int initial=SlabLayerPolicy.Initial(layers[i],prefs.Num("layer."+layers[i],0,0,4),prefs.Get("ignoreBeam."+layers[i])=="1");
+            grid.Rows.Add(layers[i],counts[i],Roles[initial]);
+            if(initial==3&&SlabLayerPolicy.Beam(layers[i]))
+            {
+                var cell=grid.Rows[i].Cells[0];
+                cell.Style.BackColor=Color.AliceBlue;
+                cell.ToolTipText=layers[i]+"（已识别梁层，可修改用途）";
+            }
+        }
+        Add(new Label{Text="浅蓝色图层名表示识别到主梁或次梁，可改用途。跨越支座单独提示。"},16,368,580,24);
         scan.Checked=prefs.Num("scanOther",1,0,1)==1;
         Add(scan,16,402,360,32);
         var run=new Button{Text="开始检查"};Add(run,382,402,104,32);
@@ -69,7 +78,11 @@ internal sealed class SlabSetup:Form
             {MessageBox.Show(this,"请选择梁墙或柱图层，以及叠合板或后浇带图层。");return;}
             if(WidthLimit<=Limit){MessageBox.Show(this,"支座最大宽度须大于允许伸入深度。");return;}
             prefs.Set("scanOther",ScanOther?1:0);prefs.Set("limit",Limit);prefs.Set("width",WidthLimit);
-            for(int i=0;i<layers.Length;i++)prefs.Set("layer."+layers[i],roles[i]);
+            for(int i=0;i<layers.Length;i++)
+            {
+                prefs.Set("layer."+layers[i],roles[i]);
+                if(SlabLayerPolicy.Beam(layers[i]))prefs.Set("ignoreBeam."+layers[i],roles[i]==0?1:0);
+            }
             DialogResult=DialogResult.OK;
         };
     }
@@ -98,7 +111,7 @@ internal sealed class SlabResults:Form
         list.ShowItemToolTips=true;list.Dock=DockStyle.Fill;list.View=View.Details;list.FullRowSelect=true;list.MultiSelect=false;list.HideSelection=false;
         list.HeaderStyle=ColumnHeaderStyle.Nonclickable;
         foreach(var c in new[]{"问题","类别","轮廓图层","距离 (mm)","超出 (mm)","量取方式","位置 X, Y"})
-            list.Columns.Add(c,c=="轮廓图层"?145:c=="位置 X, Y"?188:c=="量取方式"?170:94);
+            list.Columns.Add(c,c=="轮廓图层"?145:c=="位置 X, Y"?188:c=="量取方式"?230:94);
         foreach(var row in rows)list.Items.Add(new ListViewItem(row){ToolTipText=row[5]});
         var footer=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=46,FlowDirection=FlowDirection.RightToLeft,Padding=new Padding(5)};
         var close=new Button{Text="关闭",DialogResult=DialogResult.Cancel,Size=new Size(86,29)};

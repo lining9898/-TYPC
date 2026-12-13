@@ -56,7 +56,7 @@ public sealed partial class BeamSectionCommands
             var outlines=new List<ColumnOutline>();
             var clipped=new List<BeamEdge>();
             int arcs=0,mlineFailed=0,mlineSegments=0;
-            var ids=SelectWindowIds(db,window,out var stats);
+            var ids=SelectWindowIds(db,window,out var stats,slab:true);
             using(var tx=db.TransactionManager.StartOpenCloseTransaction())
             {
                 var walker=new BeamEntityWalker(tx,(entity,layer,matrix,path)=>{
@@ -160,7 +160,7 @@ public sealed partial class BeamSectionCommands
             var roles=groups.Select((g,i)=>setup.Role(i)).ToArray();
             var supports=groups.Where((g,i)=>roles[i]==3).SelectMany(g=>g).Select(l=>l.Edge).ToArray();
             var supportLayers=groups.Where((g,i)=>roles[i]==3)
-                .Select(g=>g.Select(l=>l.Edge).ToArray()).ToArray();
+                .ToDictionary(g=>g.Key,g=>g.Select(l=>l.Edge).ToArray());
             var otherLayers=groups.Where((g,i)=>setup.ScanOther&&roles[i]==0&&g.Count()>=2)
                 .ToDictionary(g=>g.Key,g=>g.Select(l=>l.Edge).ToArray());
             var columnLayers=new HashSet<string>(groups.Where((g,i)=>roles[i]==4).Select(g=>g.Key));
@@ -175,12 +175,14 @@ public sealed partial class BeamSectionCommands
             {
                 int role=roles[i];if(role!=1&&role!=2)continue;
                 var interior=new Dictionary<BeamEdge,List<SlabDepth>>();
+                var hitLayers=new Dictionary<SlabDepth,string>();
                 foreach(var shape in groups[i].GroupBy(l=>l.Source))
                 {
                     if(shape.Any(l=>l.Inside==0||!l.OriginalStart||!l.OriginalEnd))continue;
                     var perimeter=shape.Select(l=>l.Edge).ToArray();
                     if(perimeter.Length>=4)panels++;
-                    var confirmed=supportLayers.SelectMany(layer=>SlabPanelCheck.Find(perimeter,layer,setup.WidthLimit));
+                    var confirmed=supportLayers.SelectMany(layer=>SlabPanelCheck.Support(perimeter,layer.Key,layer.Value,setup.WidthLimit)
+                        .Select(hit=>{hitLayers[hit]=layer.Key;return hit;}));
                     foreach(var check in confirmed.Concat(SlabPanelCheck.Candidates(perimeter,otherLayers,setup.WidthLimit)))
                     {
                         if(!interior.TryGetValue(check.Contour,out var found))
@@ -228,6 +230,7 @@ public sealed partial class BeamSectionCommands
                         string method=uncertain?hit.ReviewReason:hit.Crossing?"贯穿":hit.AtEnd?"端部":line.Inside==0?"近边估算":"板内侧";
                         var edge=hit.Segment;
                         string label=support=="整板"&&uncertain?method:support+"·"+method;
+                        if(hitLayers.TryGetValue(hit,out var supportLayer))label+=" · "+SlabLayerPolicy.Leaf(supportLayer);
                         string basis=$"{label}，命中段 ({edge.X:0.###}, {edge.Y:0.###}) 至 ({edge.X+edge.U*edge.Length:0.###}, {edge.Y+edge.V*edge.Length:0.###})";
                         evidence.Add(new ReviewEvidence(line.Source,SlabSetup.Roles[role],status,
                             basis,hit.X,hit.Y,hit.Depth,"限值",hit.Crossing?(double?)null:setup.Limit));
@@ -240,7 +243,7 @@ public sealed partial class BeamSectionCommands
                 }
             }
             string summary=$"限值 {setup.Limit} mm    柱轮廓 {columns.Length} 个    已量取 {checkedCount} 条    超限 {hits.Count-crossings-pending} 项    跨越 {crossings} 项    待核 {pending} 项    未匹配 {unmatched} 条\r\n"+
-                $"完整闭合轮廓 {panels} 个    梁墙支座 {supportLayers.Length} 层 / {supports.Length} 段    "+
+                $"完整闭合轮廓 {panels} 个    梁墙支座 {supportLayers.Count} 层 / {supports.Length} 段    "+
                 (hits.Count==0&&unmatched>0?$"有 {unmatched} 条未匹配，请核对梁层及线型。":panels==0?"未读取到完整板轮廓，仅逐边检查。":checkedCount==0?"未量取到支座，请核对图层和范围。":"双击结果定位并高亮。");
             foreach(var g in groups.Where((g,i)=>roles[i]==3))
                 ed.WriteMessage($"\n梁墙支座图层 {g.Key}：{g.Count()} 段。");

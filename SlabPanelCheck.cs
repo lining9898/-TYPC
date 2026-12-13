@@ -31,6 +31,14 @@ internal static class SlabPanelCheck
         return along>Eps&&along<side.Length-Eps;
     }
 
+    // A known beam wider than the configured pairing limit is evidence for
+    // review only. Keep the original width restriction for confirmed results.
+    internal static IEnumerable<SlabDepth> Support(BeamEdge[] perimeter,string layer,BeamEdge[] faces,double maximum)
+    {
+        double search=SlabLayerPolicy.Beam(layer)?Math.Max(1500,maximum):maximum;
+        foreach(var hit in Find(perimeter,faces,maximum,search))yield return hit;
+    }
+
     // Unassigned layers provide hints only. Never pair lines across layers.
     internal static IEnumerable<SlabDepth> Candidates(BeamEdge[] perimeter,
         Dictionary<string,BeamEdge[]> layers,double maximum)
@@ -45,7 +53,7 @@ internal static class SlabPanelCheck
         }
     }
 
-    internal static IEnumerable<SlabDepth> Find(BeamEdge[] perimeter,BeamEdge[] faces,double maximum)
+    internal static IEnumerable<SlabDepth> Find(BeamEdge[] perimeter,BeamEdge[] faces,double maximum,double? reviewWidth=null)
     {
         if(perimeter.Length<4||faces.Length<2)yield break;
         double x1=perimeter.Min(e=>e.X),x2=perimeter.Max(e=>e.X);
@@ -107,7 +115,17 @@ internal static class SlabPanelCheck
                 var l=runs[n];var r=runs[n+1];
                 if(l.B<=r.B||Math.Abs(l.Face.U*r.Face.V-l.Face.V*r.Face.U)>Skew)continue;
                 double width=(r.A-l.A)*Math.Abs(a.U*l.Face.V-a.V*l.Face.U);
-                if(width<0.01||width>maximum+Eps)continue;
+                if(width<0.01||width>(reviewWidth??maximum)+Eps)continue;
+                if(width>maximum+Eps)
+                {
+                    // Do not consume the next face, which may have a valid narrower partner.
+                    if(n+2<runs.Count&&runs[n+2].A-r.A<r.A-l.A)continue;
+                    string note=$"梁宽 {width:0.###} 超过配对上限 {maximum:0.###} mm";
+                    yield return new SlabDepth(a,(r.A+l.A)/2,r.A-l.A,r.A-l.A,crossing:true,reviewReason:note);
+                    yield return new SlabDepth(b,(r.B+l.B)/2,l.B-r.B,l.B-r.B,crossing:true,reviewReason:note);
+                    n++;
+                    continue;
+                }
                 double gap=Math.Max(l.Gap,r.Gap);
                 string reason=gap>Eps?$"整板缺口 {gap:0.###} mm":"";
                 yield return new SlabDepth(a,(r.A+l.A)/2,r.A-l.A,r.A-l.A,crossing:true,reviewReason:reason);

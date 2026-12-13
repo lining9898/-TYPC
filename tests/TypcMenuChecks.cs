@@ -103,6 +103,13 @@ internal static class TypcMenuChecks
         SlabDepth[] Panel(params BeamEdge[] f)=>SlabPanelCheck.Find(rect,f,1500).ToArray();
         var frame=new[]{VerticalFace(1000),VerticalFace(1300),VerticalFace(5400),VerticalFace(5700)};
         var full=Panel(frame);
+        const string secondary="bound$0$S-BEAM-SECD-DASH";
+        Test(SlabLayerPolicy.Initial(secondary,0,false)==3&&SlabLayerPolicy.Initial("X|S-BEAM-DASH",0,false)==3,"nested primary and secondary beam layers");
+        Test(SlabLayerPolicy.Initial(secondary,0,true)==0&&SlabLayerPolicy.Initial(secondary,2,false)==2,"respect edited roles");
+        Test(!SlabLayerPolicy.Beam("S-BEAM-TEXT")&&!SlabLayerPolicy.Beam("C-GRID"),"reject annotation layers");
+        Test(SlabLayerPolicy.Readable("MLINE")&&SlabLayerPolicy.Readable("INSERT")&&SlabLayerPolicy.Readable("LINE"),"slab input filters");
+        Test(SlabPanelCheck.Support(rect,secondary,frame,250).Count(h=>h.ReviewReason.Contains("上限"))==2,"review narrow width setting");
+        Test(SlabPanelCheck.Support(rect,"other",frame,250).Count()==0,"other layer retains limit");
         Test(full.Length==2&&full.All(h=>h.Depth==300&&h.X==1150&&h.ReviewReason==""),"panel across two sides with beam at right boundary");
         var other=new Dictionary<string,BeamEdge[]>{{"次梁",new[]{VerticalFace(1000),VerticalFace(1300)}},
             {"轴线",new[]{VerticalFace(1150)}},{"边梁",new[]{VerticalFace(5400),VerticalFace(5700)}}};
