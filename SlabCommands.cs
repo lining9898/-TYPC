@@ -133,6 +133,8 @@ public sealed partial class BeamSectionCommands
             if(!prefs.Save())ed.WriteMessage("\n未能保存本次设置。");
             var roles=groups.Select((g,i)=>setup.Role(i)).ToArray();
             var supports=groups.Where((g,i)=>roles[i]==3).SelectMany(g=>g).Select(l=>l.Edge).ToArray();
+            var supportLayers=groups.Where((g,i)=>roles[i]==3)
+                .Select(g=>g.Select(l=>l.Edge).ToArray()).ToArray();
             var columnLayers=new HashSet<string>(groups.Where((g,i)=>roles[i]==4).Select(g=>g.Key));
             var columns=outlines.Where(c=>columnLayers.Contains(c.Layer)).ToArray();
             var missing=columnLayers.Except(columns.Select(c=>c.Layer)).ToArray();
@@ -140,16 +142,38 @@ public sealed partial class BeamSectionCommands
             var evidence=new List<ReviewEvidence>();
             var hits=new List<SlabDepth>();
             var rows=new List<string[]>();
-            int checkedCount=0,unmatched=0,crossings=0,pending=0;
+            int checkedCount=0,unmatched=0,crossings=0,pending=0,panels=0;
             for(int i=0;i<groups.Length;i++)
             {
                 int role=roles[i];if(role!=1&&role!=2)continue;
+                var interior=new Dictionary<BeamEdge,List<SlabDepth>>();
+                foreach(var shape in groups[i].GroupBy(l=>l.Source))
+                {
+                    if(shape.Any(l=>l.Inside==0||!l.OriginalStart||!l.OriginalEnd))continue;
+                    var perimeter=shape.Select(l=>l.Edge).ToArray();
+                    if(perimeter.Length>=4)panels++;
+                    foreach(var layer in supportLayers)
+                    foreach(var check in SlabPanelCheck.Find(perimeter,layer,setup.WidthLimit))
+                    {
+                        if(!interior.TryGetValue(check.Contour,out var found))
+                            interior.Add(check.Contour,found=new List<SlabDepth>());
+                        if(!found.Any(x=>Math.Abs(x.X-check.X)<0.01&&Math.Abs(x.Y-check.Y)<0.01&&Math.Abs(x.Depth-check.Depth)<0.01))
+                            found.Add(check);
+                    }
+                }
                 foreach(var line in groups[i])
                 {
                     var beam=SlabDepth.Measure(line.Edge,line.Inside,supports,setup.WidthLimit);
                     int before=crossings+pending;
+                    interior.TryGetValue(line.Edge,out var panelHits);
+                    if(panelHits!=null)
+                        foreach(var h in panelHits)Report(h,"整板");
                     foreach(var cross in SlabCrossings.Beams(line.Edge,supports,setup.WidthLimit,true))
+                    {
+                        if(panelHits!=null&&panelHits.Any(h=>Math.Abs(cross.X-h.X)<0.01&&
+                            Math.Abs(cross.Y-h.Y)<0.01&&Math.Abs(cross.Depth-h.Depth)<0.01))continue;
                         Report(cross,"梁墙");
+                    }
                     SlabDepth? pillar=null;
                     foreach(var column in columns)
                     {
@@ -175,11 +199,12 @@ public sealed partial class BeamSectionCommands
                         string status=uncertain?"跨越待核":hit.Crossing?"跨越支座":"伸入超限";
                         string method=uncertain?hit.ReviewReason:hit.Crossing?"贯穿":hit.AtEnd?"端部":line.Inside==0?"近边估算":"板内侧";
                         var edge=hit.Segment;
-                        string basis=$"{support}·{method}，命中段 ({edge.X:0.###}, {edge.Y:0.###}) 至 ({edge.X+edge.U*edge.Length:0.###}, {edge.Y+edge.V*edge.Length:0.###})";
+                        string label=support=="整板"&&uncertain?method:support+"·"+method;
+                        string basis=$"{label}，命中段 ({edge.X:0.###}, {edge.Y:0.###}) 至 ({edge.X+edge.U*edge.Length:0.###}, {edge.Y+edge.V*edge.Length:0.###})";
                         evidence.Add(new ReviewEvidence(line.Source,SlabSetup.Roles[role],status,
                             basis,hit.X,hit.Y,hit.Depth,"限值",hit.Crossing?(double?)null:setup.Limit));
                         rows.Add(new[]{status,SlabSetup.Roles[role],line.Layer,hit.Depth.ToString("0.######"),
-                            hit.Crossing?"—":(hit.Depth-setup.Limit).ToString("0.######"),support+"·"+method,
+                            hit.Crossing?"—":(hit.Depth-setup.Limit).ToString("0.######"),label,
                             $"{hit.X:0.##}, {hit.Y:0.##}"});
                     }
                     Report(beam,"梁墙");
@@ -187,8 +212,10 @@ public sealed partial class BeamSectionCommands
                 }
             }
             string summary=$"限值 {setup.Limit} mm    柱轮廓 {columns.Length} 个    已量取 {checkedCount} 条    超限 {hits.Count-crossings-pending} 项    跨越 {crossings} 项    待核 {pending} 项    未匹配 {unmatched} 条\r\n"+
-                (checkedCount==0?"未量取到支座，请核对图层、支座宽度和框选范围。":
-                "双击定位并高亮。漏检时用「点查板边」查看梁墙交点及图层。");
+                $"完整闭合轮廓 {panels} 个    梁墙支座 {supportLayers.Length} 层 / {supports.Length} 段    "+
+                (panels==0?"未读取到完整板轮廓，仅逐边检查。":checkedCount==0?"未量取到支座，请核对图层和范围。":"双击结果定位并高亮。");
+            foreach(var g in groups.Where((g,i)=>roles[i]==3))
+                ed.WriteMessage($"\n梁墙支座图层 {g.Key}：{g.Count()} 段。");
             History(db).Store(new ReviewBatch("叠合板轮廓检查",summary.Split('\r')[0],evidence));
             ed.WriteMessage("\n"+summary);
             using var result=new SlabResults(summary,rows.ToArray());

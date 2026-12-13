@@ -97,6 +97,27 @@ internal static class TypcMenuChecks
         var inspected=SlabCrossings.Beams(crossingEdge,new[]{Upright(-200),Upright(-100),Upright(0),Upright(200),Upright(800)},1500,true,cuts).ToArray();
         Test(cuts.Count==4&&inspected.Length==1&&inspected[0].X==100,"probe includes endpoints but excludes extensions");
         Test(Inspect(Upright(500)).Length==0,"one point insufficient");
+        var rect=new[]{new BeamEdge(0,0,5400,0),new BeamEdge(5400,0,5400,1800),
+            new BeamEdge(5400,1800,0,1800),new BeamEdge(0,1800,0,0)};
+        BeamEdge VerticalFace(double x,double lo=-500,double hi=2400)=>new BeamEdge(x,lo,x,hi);
+        SlabDepth[] Panel(params BeamEdge[] f)=>SlabPanelCheck.Find(rect,f,1500).ToArray();
+        var frame=new[]{VerticalFace(1000),VerticalFace(1300),VerticalFace(5400),VerticalFace(5700)};
+        var full=Panel(frame);
+        Test(full.Length==2&&full.All(h=>h.Depth==300&&h.X==1150&&h.ReviewReason==""),"panel across two sides with beam at right boundary");
+        Test(Panel(VerticalFace(1000)).Length==0,"single axis");
+        Test(Panel(VerticalFace(5400),VerticalFace(5700)).Length==0,"adjacent beam only");
+        Test(Panel(VerticalFace(1000,2,1798),VerticalFace(1300,2,1798)).Count(h=>h.ReviewReason.Contains("2 mm"))==2,"panel near end warning");
+        Test(Panel(VerticalFace(1000,0,1800),VerticalFace(1300,0,1800)).Length==2,"beam ends flush");
+        Test(Panel(VerticalFace(1000,0,500),VerticalFace(1300,0,500)).Length==0,"partial beam");
+        Test(Panel(VerticalFace(1000,0,900),VerticalFace(1000,900,1800),VerticalFace(1300)).Count(h=>h.ReviewReason=="")==2,"split interior");
+        Test(Panel(VerticalFace(1000,0,900),VerticalFace(1000,915,1800),VerticalFace(1300)).Count(h=>h.ReviewReason!="")==2,"internal interruption");
+        Test(Panel(VerticalFace(1000,0,900),VerticalFace(1000,921,1800),VerticalFace(1300)).Length==0,"large interruption");
+        Test(Panel(VerticalFace(1000),VerticalFace(1000),VerticalFace(1300)).Length==2,"duplicate linework");
+        Test(Panel(VerticalFace(1000),VerticalFace(3000)).Length==0,"excessive separation");
+        BeamEdge RotatePanelEdge(BeamEdge e){
+            double u=e.X+e.U*e.Length,v=e.Y+e.V*e.Length;
+            return new BeamEdge(0.6*e.X-0.8*e.Y,0.8*e.X+0.6*e.Y,0.6*u-0.8*v,0.8*u+0.6*v);}
+        Test(SlabPanelCheck.Find(rect.Select(RotatePanelEdge).ToArray(),frame.Select(RotatePanelEdge).ToArray(),1500).Count()==2,"rotated panel");
         var contour=new BeamEdge(0,0,1000,0);
         BeamEdge Face(double y,double start=0,double end=1000)=>new BeamEdge(start,y,end,y);
         SlabDepth? Depth(params BeamEdge[] faces)=>SlabDepth.Measure(contour,0,faces,1500);

@@ -17,10 +17,11 @@ internal sealed class SlabDepth
     internal readonly string ReviewReason;
     // Keep the measured interval in world coordinates, including the sign of
     // the support offset. A result row must not re-pick a nearby support.
-    internal readonly BeamEdge Segment;
+    internal readonly BeamEdge Segment,Contour;
     internal readonly double FaceX,FaceY;
     internal SlabDepth(BeamEdge edge,double mid,double length,double signedDepth,bool atEnd=false,bool crossing=false,string reviewReason="")
     {
+        Contour=edge;
         Depth=Math.Abs(signedDepth);X=edge.X+mid*edge.U;Y=edge.Y+mid*edge.V;
         AtEnd=atEnd;Crossing=crossing;ReviewReason=reviewReason;
         Segment=new BeamEdge(X-length/2*edge.U,Y-length/2*edge.V,
