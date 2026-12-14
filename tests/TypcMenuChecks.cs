@@ -247,6 +247,17 @@ internal static class TypcMenuChecks
         var settings=new PlotMemory(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
         settings.StoreRegions(regular,new[]{PlotMemory.Box(regular,780,20,800,40)});
         var enlarged=new PrintSheet("A1",0,0,84100,59400);
+        Test(enlarged.Paper=="A1"&&enlarged.NeedsChoice,"A1 exact with alternate A3");
+        var reduced=enlarged.Candidates.Single(f=>f.Label=="A3");
+        enlarged.ChooseFormat(reduced,settings);
+        Test(enlarged.FrameScale=="1:200"&&!enlarged.NeedsChoice,"manual A3 output");
+        var portrait=new PrintSheet("other",0,0,59400,84100);
+        portrait.RestoreFormat(settings);PrintSheet.DetectFormats(new[]{portrait});
+        Test(portrait.SameSize(enlarged)&&portrait.Paper=="A3"&&portrait.NeedsChoice,"suggest saved size across rotations");
+        portrait.TitlePaper="A1";PrintSheet.DetectFormats(new[]{portrait});
+        Test(portrait.Paper=="A1"&&!portrait.NeedsChoice,"title overrides memory");
+        enlarged.ChooseFormat(null,settings);PrintSheet.DetectFormats(new[]{enlarged});
+        Test(enlarged.Paper=="A1"&&enlarged.NeedsChoice,"restore automatic");
         var saved=settings.Region(enlarged,0,out _);
         Test(saved!=null&&saved(enlarged,new TitleLabel(79100,3000,"当前","0","",0)),"remember geometry across scale");
         Test(settings.Region(extended,0,out _)==null,"different frames never reuse regions");

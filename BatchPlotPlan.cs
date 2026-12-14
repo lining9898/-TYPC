@@ -23,11 +23,27 @@ internal sealed class PrintSheet
     internal readonly SheetFormat[] Candidates;
     private SheetFormat? automatic,manual;
     internal SheetFormat? Format {get=>manual??automatic;set=>manual=value;}
+    private SheetFormat? remembered;
+    private string SizeKey=>string.Format(System.Globalization.CultureInfo.InvariantCulture,
+        "format.{0:0.00}x{1:0.00}",Math.Min(Width,Height),Math.Max(Width,Height));
+    internal void RestoreFormat(PlotMemory memory)
+    {
+        string label=memory.Get(SizeKey);
+        remembered=Candidates.FirstOrDefault(f=>f.Label==label);
+    }
+    internal bool SameSize(PrintSheet other)=>SizeKey==other.SizeKey;
+    internal void ChooseFormat(SheetFormat? format,PlotMemory memory)
+    {
+        if(format!=null&&!Candidates.Contains(format))return;
+        manual=format;
+        remembered=format;
+        memory.Set(SizeKey,format?.Label??"");
+    }
     internal bool Inferred {get;private set;}
     internal bool NeedsChoice=>Candidates.Length>1 && manual==null && Inferred;
     internal string EffectiveScale=>string.IsNullOrWhiteSpace(DrawingScale)?FrameScale:DrawingScale;
     internal string FrameScale=>Format==null?"":"1:"+Denominator(Format);
-    private int Denominator(SheetFormat f)=>SheetFormat.NearestScale(Width,Height,f);
+    internal int Denominator(SheetFormat f)=>SheetFormat.NearestScale(Width,Height,f);
 
     internal string OutputScale(string medium)
     {
@@ -50,7 +66,7 @@ internal sealed class PrintSheet
         }
         var counts=rows.Where(s=>s.Format!=null).GroupBy(s=>s.Denominator(s.Format!)).ToDictionary(g=>g.Key,g=>g.Count());
         foreach(var s in rows.Where(s=>s.NeedsChoice))
-            s.automatic=s.Candidates.OrderByDescending(f=>counts.TryGetValue(s.Denominator(f),out int n)?n:0)
+            s.automatic=s.remembered??s.Candidates.OrderBy(f=>SheetFormat.Error(s.Width,s.Height,f)).ThenByDescending(f=>counts.TryGetValue(s.Denominator(f),out int n)?n:0)
                 .ThenBy(f=>Math.Abs(Math.Log(s.Denominator(f)/100.0))).First();
     }
     internal string Paper=>Format?.Label??"";
@@ -64,7 +80,7 @@ internal sealed class PrintSheet
     internal PrintSheet(string name,double left,double bottom,double right,double top)
     {
         Name=name; Left=left; Bottom=bottom; Right=right; Top=top;
-        Candidates=SheetFormat.Matches(Width,Height);
+        Candidates=SheetFormat.Matches(Width,Height,true);
         automatic=Candidates.Length==1?Candidates[0]:null;
         if(Candidates.Length>1)DetectFormats(new[]{this});
     }
@@ -186,7 +202,13 @@ internal sealed class SheetFormat
         var choices=Matches(width,height);
         return choices.Length==1?choices[0]:null;
     }
-    internal static SheetFormat[] Matches(double width,double height)
+    internal static double Error(double width,double height,SheetFormat f)
+    {
+        int scale=NearestScale(width,height,f);
+        double x=Math.Min(width,height)/scale-f.Short,y=Math.Max(width,height)/scale-f.Long;
+        return Math.Round(x*x+y*y,8);
+    }
+    internal static SheetFormat[] Matches(double width,double height,bool includeAlternatives=false)
     {
         double a=Math.Min(width,height),b=Math.Max(width,height);
         var best=new List<SheetFormat>();
@@ -199,6 +221,7 @@ internal sealed class SheetFormat
             {
                 double dx=Math.Abs(x-f.Short),dy=Math.Abs(y-f.Long);
                 if(dx>2||dy>2)continue;
+                if(includeAlternatives){best.Add(f);continue;}
                 double score=dx*dx+dy*dy;
                 if(score<error-1e-8){best.Clear();error=score;}
                 if(Math.Abs(score-error)<1e-8)best.Add(f);

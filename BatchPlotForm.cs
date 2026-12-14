@@ -65,6 +65,7 @@ internal sealed class BatchPlotForm : Form
         memory=preferences??new PlotMemory();
         defaultPrefix=name;
         memory.ReadRules(Rules);
+        foreach(var sheet in sheets)sheet.RestoreFormat(memory);
         source=sheets;getMedia=papers;printOrder=PrintSheet.Sort(source,0);
         Text=ModernToolPanel.TitleText+"   |   批量打印";
         ClientSize=new Size(788,598);FormBorderStyle=FormBorderStyle.FixedDialog;
@@ -111,6 +112,30 @@ internal sealed class BatchPlotForm : Form
             if(filling || !Visible || !(e.Item.Tag is PrintSheet row))return;
             row.Selected=e.Item.Checked;
             BeginInvoke((Action)(()=>{if(!IsDisposed)UpdateCount();}));
+        };
+        var formats=new ContextMenuStrip();
+        list.Disposed+=(_,__)=>formats.Dispose();
+        list.MouseClick+=(_,e)=>{
+            if(e.Button!=MouseButtons.Left)return;
+            var hit=list.HitTest(e.Location);
+            if(hit.Item==null||hit.SubItem!=hit.Item.SubItems[4])return;
+            var page=(PrintSheet)hit.Item.Tag;
+            if(page.Candidates.Length<2)return;
+            while(formats.Items.Count>0)formats.Items[0].Dispose();
+            var batch=new ToolStripMenuItem($"应用到已勾选的同尺寸图框（{Pages.Count(page.SameSize)} 张）");
+            foreach(var candidate in page.Candidates)
+            {
+                string text=$"{candidate.Label}    {candidate.Long} × {candidate.Short} mm    1:{page.Denominator(candidate)}";
+                var one=new ToolStripMenuItem(text){Checked=page.Format==candidate&&!page.NeedsChoice};
+                one.Click+=(_,__)=>ApplyFormat(page,candidate,false);
+                formats.Items.Add(one);
+                batch.DropDownItems.Add(text,null,(_,__)=>ApplyFormat(page,candidate,true));
+            }
+            formats.Items.Add(new ToolStripSeparator());
+            batch.Enabled=page.Selected&&Pages.Count(page.SameSize)>1;
+            formats.Items.Add(batch);
+            formats.Items.Add("恢复自动识别并清除此尺寸记忆",null,(_,__)=>ApplyFormat(page,null,false));
+            formats.Show(list,e.Location);
         };
         list.MouseDoubleClick+=(_,e)=>{
             var hit=list.HitTest(e.Location);
@@ -161,7 +186,7 @@ internal sealed class BatchPlotForm : Form
             if(Pages.Length==0){MessageBox.Show(this,"请先勾选需要处理的图框。");return;}
             DialogResult=DialogResult.Ignore;
         });
-        Put(new Label{Text="右键设置图名图号。* 为推定图幅，双击可改。红色文件名表示重名。",ForeColor=TypcBlue.Muted},145,508,620,26);
+        Put(new Label{Text="黄色 * 图幅待确认，单击图幅可修改或批量应用。红色文件名表示重名。",ForeColor=TypcBlue.Muted},145,508,620,26);
         Put(index,20,544,320,31);
         Btn("生成目录",316,544,101,()=>{mode.SelectedIndex=3;Confirm();});
         var preview=Btn("打印预览",425,544,105,()=>{
@@ -244,6 +269,22 @@ internal sealed class BatchPlotForm : Form
         SwitchList(onlyIndex);
     }
 
+    internal void ApplyFormat(PrintSheet page,SheetFormat? choice,bool batch)
+    {
+        if(choice!=null&&Mode!=3&&Media!=Auto&&Media.Length>0)
+        {
+            if(MessageBox.Show(this,"当前使用固定纸张。是否切换为按图框自动匹配，让各张图幅决定输出纸张？","图幅设置",
+                MessageBoxButtons.OKCancel,MessageBoxIcon.Question)!=DialogResult.OK)return;
+            media.SelectedIndex=0;
+        }
+        foreach(var target in batch?Pages.Where(page.SameSize):new[]{page})
+            target.ChooseFormat(choice,memory);
+        if(!memory.Save())MessageBox.Show(this,"本次修改已应用，未能保存图幅记忆。");
+        RefreshList();
+        foreach(ListViewItem row in list.Items)
+            if(row.Tag==page){row.Selected=true;row.EnsureVisible();break;}
+    }
+
     private void EditTitle()
     {
         if(list.SelectedItems.Count==0){MessageBox.Show(this,"请先选中需要编辑的一行。");return;}
@@ -259,6 +300,7 @@ internal sealed class BatchPlotForm : Form
         size.Items.Add("自动识别");
         foreach(var candidate in page.Candidates)size.Items.Add($"{candidate.Label}   {candidate.Short} × {candidate.Long} mm");
         size.SelectedIndex=page.Format==null||page.NeedsChoice?0:Array.IndexOf(page.Candidates,page.Format)+1;
+        int original=size.SelectedIndex;
         size.Enabled=page.Candidates.Length>1;
         box.Controls.Add(new Label{Text="图幅",Top=140,Left=16,Width=48});
         box.Controls.Add(size);
@@ -267,11 +309,12 @@ internal sealed class BatchPlotForm : Form
             new Label{Text="图名",Top=60,Left=16,Width=48},title,new Label{Text="比例",Top=100,Left=16,Width=48},scale,save});
         box.AcceptButton=save;
         if(box.ShowDialog(this)!=DialogResult.OK)return;
-        if(size.Enabled)page.Format=size.SelectedIndex>0?page.Candidates[size.SelectedIndex-1]:null;
+
         item.SubItems[1].Text=page.Number=number.Text.Trim();
         item.SubItems[2].Text=page.Title=title.Text.Trim();
         item.SubItems[3].Text=page.DrawingScale=scale.Text.Trim();
-        RefreshList();
+        if(size.Enabled&&size.SelectedIndex!=original)ApplyFormat(page,size.SelectedIndex>0?page.Candidates[size.SelectedIndex-1]:null,false);
+        else RefreshList();
     }
 
     private void LoadPaper()
@@ -361,6 +404,8 @@ internal sealed class BatchPlotForm : Form
             item.SubItems[7].Text=positions.TryGetValue(page,out int pos)?
                 (Mode==0?FileFor(page,pos):Mode==1?Prefix+".pdf":""):"";
             item.UseItemStyleForSubItems=false;
+            item.SubItems[4].BackColor=page.NeedsChoice?Color.FromArgb(255,232,135):Color.White;
+            item.SubItems[4].ForeColor=page.NeedsChoice?Color.FromArgb(112,67,0):TypcBlue.Ink;
             var filename=item.SubItems[7];
             bool clash=duplicates.Contains(filename.Text);
             filename.BackColor=clash?Color.FromArgb(255,221,221):Color.White;
@@ -395,6 +440,13 @@ internal sealed class BatchPlotForm : Form
         if(Mode==0 && Pages.Select(FileFor).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=Pages.Length)
             error="输出文件名重复，请在文件命名中加入 [序号]。";
         if(error.Length!=0){MessageBox.Show(this,error,"批量打印");return;}
+        int pending=Pages.Count(s=>s.NeedsChoice);
+        if(Mode!=3&&pending>0)
+        {
+            string output=Media==Auto?"按清单推定图幅输出":"按所选固定纸张输出";
+            if(MessageBox.Show(this,$"有 {pending} 张图纸的黄色图幅尚未确认。继续将{output}。\n选择“否”返回清单核对。","图幅待确认",
+                MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+        }
         if(Mode==2 && MessageBox.Show(this,$"确认将 {Pages.Length} 张图纸发送到 {Device}？","确认打印",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
         Remember();
         DialogResult=DialogResult.OK;
