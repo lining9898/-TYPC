@@ -16,6 +16,7 @@ internal static class TypcToolCatalog
 {
     // Add feature metadata here. UI renders the resulting hierarchy, not hard-coded button grids.
     internal static readonly TypcTool[] All = {
+        new("构件深化","预制楼梯","测试中","YZLT","预制楼梯深化、楼梯参数、预留预埋、配筋和出图"),
         new("通用工具","图纸编号","批量图号","THBH","框选范围，顺序编排图号"),
         new("通用工具","批量打印","批量打印","PLDY","模型空间图框、矩形批量出图，单张或合并 PDF、打印机"),
         new("通用工具","批量打印","生成图纸目录","TZML","模型空间生成 CAD 表格和 Excel 图纸目录"),

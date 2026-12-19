@@ -1,0 +1,107 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Linq;
+
+namespace CadDrawingNumber;
+
+public class StairBar
+{
+    public string 编号 {get;set;} = "";
+    public string 部位 {get;set;} = "";
+    public double 直径 {get;set;}=8;
+    public int 根数 {get;set;}=1;
+    public double 单长 {get;set;}
+    public double 间距 {get;set;}
+    public double 左距 {get;set;}=40;
+    public double 右距 {get;set;}=35;
+    public string 等级 {get;set;}="待核";
+    internal double Kg(double density)=> Math.PI*直径*直径/4*单长*根数*density/1e9;
+}
+public class StairPart
+{
+    public string 代号 {get;set;}="M1";
+    public string 名称 {get;set;}="圆头吊钉";
+    public string 规格 {get;set;}="M20";
+    public string 位置 {get;set;}="踏面";
+    public int 踏步 {get;set;}=1;
+    public double L1 {get;set;}=130;
+    public double H1 {get;set;}=300;
+    public bool 居中 {get;set;}=true;
+    public bool 镜像 {get;set;}
+}
+public class StairSpec
+{
+    public string 编号="ST-31-25", 图号="SPC5-01", 混凝土="C30", 图名="预制楼梯构件详图", 说明="节点及加工尺寸按设计复核";
+    public double H=1549.8,B=1205,b=260,t=130,b1=400,b2=400,t1=180,t2=180,hs=172.2,hw=172.2,标高=0;
+    public int N=9;
+    public string 挑出方向="右侧";
+    public double tc=80,D1=50,D2=50,D3=60,D4=50,S1=0,S2=40,J1=100,J2=100,E1=300,E2=380,E3=300,E4=300;
+    public bool 销键孔=true,防滑槽=true,滴水线=true,图框=true,钢筋表=true,附件表=true,信息表=true,显示编号=true,分图=false;
+    public double 槽距=30,槽边距=30,槽宽=15,槽深=6,滴水边距=30,滴水宽=10,滴水深=10,保护层=20,砼密度=2500,钢密度=7850,比例=20,字高=3,行距=10,列距=10;
+    public int 槽数=2;
+    public BindingList<StairBar> Bars=new();
+    public BindingList<StairPart> Parts=new();
+    internal string GeometryKey()=>string.Join("|",H,B,b,t,b1,b2,t1,t2,hs,hw,N,挑出方向,tc,保护层);
+    internal void ResetLengths(){foreach(var r in Bars)r.单长=0;}
+    internal double Rise=>(H-hs-hw)/(N-2);
+    internal double L=>b1+b2+(N-1)*b;
+    internal double Slope=>Rise/b;
+    internal double V=>t*Math.Sqrt(1+Slope*Slope);
+    internal double X0=>b1+(t1-hw-V)/Slope;
+    internal double X1=>X0+(H-t1+t2)/Slope;
+    internal double Left=>挑出方向=="左侧"?tc:0;
+    internal double Right=>挑出方向=="右侧"?tc:0;
+    internal double Level(int i)=>i==0?H:i==N?0:H-hw-(i-1)*Rise;
+    internal IEnumerable<(double x,double y)> Profile(){
+        yield return (0,H);
+        for(int i=1;i<=N;i++){
+            double x=b1+(i-1)*b;
+            yield return (x,Level(i-1));yield return (x,Level(i));
+        }
+        yield return (L,0);yield return (L,-t2);yield return (X1,-t2);
+        yield return (X0,H-t1);yield return (0,H-t1);
+    }
+    internal double Volume(){
+        var pts=Profile().ToArray();double a=0;
+        for(int i=0;i<pts.Length;i++){
+            var p=pts[i];var q=pts[(i+1)%pts.Length];a+=p.x*q.y-q.x*p.y;
+        }
+        return (Math.Abs(a)*B/2+(Left+Right)*b1*t1)/1e9;
+    }
+    internal IEnumerable<(StairPart part,double x,double y)> Locations(){
+        foreach(var p in Parts){
+            double x=b1+(N-1-p.踏步)*b+(p.居中?b/2:p.L1);
+            double y=p.位置=="左侧"?0:p.位置=="右侧"?B:p.H1;
+            yield return (p,x,y);
+            if(p.镜像 && y!=B/2)yield return (p,x,B-y);
+        }
+    }
+    public static StairSpec Sample(){
+        var s=new StairSpec();
+        string[] names={"下部纵筋","上部纵筋","分布筋","顶部纵筋","顶部箍筋","底部纵筋","底部箍筋","销键加强","销键加强","吊点加强","吊点加强","边缘加强","边缘加强"};
+        int[] count={10,9,28,6,9,6,9,4,4,8,2,2,2},dia={10,8,8,12,8,12,8,8,8,8,8,14,14},
+            len={3354,3018,1302,1245,1157,1165,1136,694,710,859,1165,3338,3285},pitch={130,150,200,0,150,0,150,0,0,0,0,0,0};
+        for(int i=0;i<len.Length;i++)s.Bars.Add(new StairBar{编号=i==8?"8a":(i<8?i+1:i).ToString(),部位=names[i],根数=count[i],直径=dia[i],单长=len[i],间距=pitch[i]});
+        foreach(int i in new[]{2,7}){
+            s.Parts.Add(new StairPart{踏步=i,镜像=true});
+            s.Parts.Add(new StairPart{代号="M2",名称="弯吊钩",规格="φ14 HPB300",踏步=i,位置="右侧",H1=0});
+        }
+        return s;
+    }
+    internal string Check(){
+        if(typeof(StairSpec).GetFields().Any(f=>f.GetValue(this) is double d && !(d>=0&&d<=100000)&&f.Name!="标高")||!(Math.Abs(标高)<1e8))return "尺寸或标高超出范围";
+        if(B<=40||N<3||N>80||!(Rise>0&&hs>0&&hw>0&&t>0&&b>0&&B>0&&t1>0&&t2>0&&X0>0&&X1<L&&X1>X0&&H>t1))return "检查踏步高度、端板宽厚或斜板交点";
+        if(!(比例>=1&&比例<=200&&字高>=1&&字高<=8&&保护层*2<Math.Min(t,Math.Min(t1,t2))&&砼密度>0&&钢密度>0))return "检查比例、字高、密度及保护层";
+        if(string.IsNullOrWhiteSpace(编号)||string.IsNullOrWhiteSpace(图号))return "请填写编号和图号";
+        bool Hole(double a,double z,double depth,double j,double e,double f,double w,double h,double width){
+            double r=Math.Max(a,z)/2;return Math.Min(a,z)>0&&depth<h&&j>=r&&j+r<=w&&Math.Min(e,f)>=r&&width-e-f>2*r;
+        }
+        if(销键孔&&(!Hole(D1,D2,S1,J1,E1,E2,b1,t1,B+Left+Right)||!Hole(D3,D4,S2,J2,E3,E4,b2,t2,B)))return "销键孔越界、重叠或深度不符";
+        if(防滑槽&&(槽数<1||槽数>10||槽宽<=0||槽深>=t||槽距<槽宽||槽边距<槽宽/2||槽边距+(槽数-1)*槽距+槽宽/2>=Math.Min(b,b1)))return "防滑槽尺寸越界";
+        if(滴水线&&(滴水宽<=0||滴水边距+滴水宽>=B||滴水深>=t))return "滴水线尺寸越界";
+        if(Parts.Count>60||Parts.Any(p=>p.踏步<1||p.踏步>=N||!(p.居中||p.L1>=0&&p.L1<=b)||!(p.H1>=0&&p.H1<= (p.位置=="踏面"?B:Level(N-p.踏步)+t2))||!new[]{"踏面","左侧","右侧"}.Contains(p.位置)||string.IsNullOrWhiteSpace(p.代号)))return "检查埋件位置、踏步和偏距";
+        if(Bars.Count>60||Bars.GroupBy(p=>p.编号).Any(g=>g.Count()>1)||Bars.Any(p=>string.IsNullOrWhiteSpace(p.编号)||string.IsNullOrWhiteSpace(p.部位)||!(p.直径>0&&p.直径<500&&p.根数>0&&p.根数<=500&&p.单长>=0&&p.单长<1e6&&p.间距>=0&&p.间距<1e5&&p.左距>=0&&p.右距>=0&&p.左距+p.右距<B)))return "检查钢筋编号、数量和尺寸";
+        return "";
+    }
+}

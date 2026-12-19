@@ -3,6 +3,7 @@ using Autodesk.AutoCAD.ApplicationServices.Core;
 using Autodesk.AutoCAD.EditorInput;
 using Autodesk.AutoCAD.Runtime;
 
+[assembly: CommandClass(typeof(CadDrawingNumber.StairCommands))]
 [assembly: ExtensionApplication(typeof(CadDrawingNumber.Plugin))]
 [assembly: CommandClass(typeof(CadDrawingNumber.Plugin))]
 [assembly: CommandClass(typeof(CadDrawingNumber.BatchPlotCommands))]

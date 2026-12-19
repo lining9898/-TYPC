@@ -1,0 +1,125 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.EditorInput;
+using Autodesk.AutoCAD.Geometry;
+using Autodesk.AutoCAD.Runtime;
+using App=Autodesk.AutoCAD.ApplicationServices.Core.Application;
+using System.Windows.Forms;
+using System.IO;
+
+namespace CadDrawingNumber;
+public sealed class StairCommands
+{
+    [CommandMethod("YZLT",CommandFlags.Modal)]
+    public void Run(){
+        var doc=App.DocumentManager.MdiActiveDocument;
+        var ed=doc.Editor;
+        var s=StairSpec.Sample();
+        try{
+            while(true){
+                using var f=new StairForm(s);
+                var result=Autodesk.AutoCAD.ApplicationServices.Application.ShowModalDialog(f);
+                s=f.Spec;
+                if(result==DialogResult.Retry){
+                    var opt=new PromptEntityOptions("\n选择梯段侧面轮廓多段线（高端在左或右）：");
+                    opt.SetRejectMessage("\n请选择轻量多段线");opt.AddAllowedClass(typeof(Polyline),true);
+                    var p=ed.GetEntity(opt);
+                    if(p.Status==PromptStatus.OK){
+                        using var tr=doc.Database.TransactionManager.StartOpenCloseTransaction();
+                        var pl=(Polyline)tr.GetObject(p.ObjectId,OpenMode.ForRead);
+                        try{Recognize(s,pl);}
+                        catch(System.Exception ex){App.ShowAlertDialog(ex.Message);}
+                    }
+                    continue;
+                }
+                if(result!=DialogResult.OK)return;
+                var pt=ed.GetPoint("\n指定图框左下角（分图时配筋图在下方）：");
+                if(pt.Status!=PromptStatus.OK)return;
+                var origin=pt.Value.TransformBy(ed.CurrentUserCoordinateSystem);
+                Generate(s,origin);
+                return;
+            }
+        }catch(System.Exception e){ed.WriteMessage("\nYZLT 未完成："+e.Message+"。请检查天正 TDimMP 是否可用，未用零散 CAD 标注替代。");}
+    }
+    internal static void Generate(StairSpec s,Point3d origin){
+        var doc=App.DocumentManager.MdiActiveDocument;
+        var ed=doc.Editor;
+        var sheet=new StairSheet(s);
+        var chains=sheet.Chains().ToList();
+        var db=doc.Database;
+        int count=0;
+        var created=new List<ObjectId>();
+        void Added(object sender,ObjectEventArgs args){
+            var obj=args.DBObject;
+            if(obj.GetRXClass().DxfName.StartsWith("TCH_DIMENSION",StringComparison.OrdinalIgnoreCase))created.Add(obj.ObjectId);
+        }
+        object os=App.GetSystemVariable("OSMODE");
+        db.ObjectAppended+=Added;
+        try{
+            App.SetSystemVariable("OSMODE",0);
+            using var tr=db.TransactionManager.StartTransaction();
+            foreach(var chain in chains){
+                var cmd=new List<object>{"TDimMP"};
+                foreach(var p in chain)cmd.Add((origin+new Vector3d(p.X,p.Y,0)).TransformBy(ed.CurrentUserCoordinateSystem.Inverse()));
+                cmd.Add("");
+                int start=created.Count;
+                ed.Command(cmd.ToArray());
+                var live=created.Skip(start).Where(id=>id.IsValid&&!id.IsErased).Distinct().ToArray();
+                if(live.Length!=1)throw new InvalidOperationException("未生成单个天正尺寸对象。请用天正启动 CAD，逐点标注设为自由标注并关闭自动总尺寸。");
+                count++;
+            }
+            Draw(db,tr,sheet,origin);tr.Commit();
+        }finally{db.ObjectAppended-=Added;App.SetSystemVariable("OSMODE",os);}
+        ed.WriteMessage("\n"+s.编号+" 已绘制，天正尺寸链 "+count+" 排。钢筋与埋件为待复核示意。");
+    }
+    internal static void Draw(Database db,Transaction tr,StairSheet sheet,Point3d origin){
+        var space=(BlockTableRecord)tr.GetObject(db.CurrentSpaceId,OpenMode.ForWrite);
+        var lt=(LayerTable)tr.GetObject(db.LayerTableId,OpenMode.ForRead);
+        foreach(var m in sheet.Marks.Where(q=>q.Layer!="PUB_DIM")){
+            if(!lt.Has(m.Layer)){
+                if(!lt.IsWriteEnabled)lt.UpgradeOpen();
+                var lr=new LayerTableRecord{Name=m.Layer};lt.Add(lr);tr.AddNewlyCreatedDBObject(lr,true);
+            }
+            var p=m.Points[0];var a=origin+new Vector3d(p.X,p.Y,0);
+            Entity ent;
+            if(m.Text!="")ent=new DBText{Position=a,Height=m.Height,TextString=m.Text,TextStyleId=db.Textstyle};
+            else if(m.Radius>0)ent=new Circle(a,Vector3d.ZAxis,m.Radius);
+            else{
+                var pl=new Polyline();pl.Elevation=origin.Z;
+                foreach(var pt in m.Points){
+                    var v=new Point2d(origin.X+pt.X,origin.Y+pt.Y);
+                    if(pl.NumberOfVertices==0||pl.GetPoint2dAt(pl.NumberOfVertices-1)!=v)pl.AddVertexAt(pl.NumberOfVertices,v,0,0,0);
+                }
+                pl.Closed=m.Closed;ent=pl;
+            }
+            ent.LayerId=lt[m.Layer];ent.ColorIndex=m.Color;
+            space.AppendEntity(ent);tr.AddNewlyCreatedDBObject(ent,true);
+        }
+    }
+    internal static void Recognize(StairSpec s,Polyline pl){
+        var pts=Enumerable.Range(0,pl.NumberOfVertices).Select(pl.GetPoint2dAt).ToArray();
+        double min=pts.Min(q=>q.X),max=pts.Max(q=>q.X),y=pts.Max(q=>q.Y),bottom=pts.Min(q=>q.Y);
+        var lines=pts.Zip(pts.Skip(1).Concat(new[]{pts[0]}),(p,q)=>(p,q)).ToArray();
+        var vertical=lines.Where(l=>Math.Abs(l.p.X-l.q.X)<.1&&Math.Abs(l.p.Y-l.q.Y)>60).OrderBy(l=>l.p.X).ToArray();
+        var risers=vertical.Where(l=>l.p.X>min+1&&l.p.X<max-1).ToArray();
+        if(risers.Length<3||vertical.Length!=risers.Length+2)throw new InvalidDataException("请选完整侧立面外轮廓，须包含两端板及至少三级踏步。");
+        bool rev=vertical.First().p.Y+vertical.First().q.Y<vertical.Last().p.Y+vertical.Last().q.Y;
+        if(rev){Array.Reverse(vertical);Array.Reverse(risers);}
+        double Height(int i)=>Math.Abs(vertical[i].p.Y-vertical[i].q.Y);
+        double step=Math.Abs(risers.Last().p.X-risers.First().p.X)/(risers.Length-1);
+        if(risers.Select((v,i)=>Math.Abs(Math.Abs(v.p.X-risers[0].p.X)-step*i)).Any(err=>err>1))throw new InvalidDataException("踏步宽度不一致，无法识别。");
+        double H=y-bottom-Height(vertical.Length-1);
+        double X(Point2d p)=>rev?max-p.X:p.X-min;
+        var slope=lines.OrderByDescending(l=>Math.Abs(l.p.X-l.q.X)*Math.Abs(l.p.Y-l.q.Y)).First();
+        double run=Math.Abs(X(slope.p)-X(slope.q)),rise=Math.Abs(slope.p.Y-slope.q.Y);
+        if(run<step||rise<60||H<=0)throw new InvalidDataException("未找到梯板底斜线。");
+        double h=step*rise/run,a=X(risers[0].p);
+        double t=(Math.Max(0,y-Math.Max(slope.p.Y,slope.q.Y))+(a-Math.Min(X(slope.p),X(slope.q)))*rise/run-h)/Math.Sqrt(1+rise*rise/run/run);
+        if(t<=0||Math.Abs(H/risers.Length-h)>1)throw new InvalidDataException("请选等高直梯的完整侧面轮廓。");
+        var before=s.GeometryKey();s.N=risers.Length;s.H=Math.Round(H,3);s.hw=s.hs=Math.Round(H/s.N,3);s.b=Math.Round(step,3);
+        s.b1=Math.Round(a,3);s.b2=Math.Round(max-min-X(risers.Last().p),3);
+        s.t1=Math.Round(Height(0),3);s.t2=Math.Round(Height(vertical.Length-1),3);s.t=Math.Round(t,1);if(s.GeometryKey()!=before)s.ResetLengths();
+    }
+}

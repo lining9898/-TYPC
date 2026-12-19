@@ -1,15 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net45</TargetFramework>
+    <TargetFramework>net47</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <PlatformTarget>x64</PlatformTarget>
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>TYPC</AssemblyName>
     <RootNamespace>CadDrawingNumber</RootNamespace>
-    <Version>1.18.11</Version>
-    <AssemblyVersion>1.18.11.0</AssemblyVersion>
-    <FileVersion>1.18.11.0</FileVersion>
+    <Version>1.19.0</Version>
+    <AssemblyVersion>1.19.0.0</AssemblyVersion>
+    <FileVersion>1.19.0.0</FileVersion>
     <OutputPath>bin\AutoCAD2016\</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <NuGetAudit>false</NuGetAudit>
