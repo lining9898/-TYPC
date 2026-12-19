@@ -86,7 +86,12 @@ public sealed class BlockLayerRemoval
     }
 
     [CommandMethod("BLDL", CommandFlags.Modal | CommandFlags.NoBlockEditor)]
-    public void Run()
+    public void Run() => SelectInside(false);
+
+    [CommandMethod("SUBBLK", CommandFlags.Modal | CommandFlags.NoBlockEditor | CommandFlags.Redraw)]
+    public void Subtract() => SelectInside(true);
+
+    static void SelectInside(bool extract)
     {
         var doc = App.DocumentManager.MdiActiveDocument;
         if (doc == null) return;
@@ -110,16 +115,18 @@ public sealed class BlockLayerRemoval
             var targets = new HashSet<ObjectId>(selection.Value.GetObjectIds());
             if (targets.Count == 0) return;
             var groups = new List<List<LayerPick>>();
-            ed.WriteMessage($"\n已选 {targets.Count} 个块。点选取层，范围包含已选父块及全部可编辑子块，不限块名。保留属性和子块参照。");
+            if(extract)ed.WriteMessage($"\n已选 {targets.Count} 个父块。点选需要移到块外的图元，按原位置生成独立对象，仅修改点中的实例。");
+            else ed.WriteMessage($"\n已选 {targets.Count} 个块。点选取层，范围包含已选父块及全部可编辑子块，不限块名。保留属性和子块参照。");
             using (var preview = new BeamLayerPreview(db,ed))
             {
                 while (true)
                 {
-                    var prompt = new PromptPointOptions(
-                        $"\n已选 {groups.Count} 层，共 {groups.SelectMany(g=>g).Sum(x=>x.Ids.Length)} 个图元。点选取层，Shift 框选取消整层 [撤回(U)/图层列表(L)] <空格或回车确认删除>：")
+                    var prompt = new PromptPointOptions(extract
+                        ? $"\n已选 {groups.Count} 个图元。点选增加，Shift 框选取消 [撤回(U)] <空格或回车移出>："
+                        : $"\n已选 {groups.Count} 层，共 {groups.SelectMany(g=>g).Sum(x=>x.Ids.Length)} 个图元。点选取层，Shift 框选取消整层 [撤回(U)/图层列表(L)] <空格或回车确认删除>：")
                         {AllowNone=true};
                     prompt.Keywords.Add("U","U","撤回(U)");
-                    prompt.Keywords.Add("L","L","图层列表(L)");
+                    if(!extract)prompt.Keywords.Add("L","L","图层列表(L)");
                     // GetPoint accepts a first corner in empty space, unlike a nested entity prompt.
                     PromptPointResult input;
                     bool subtract;
@@ -145,7 +152,7 @@ public sealed class BlockLayerRemoval
                     }
                     else if(input.Status==PromptStatus.OK && subtract)
                     {
-                        if(groups.Count==0){ed.WriteMessage("\n当前未选中任何图层。");continue;}
+                        if(groups.Count==0){ed.WriteMessage("\n当前没有选中项。");continue;}
                         var second=ed.GetCorner("\n指定取消范围的另一角点（向右全包，向左交叉）：",input.Value);
                         if(second.Status!=PromptStatus.OK)return;
                         using var view=ed.GetCurrentView();
@@ -159,7 +166,8 @@ public sealed class BlockLayerRemoval
                         if(Math.Abs(first.X-last.X)<1e-9||Math.Abs(first.Y-last.Y)<1e-9)continue;
                         using var read=db.TransactionManager.StartOpenCloseTransaction();
                         var removed=groups.RemoveAll(g=>g.Any(p=>TouchesWindow(read,p,wcsToView,first,last)));
-                        ed.WriteMessage($"\n已取消 {removed} 个图层，剩余 {groups.Count} 层。");
+                        string unit=extract?"个图元":"个图层";
+                        ed.WriteMessage($"\n已取消 {removed} {unit}，剩余 {groups.Count} {unit}。");
                     }
                     else if (input.Status==PromptStatus.OK)
                     {
@@ -175,13 +183,26 @@ public sealed class BlockLayerRemoval
                             var path=ResolvePath(read,db.CurrentSpaceId,containers);
                             if(!targets.Contains(path[0]))continue;
                             var layer=PickLayer(read,path.Last(),hit.ObjectId);
-                            if(layer.IsNull){ ed.WriteMessage("\n请点选块内普通图元，属性不参与删除。");continue; }
-                            if(groups.Any(g=>g[0].Layer==layer)){
-                                ed.WriteMessage("\n该图层已覆盖全部已选父块，无需重复点选。");continue;
+                            if(layer.IsNull){ ed.WriteMessage("\n请点选块内普通图元，属性不参与处理。");continue; }
+                            if(extract)
+                            {
+                                if(groups.Any(g=>g[0].Ids[0]==hit.ObjectId&&g[0].Path.SequenceEqual(path))){
+                                    ed.WriteMessage("\n此图元已选。");continue;
+                                }
+                                if(((LayerTableRecord)read.GetObject(layer,OpenMode.ForRead)).IsLocked){
+                                    ed.WriteMessage("\n该图元所在图层已锁定。");continue;
+                                }
+                                groups.Add(new List<LayerPick>{new LayerPick{Path=path,Layer=layer,Ids=new[]{hit.ObjectId}}});
                             }
-                            var matches=CollectMatches(read,targets,path,layer);
-                            groups.Add(matches);
-                            ed.WriteMessage($"\n{matches[0].Name}，匹配 {matches.Count} 个块，新增 {matches.Sum(m=>m.Ids.Length)} 个图元。");
+                            else
+                            {
+                                if(groups.Any(g=>g[0].Layer==layer)){
+                                    ed.WriteMessage("\n该图层已覆盖全部已选父块，无需重复点选。");continue;
+                                }
+                                var matches=CollectMatches(read,targets,path,layer);
+                                groups.Add(matches);
+                                ed.WriteMessage($"\n{matches[0].Name}，匹配 {matches.Count} 个块，新增 {matches.Sum(m=>m.Ids.Length)} 个图元。");
+                            }
                         }
                         catch(InvalidOperationException e){ed.WriteMessage("\n"+e.Message);continue;}
                     }
@@ -193,15 +214,93 @@ public sealed class BlockLayerRemoval
                             desired.Add(BeamLayerPreview.PathKey(full),full);
                         }
                     if(preview.SyncPaths(desired)!=desired.Count)
-                        throw new InvalidOperationException("部分图元无法高亮，已取消本次删除。");
+                        throw new InvalidOperationException("部分图元无法高亮，已取消本次操作。");
                 }
             }
             if(groups.Count==0)return;
+            if(extract)
+            {
+                var moved=Extract(db,groups.Select(g=>g[0]).ToList());
+                ed.Regen();
+                ed.SetImpliedSelection(moved);
+                ed.WriteMessage($"\n已原位移出 {moved.Length} 个图元，其他实例不变。U 可撤销整批。");
+                return;
+            }
             RemoveBatch(db,groups.SelectMany(g=>g).ToList());
             ed.Regen();
             ed.WriteMessage($"\n已清理 {groups.Count} 层，共删除 {groups.SelectMany(g=>g).Sum(x=>x.Ids.Length)} 个图元。U 可撤销整批。");
         }
-        catch(System.Exception ex){ed.WriteMessage("\n块内删层："+ex.Message);}
+        catch(System.Exception ex){ed.WriteMessage((extract?"\n图元减块：":"\n块内删层：")+ex.Message);}
+    }
+
+    internal static ObjectId[] Extract(Database db,List<LayerPick> picks)
+    {
+        using var tr=db.TransactionManager.StartTransaction();
+        var result=new List<ObjectId>();
+        var paths=new HashSet<string>();
+        // Validate every path before changing any shared definition.
+        foreach(var pick in picks)
+        {
+            if(pick.Path.Length==0||pick.Ids.Length!=1||
+                !ResolvePath(tr,db.CurrentSpaceId,pick.Path).SequenceEqual(pick.Path)||
+                PickLayer(tr,pick.Path.Last(),pick.Ids[0])!=pick.Layer||
+                ((LayerTableRecord)tr.GetObject(pick.Layer,OpenMode.ForRead)).IsLocked)
+                throw new InvalidOperationException("图元已变化或所在层已锁定，未移出。");
+            if(!paths.Add(BeamLayerPreview.PathKey(pick.Path.Concat(pick.Ids).ToArray())))
+                throw new InvalidOperationException("检测到重复图元，已取消。");
+        }
+
+        // Each selected occurrence can have a different set of members to remove.
+        var isolated=new Dictionary<ObjectId,IdMapping?>();
+        foreach(var group in picks.GroupBy(p=>BeamLayerPreview.PathKey(p.Path)))
+        {
+            IdMapping? mapping=null;
+            var transform=Matrix3d.Identity;
+            var inheritedLayer=db.LayerZero;
+            var color=Autodesk.AutoCAD.Colors.Color.FromColorIndex(Autodesk.AutoCAD.Colors.ColorMethod.ByLayer,256);
+            var lineType=db.ByLayerLinetype;
+            var weight=LineWeight.ByLayer;
+            foreach(var original in group.First().Path)
+            {
+                var id=mapping==null?original:mapping[original].Value;
+                if(!isolated.TryGetValue(id,out mapping))
+                {
+                    var def=Definition(tr,id);
+                    if(def.GetBlockReferenceIds(true,true).Cast<ObjectId>().Any(other=>other!=id))
+                        mapping=Isolate(db,tr,id,def);
+                    isolated.Add(id,mapping);
+                }
+                var br=(BlockReference)tr.GetObject(id,OpenMode.ForWrite);
+                transform=transform*br.BlockTransform;
+                if(br.LayerId!=db.LayerZero)inheritedLayer=br.LayerId;
+                if(!br.Color.IsByBlock)color=br.Color;
+                if(br.LinetypeId!=db.ByBlockLinetype)lineType=br.LinetypeId;
+                if(br.LineWeight!=LineWeight.ByBlock)weight=br.LineWeight;
+                br.RecordGraphicsModified(true);
+            }
+            var sources=group.Select(p=>mapping==null?p.Ids[0]:mapping[p.Ids[0]].Value).ToArray();
+            var clones=new IdMapping();
+            db.DeepCloneObjects(new ObjectIdCollection(sources),db.CurrentSpaceId,clones,false);
+            foreach(var id in sources)
+            {
+                if(!clones.Contains(id)||!clones[id].IsCloned||clones[id].Value==id)
+                    throw new InvalidOperationException("无法安全移出图元，整批取消。");
+                var entity=(Entity)tr.GetObject(clones[id].Value,OpenMode.ForWrite);
+                if(entity.OwnerId!=db.CurrentSpaceId)throw new InvalidOperationException("图元复制失败，整批取消。");
+                if(entity.LayerId==db.LayerZero)entity.LayerId=inheritedLayer;
+                if(entity.Color.IsByBlock)entity.Color=color;
+                if(entity.LinetypeId==db.ByBlockLinetype)entity.LinetypeId=lineType;
+                if(entity.LineWeight==LineWeight.ByBlock)entity.LineWeight=weight;
+                try { entity.TransformBy(transform); }
+                catch(Autodesk.AutoCAD.Runtime.Exception ex){
+                    throw new InvalidOperationException("该图元无法按当前块变换原位移出，整批取消。"+ex.Message);
+                }
+                result.Add(entity.ObjectId);
+            }
+            foreach(var id in sources)tr.GetObject(id,OpenMode.ForWrite).Erase();
+        }
+        tr.Commit();
+        return result.ToArray();
     }
 
     internal static bool TouchesWindow(Transaction tr,LayerPick pick,Matrix3d worldToView,Point3d first,Point3d last)

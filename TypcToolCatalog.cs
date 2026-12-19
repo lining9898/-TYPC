@@ -21,6 +21,7 @@ internal static class TypcToolCatalog
         new("通用工具","批量打印","生成图纸目录","TZML","模型空间生成 CAD 表格和 Excel 图纸目录"),
         new("通用工具","图块处理","分堆成块","BBLK","按聚簇距离自动分组"),
         new("通用工具","图块处理","图元加块","ADDBLK","把图元加入已有图块"),
+        new("通用工具","图块处理","图元减块","SUBBLK","选择父块，再点选要原位移出的图元，支持嵌套和 Shift 框选取消"),
         new("通用工具","图块处理","块内删层","BLDL","先选块，再点选取层，父块及各级子块同层高亮。两步均按空格或回车确认，U 撤回"),
         new("通用工具","图块处理","同名选择","SELBLK","选中相同名称的图块"),
         new("通用工具","文字处理","批量前后缀","WZQF","为文字或图块属性增添前后缀"),
@@ -66,7 +67,7 @@ internal static class TypcToolCatalog
         "LJJSDB" or "LJJSFH" => "ruler", "LJJSJG" => "target", "THBH" or "PLDY" or "TZML" => "pages",
         "YZLT" => "block",
         "TYAIREV" => "review", "TYAICFG" => "settings",
-        "DHBLK" or "DHBLKCLEAR" => "slab", "BLDL" or "BBLK" or "ADDBLK" or "SELBLK" => "block", "WZQF" => "text",
+        "DHBLK" or "DHBLKCLEAR" => "slab", "SUBBLK" or "BLDL" or "BBLK" or "ADDBLK" or "SELBLK" => "block", "WZQF" => "text",
         "WZXX" or "TAXX" or "LINETYPE" => "line", _ => "command"
     };
 
