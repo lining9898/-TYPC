@@ -22,15 +22,25 @@ public sealed class BlockLayerRemoval
             Name + "    ·    " + Count + " 个图元" + (Locked ? "    [锁定]" : "");
     }
 
-    static BlockTableRecord Definition(Transaction tr, ObjectId id)
+    // In AutoCAD 2016 a converted non-default instance can keep a stale
+    // IsDynamicBlock flag even after it references a named static record.
+    static bool IsDynamic(Transaction tr,BlockReference br)
+    {
+        var record=(BlockTableRecord)tr.GetObject(br.BlockTableRecord,OpenMode.ForRead);
+        return record.IsDynamicBlock || (record.IsAnonymous && br.IsDynamicBlock);
+    }
+
+    static BlockTableRecord Definition(Transaction tr, ObjectId id, bool allowDynamic=false)
     {
         var br = tr.GetObject(id, OpenMode.ForRead) as BlockReference;
-        if (br == null || br is MInsertBlock || br.IsDynamicBlock)
-            throw new InvalidOperationException("请选择普通静态图块，暂不处理动态块或多重插入。");
+        if (br == null) throw new InvalidOperationException("点选路径含非图块对象，请重新选择。");
+        if (br is MInsertBlock) throw new InvalidOperationException("这是多重插入块（MINSERT），暂不支持。");
+        if (IsDynamic(tr,br) && !allowDynamic)
+            throw new InvalidOperationException("动态块仅支持 BLDL 点选取层，确认后可转静态副本。");
         var def = (BlockTableRecord)tr.GetObject(br.BlockTableRecord, OpenMode.ForRead);
-        if (def.IsLayout || def.IsAnonymous || def.IsDependent || def.IsFromExternalReference ||
-            def.IsFromOverlayReference || def.IsDynamicBlock)
-            throw new InvalidOperationException("不处理外部参照、匿名块或动态块。");
+        if (def.IsLayout || def.IsDependent || def.IsFromExternalReference ||
+            def.IsFromOverlayReference || ((def.IsAnonymous || def.IsDynamicBlock) && !(allowDynamic && br.IsDynamicBlock)))
+            throw new InvalidOperationException("不处理外部参照或非动态匿名块。");
         var layer = (LayerTableRecord)tr.GetObject(br.LayerId, OpenMode.ForRead);
         if (layer.IsLocked) throw new InvalidOperationException("所选块所在图层已锁定。");
         return def;
@@ -59,7 +69,7 @@ public sealed class BlockLayerRemoval
 
     internal static ObjectId PickLayer(Transaction tr, ObjectId block, ObjectId hit)
     {
-        var def = Definition(tr, block);
+        var def = Definition(tr, block,true);
         var entity = tr.GetObject(hit, OpenMode.ForRead) as Entity;
         if (entity == null || entity.OwnerId != def.ObjectId || entity is AttributeReference ||
             entity is AttributeDefinition || entity is BlockReference) return ObjectId.Null;
@@ -79,7 +89,7 @@ public sealed class BlockLayerRemoval
             if (index < 0) throw new InvalidOperationException("无法确认嵌套路径，请选择当前空间中的普通静态块。");
             var id = remaining[index];
             remaining.RemoveAt(index);
-            owner = Definition(tr, id).ObjectId;
+            owner = Definition(tr, id,true).ObjectId;
             path.Add(id);
         }
         return path.ToArray();
@@ -90,6 +100,24 @@ public sealed class BlockLayerRemoval
 
     [CommandMethod("SUBBLK", CommandFlags.Modal | CommandFlags.NoBlockEditor | CommandFlags.Redraw)]
     public void Subtract() => SelectInside(true);
+
+    // A native entity-selection cursor, while still allowing the first Shift
+    // corner to fall in empty space. Only GetCorner draws the rubber-band box.
+    sealed class PickBoxJig : DrawJig
+    {
+        readonly JigPromptPointOptions options;
+        internal PromptPointResult? Input { get; private set; }
+
+        internal PickBoxJig(JigPromptPointOptions options) => this.options=options;
+
+        protected override SamplerStatus Sampler(JigPrompts prompts)
+        {
+            Input=prompts.AcquirePoint(options);
+            return Input.Status==PromptStatus.OK ? SamplerStatus.OK : SamplerStatus.Cancel;
+        }
+
+        protected override bool WorldDraw(Autodesk.AutoCAD.GraphicsInterface.WorldDraw draw) => true;
+    }
 
     static void SelectInside(bool extract)
     {
@@ -121,20 +149,29 @@ public sealed class BlockLayerRemoval
             {
                 while (true)
                 {
-                    var prompt = new PromptPointOptions(extract
+                    var prompt = new JigPromptPointOptions(extract
                         ? $"\n已选 {groups.Count} 个图元。点选增加，Shift 框选取消 [撤回(U)] <空格或回车移出>："
                         : $"\n已选 {groups.Count} 层，共 {groups.SelectMany(g=>g).Sum(x=>x.Ids.Length)} 个图元。点选取层，Shift 框选取消整层 [撤回(U)/图层列表(L)] <空格或回车确认删除>：")
-                        {AllowNone=true};
+                    {
+                        Cursor=CursorType.EntitySelect,
+                        AppendKeywordsToMessage=false,
+                        UserInputControls=UserInputControls.NullResponseAccepted |
+                            UserInputControls.Accept3dCoordinates | UserInputControls.DoNotUpdateLastPoint
+                    };
                     prompt.Keywords.Add("U","U","撤回(U)");
                     if(!extract)prompt.Keywords.Add("L","L","图层列表(L)");
-                    // GetPoint accepts a first corner in empty space, unlike a nested entity prompt.
+                    var jig=new PickBoxJig(prompt);
                     PromptPointResult input;
                     bool subtract;
                     var osmode=App.GetSystemVariable("OSMODE");
                     try
                     {
                         App.SetSystemVariable("OSMODE",Convert.ToInt32(osmode)|16384);
-                        input=ed.GetPoint(prompt);
+                        var drag=ed.Drag(jig);
+                        if(jig.Input==null)return;
+                        input=jig.Input;
+                        // Esc may leave the last mouse-move sample in the jig.
+                        if(input.Status==PromptStatus.OK && drag.Status!=PromptStatus.OK)return;
                         subtract=(Forms.Control.ModifierKeys & Forms.Keys.Shift)!=0;
                     }
                     finally { App.SetSystemVariable("OSMODE",osmode); }
@@ -182,6 +219,7 @@ public sealed class BlockLayerRemoval
                             using var read=db.TransactionManager.StartOpenCloseTransaction();
                             var path=ResolvePath(read,db.CurrentSpaceId,containers);
                             if(!targets.Contains(path[0]))continue;
+                            if(extract)foreach(var id in path)Definition(read,id);
                             var layer=PickLayer(read,path.Last(),hit.ObjectId);
                             if(layer.IsNull){ ed.WriteMessage("\n请点选块内普通图元，属性不参与处理。");continue; }
                             if(extract)
@@ -226,7 +264,22 @@ public sealed class BlockLayerRemoval
                 ed.WriteMessage($"\n已原位移出 {moved.Length} 个图元，其他实例不变。U 可撤销整批。");
                 return;
             }
-            RemoveBatch(db,groups.SelectMany(g=>g).ToList());
+            var pending=groups.SelectMany(g=>g).ToList();
+            int dynamicCount;
+            using(var inspect=db.TransactionManager.StartOpenCloseTransaction())
+                dynamicCount=DynamicPaths(inspect,pending).Count;
+            if(dynamicCount==0)RemoveBatch(db,pending);
+            else
+            {
+                var confirm=new PromptKeywordOptions(
+                    $"\n涉及 {dynamicCount} 个动态块实例。按当前形态转为独立静态块后删层，失去动态夹点和参数。是否继续 [转静态(S)/取消(C)] <取消>：")
+                    {AllowNone=true,AppendKeywordsToMessage=false};
+                confirm.Keywords.Add("S","S","转静态(S)");
+                confirm.Keywords.Add("C","C","取消(C)");
+                var answer=ed.GetKeywords(confirm);
+                if(answer.Status!=PromptStatus.OK||answer.StringResult!="S")return;
+                RemoveWithConversion(db,pending);
+            }
             ed.Regen();
             ed.WriteMessage($"\n已清理 {groups.Count} 层，共删除 {groups.SelectMany(g=>g).Sum(x=>x.Ids.Length)} 个图元。U 可撤销整批。");
         }
@@ -362,7 +415,7 @@ public sealed class BlockLayerRemoval
         if(record.IsLocked)throw new InvalidOperationException("目标图层已锁定。");
         var def=Definition(tr,path.Last());
         var ids=def.Cast<ObjectId>().Where(id=>tr.GetObject(id,OpenMode.ForRead) is Entity e &&
-            e.LayerId==layer && !(e is BlockReference) && !(e is AttributeDefinition) && !(e is AttributeReference)).ToArray();
+            e.Visible && e.LayerId==layer && !(e is BlockReference) && !(e is AttributeDefinition) && !(e is AttributeReference)).ToArray();
         if(ids.Length==0)throw new InvalidOperationException("没有可删除的普通图元。");
         return new LayerPick{Path=path,Layer=layer,Ids=ids,Name=def.Name+" / "+record.Name};
     }
@@ -374,6 +427,14 @@ public sealed class BlockLayerRemoval
     {
         if(path.Length==0 || !roots.Contains(path[0]))
             throw new InvalidOperationException("点选位置不在已选范围。");
+        var result=ScanLayer(tr,roots,layer);
+        if(!result.Any(m=>m.Path.SequenceEqual(path)))
+            throw new InvalidOperationException("未能确认点选位置，已取消此次取层。");
+        return result;
+    }
+
+    static List<LayerPick> ScanLayer(Transaction tr,HashSet<ObjectId> roots,ObjectId layer)
+    {
         var record=(LayerTableRecord)tr.GetObject(layer,OpenMode.ForRead);
         if(record.IsLocked)throw new InvalidOperationException("目标图层已锁定。");
         var result=new List<LayerPick>();
@@ -392,7 +453,7 @@ public sealed class BlockLayerRemoval
                 continue;
             }
             BlockTableRecord def;
-            try { def=Definition(tr,id); }
+            try { def=Definition(tr,id,true); }
             catch(InvalidOperationException) { skipped++;continue; }
             if(!active.Add(def.ObjectId))throw new InvalidOperationException("检测到循环引用，已停止选层。");
             chain.Add(id);
@@ -404,6 +465,7 @@ public sealed class BlockLayerRemoval
                 foreach(ObjectId child in def)
                 {
                     var obj=tr.GetObject(child,OpenMode.ForRead);
+                    if(obj is Entity hidden && !hidden.Visible)continue;
                     if(obj is BlockReference)children.Add(child);
                     else if(obj is Entity e && e.LayerId==layer && !(e is AttributeDefinition) &&
                         !(e is AttributeReference))matches.Add(child);
@@ -415,10 +477,79 @@ public sealed class BlockLayerRemoval
                 result.Add(new LayerPick{Path=chain.ToArray(),Layer=layer,Ids=content.Matches,Name=record.Name});
             foreach(var child in content.Children)stack.Push((child,false));
         }
-        if(!result.Any(m=>m.Path.SequenceEqual(path)))
-            throw new InvalidOperationException("未能确认点选位置，已取消此次取层。");
-        if(skipped>0)result[0].Name+=$"（跳过 {skipped} 个锁定或不支持的块）";
+        if(skipped>0&&result.Count>0)result[0].Name+=$"（跳过 {skipped} 个锁定或不支持的块）";
         return result;
+    }
+
+    static List<ObjectId[]> DynamicPaths(Transaction tr,List<LayerPick> picks)
+    {
+        var found=new Dictionary<string,ObjectId[]>();
+        foreach(var p in picks)
+            for(int i=0;i<p.Path.Length;i++)
+                if(IsDynamic(tr,(BlockReference)tr.GetObject(p.Path[i],OpenMode.ForRead)))
+                {
+                    var prefix=p.Path.Take(i+1).ToArray();
+                    found[BeamLayerPreview.PathKey(prefix)]=prefix;
+                }
+        return found.Values.ToList();
+    }
+
+    // Conversion changes entity IDs. Re-scan only the approved roots and layers,
+    // and abort the entire transaction if the preview no longer matches.
+    static string[] Signature(Transaction tr,List<LayerPick> picks)
+    {
+        var rows=new List<string>();
+        foreach(var p in picks)
+        {
+            var m=Matrix3d.Identity;
+            foreach(var i in p.Path)m=m*((BlockReference)tr.GetObject(i,OpenMode.ForRead)).BlockTransform;
+            foreach(var id in p.Ids)
+            {
+                var e=(Entity)tr.GetObject(id,OpenMode.ForRead);
+                var ext=e.GeometricExtents;
+                ext.TransformBy(m);
+                var a=ext.MinPoint;var b=ext.MaxPoint;
+                rows.Add($"{p.Path[0].Handle}/{p.Layer.Handle}/{id.ObjectClass.DxfName}/{a.X:F5}/{a.Y:F5}/{a.Z:F5}/{b.X:F5}/{b.Y:F5}/{b.Z:F5}");
+            }
+        }
+        return rows.OrderBy(r=>r,StringComparer.Ordinal).ToArray();
+    }
+
+    internal static void RemoveWithConversion(Database db,List<LayerPick> picks)
+    {
+        using var tr=db.TransactionManager.StartTransaction();
+        var before=Signature(tr,picks);
+        var limits=picks.GroupBy(p=>p.Layer).ToDictionary(g=>g.Key,g=>new HashSet<ObjectId>(g.Select(p=>p.Path[0])));
+        var paths=DynamicPaths(tr,picks);
+        int remaining=paths.Count;
+        while(paths.Count>0)
+        {
+            if(remaining--<=0)throw new InvalidOperationException("动态块范围已变化，已取消。");
+            var path=paths.OrderBy(p=>p.Length).First();
+            var id=path[0];
+            for(int i=0;i<path.Length-1;i++)
+            {
+                var parent=Definition(tr,id);
+                var child=path[i+1];
+                if(parent.GetBlockReferenceIds(true,true).Cast<ObjectId>().Any(other=>other!=id))
+                    child=Isolate(db,tr,id,parent)[child].Value;
+                id=child;
+            }
+            Definition(tr,id,true);
+            var br=(BlockReference)tr.GetObject(id,OpenMode.ForWrite);
+            if(!IsDynamic(tr,br))throw new InvalidOperationException("动态块已变化，已取消。");
+            var table=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForRead);
+            var name="TYPC_STATIC_"+id.Handle;
+            while(table.Has(name))name+="_";
+            br.ConvertToStaticBlock(name);
+            br.RecordGraphicsModified(true);
+            picks=limits.SelectMany(kv=>ScanLayer(tr,kv.Value,kv.Key)).ToList();
+            if(!before.SequenceEqual(Signature(tr,picks)))
+                throw new InvalidOperationException("转换后图元与高亮预览不一致，已回滚。");
+            paths=DynamicPaths(tr,picks);
+        }
+        RemoveBatch(db,picks);
+        tr.Commit();
     }
 
     internal static void RemoveBatch(Database db,List<LayerPick> picks)
@@ -426,6 +557,7 @@ public sealed class BlockLayerRemoval
         using var tr=db.TransactionManager.StartTransaction();
         foreach(var p in picks)
         {
+            foreach(var id in p.Path)Definition(tr,id);
             if(!ResolvePath(tr,db.CurrentSpaceId,p.Path).SequenceEqual(p.Path)||
                !Collect(tr,p.Path,p.Layer).Ids.SequenceEqual(p.Ids))
                 throw new InvalidOperationException("预览后图块发生变化，已取消。");
