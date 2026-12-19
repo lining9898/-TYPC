@@ -8,11 +8,11 @@ internal static class TypcMenuChecks
         void Test(bool ok,string message){if(!ok)throw new Exception(message);n++;}
         var commands=TypcToolCatalog.All.Select(x=>x.Code).ToArray();
         Test(commands.Distinct(StringComparer.OrdinalIgnoreCase).Count()==commands.Length,"one real command per catalog entry");
-        Test(TypcToolCatalog.Areas().SequenceEqual(new[]{"通用工具","图纸校审"}),"no empty future feature in top level");
+        Test(TypcToolCatalog.Areas().SequenceEqual(new[]{"通用工具","图纸校审","构件深化"}),"no empty future feature in top level");
         Test(TypcToolCatalog.Groups("通用工具").SequenceEqual(new[]{"图纸编号","批量打印","图块处理","文字处理","线型管理"}),"drafting has stable second-level groups");
         Test(TypcToolCatalog.SidebarAreas().SequenceEqual(new[]{"通用工具","图纸校审","计算工具","构件深化","AI 助手"}),"sidebar sections");
-        Test(TypcToolCatalog.Search("计算工具").Length==0&&TypcToolCatalog.Search("构件深化").Length==0,"reserved sections have no commands");
-        Test(TypcToolCatalog.Groups("构件深化").Length==0,"future modules can register later and are not shown as disabled commands");
+        Test(TypcToolCatalog.Search("计算工具").Length==0&&TypcToolCatalog.Search("构件深化").Single().Code=="YZLT","stair tool is discoverable");
+        Test(TypcToolCatalog.Groups("构件深化").Single()=="预制楼梯" && TypcToolCatalog.Search("YZLT").Single().Label=="测试中","stair tool remains in testing");
         Test(TypcToolCatalog.Search("  ljjsdb ").Single().Label=="梁宽校审","case-insensitive search by command");
         Test(TypcToolCatalog.Search("线型").Length==3,"search finds related tools");
         Test(TypcToolCatalog.Search(" ").Length==0,"empty search does not flood results");
@@ -23,7 +23,7 @@ internal static class TypcMenuChecks
         Test(TypcToolCatalog.Roots.Where(x=>x.Area=="图纸校审").Select(x=>x.Code).SequenceEqual(new[]{"LJJSDB","DHBLK"}),"review roots");
         Test(TypcToolCatalog.SlabActions.Select(x=>x.Code).SequenceEqual(new[]{"DHBLK","DHBLKCLEAR"}),"slab actions");
         Test(TypcToolCatalog.WidthActions.Select(x=>x.Code).SequenceEqual(new[]{"LJJSDB","LJJSJG","LJJSFH","LJJSSZ","LJJSQF","LJJSQC"}),"six width actions");
-        Test(TypcToolCatalog.Roots.Where(x=>x.Area=="通用工具").GroupBy(x=>x.Group).Select(g=>g.Count()).SequenceEqual(new[]{1,2,3,1,3}),"group actions");
+        Test(TypcToolCatalog.Roots.Where(x=>x.Area=="通用工具").GroupBy(x=>x.Group).Select(g=>g.Count()).SequenceEqual(new[]{1,2,4,1,3}),"group actions");
         ColumnOutline Column(string layer,double x,double y,double w)=>new ColumnOutline(layer,new[]{
             new BeamEdge(x,y,x+w,y),new BeamEdge(x+w,y,x+w,y+w),new BeamEdge(x+w,y+w,x,y+w),new BeamEdge(x,y+w,x,y)});
         var col=Column("柱",1000,2000,500);

@@ -17,11 +17,27 @@ public sealed class StairCommands
         var doc=App.DocumentManager.MdiActiveDocument;
         var ed=doc.Editor;
         var s=StairSpec.Sample();
+        var selected=ObjectId.Null;
         try{
             while(true){
-                using var f=new StairForm(s);
+                using var f=new StairForm(s,!selected.IsNull);
                 var result=Autodesk.AutoCAD.ApplicationServices.Application.ShowModalDialog(f);
                 s=f.Spec;
+                if(result==DialogResult.Yes){
+                    var pick=ed.GetEntity("\n选择已布置的 TYPC 梯段块：");
+                    if(pick.Status==PromptStatus.OK){
+                        using var read=doc.Database.TransactionManager.StartOpenCloseTransaction();
+                        try{
+                            s=StairPlacement.Read(read,pick.ObjectId);
+                            selected=pick.ObjectId;
+                        }catch(System.Exception e){App.ShowAlertDialog(e.Message);}
+                    }
+                    continue;
+                }
+                if(result==DialogResult.Ignore){
+                    StairPlacement.Place(s,selected);
+                    return;
+                }
                 if(result==DialogResult.Retry){
                     var opt=new PromptEntityOptions("\n选择梯段侧面轮廓多段线（高端在左或右）：");
                     opt.SetRejectMessage("\n请选择轻量多段线");opt.AddAllowedClass(typeof(Polyline),true);
@@ -39,9 +55,10 @@ public sealed class StairCommands
                 if(pt.Status!=PromptStatus.OK)return;
                 var origin=pt.Value.TransformBy(ed.CurrentUserCoordinateSystem);
                 Generate(s,origin);
+                if(!selected.IsNull)ed.WriteMessage("\n详图按当前窗口参数生成。已布置的梯段仅在点击“更新梯段”时改变。");
                 return;
             }
-        }catch(System.Exception e){ed.WriteMessage("\nYZLT 未完成："+e.Message+"。请检查天正 TDimMP 是否可用，未用零散 CAD 标注替代。");}
+        }catch(System.Exception e){ed.WriteMessage("\nYZLT 未完成："+e.Message+"");}
     }
     internal static void Generate(StairSpec s,Point3d origin){
         var doc=App.DocumentManager.MdiActiveDocument;
@@ -74,8 +91,8 @@ public sealed class StairCommands
         }finally{db.ObjectAppended-=Added;App.SetSystemVariable("OSMODE",os);}
         ed.WriteMessage("\n"+s.编号+" 已绘制，天正尺寸链 "+count+" 排。钢筋与埋件为待复核示意。");
     }
-    internal static void Draw(Database db,Transaction tr,StairSheet sheet,Point3d origin){
-        var space=(BlockTableRecord)tr.GetObject(db.CurrentSpaceId,OpenMode.ForWrite);
+    internal static void Draw(Database db,Transaction tr,StairSheet sheet,Point3d origin,BlockTableRecord? target=null){
+        var space=target??(BlockTableRecord)tr.GetObject(db.CurrentSpaceId,OpenMode.ForWrite);
         var lt=(LayerTable)tr.GetObject(db.LayerTableId,OpenMode.ForRead);
         foreach(var m in sheet.Marks.Where(q=>q.Layer!="PUB_DIM")){
             if(!lt.Has(m.Layer)){

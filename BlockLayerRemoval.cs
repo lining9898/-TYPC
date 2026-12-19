@@ -1,0 +1,494 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.EditorInput;
+using Autodesk.AutoCAD.Geometry;
+using Autodesk.AutoCAD.Runtime;
+using Forms = System.Windows.Forms;
+using App = Autodesk.AutoCAD.ApplicationServices.Application;
+
+namespace CadDrawingNumber;
+
+public sealed class BlockLayerRemoval
+{
+    sealed class LayerInfo
+    {
+        internal string Name = "";
+        internal ObjectId Id;
+        internal bool Locked;
+        internal int Count, Nested, Attributes;
+        public override string ToString() =>
+            Name + "    ·    " + Count + " 个图元" + (Locked ? "    [锁定]" : "");
+    }
+
+    static BlockTableRecord Definition(Transaction tr, ObjectId id)
+    {
+        var br = tr.GetObject(id, OpenMode.ForRead) as BlockReference;
+        if (br == null || br is MInsertBlock || br.IsDynamicBlock)
+            throw new InvalidOperationException("请选择普通静态图块，暂不处理动态块或多重插入。");
+        var def = (BlockTableRecord)tr.GetObject(br.BlockTableRecord, OpenMode.ForRead);
+        if (def.IsLayout || def.IsAnonymous || def.IsDependent || def.IsFromExternalReference ||
+            def.IsFromOverlayReference || def.IsDynamicBlock)
+            throw new InvalidOperationException("不处理外部参照、匿名块或动态块。");
+        var layer = (LayerTableRecord)tr.GetObject(br.LayerId, OpenMode.ForRead);
+        if (layer.IsLocked) throw new InvalidOperationException("所选块所在图层已锁定。");
+        return def;
+    }
+
+    static LayerInfo[] Layers(Transaction tr, BlockTableRecord def)
+    {
+        var layers = new Dictionary<ObjectId, LayerInfo>();
+        foreach (ObjectId id in def)
+        {
+            var e = (Entity)tr.GetObject(id, OpenMode.ForRead);
+            if (!layers.TryGetValue(e.LayerId, out var item))
+            {
+                var layer = (LayerTableRecord)tr.GetObject(e.LayerId, OpenMode.ForRead);
+                layers[e.LayerId] = item = new LayerInfo { Name = layer.Name, Id = e.LayerId, Locked = layer.IsLocked };
+            }
+            if (e is AttributeDefinition) item.Attributes++;
+            else
+            {
+                item.Count++;
+                if (e is BlockReference) item.Nested++;
+            }
+        }
+        return layers.Values.OrderBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+    }
+
+    internal static ObjectId PickLayer(Transaction tr, ObjectId block, ObjectId hit)
+    {
+        var def = Definition(tr, block);
+        var entity = tr.GetObject(hit, OpenMode.ForRead) as Entity;
+        if (entity == null || entity.OwnerId != def.ObjectId || entity is AttributeReference ||
+            entity is AttributeDefinition || entity is BlockReference) return ObjectId.Null;
+        return entity.LayerId;
+    }
+
+    // Resolve by ownership, independent of the order returned by GetContainers.
+    internal static ObjectId[] ResolvePath(Transaction tr, ObjectId space, ObjectId[] containers)
+    {
+        var remaining = containers.ToList();
+        var path = new List<ObjectId>();
+        var owner = space;
+        while (remaining.Count > 0)
+        {
+            int index = remaining.FindIndex(id => id.Database == space.Database &&
+                tr.GetObject(id, OpenMode.ForRead).OwnerId == owner);
+            if (index < 0) throw new InvalidOperationException("无法确认嵌套路径，请选择当前空间中的普通静态块。");
+            var id = remaining[index];
+            remaining.RemoveAt(index);
+            owner = Definition(tr, id).ObjectId;
+            path.Add(id);
+        }
+        return path.ToArray();
+    }
+
+    [CommandMethod("BLDL", CommandFlags.Modal | CommandFlags.NoBlockEditor)]
+    public void Run()
+    {
+        var doc = App.DocumentManager.MdiActiveDocument;
+        if (doc == null) return;
+        Editor ed = doc.Editor;
+        try
+        {
+            var db = doc.Database;
+            PromptSelectionResult selection;
+            var pickAdd=App.GetSystemVariable("PICKADD");
+            bool adjust=Convert.ToInt32(pickAdd)==0;
+            try
+            {
+                if(adjust)App.SetSystemVariable("PICKADD",1);
+                selection = ed.GetSelection(new PromptSelectionOptions {
+                MessageForAdding = "\n选择父块，Shift 框选取消，空格或回车确认：",
+                AllowDuplicates = false
+            }, new SelectionFilter(new[] { new TypedValue((int)DxfCode.Start,"INSERT") }));
+            }
+            finally { if(adjust)App.SetSystemVariable("PICKADD",pickAdd); }
+            if (selection.Status != PromptStatus.OK) return;
+            var targets = new HashSet<ObjectId>(selection.Value.GetObjectIds());
+            if (targets.Count == 0) return;
+            var groups = new List<List<LayerPick>>();
+            ed.WriteMessage($"\n已选 {targets.Count} 个块。点选取层，范围包含已选父块及全部可编辑子块，不限块名。保留属性和子块参照。");
+            using (var preview = new BeamLayerPreview(db,ed))
+            {
+                while (true)
+                {
+                    var prompt = new PromptPointOptions(
+                        $"\n已选 {groups.Count} 层，共 {groups.SelectMany(g=>g).Sum(x=>x.Ids.Length)} 个图元。点选取层，Shift 框选取消整层 [撤回(U)/图层列表(L)] <空格或回车确认删除>：")
+                        {AllowNone=true};
+                    prompt.Keywords.Add("U","U","撤回(U)");
+                    prompt.Keywords.Add("L","L","图层列表(L)");
+                    // GetPoint accepts a first corner in empty space, unlike a nested entity prompt.
+                    PromptPointResult input;
+                    bool subtract;
+                    var osmode=App.GetSystemVariable("OSMODE");
+                    try
+                    {
+                        App.SetSystemVariable("OSMODE",Convert.ToInt32(osmode)|16384);
+                        input=ed.GetPoint(prompt);
+                        subtract=(Forms.Control.ModifierKeys & Forms.Keys.Shift)!=0;
+                    }
+                    finally { App.SetSystemVariable("OSMODE",osmode); }
+                    if (input.Status==PromptStatus.None) break;
+                    if (input.Status==PromptStatus.Keyword)
+                    {
+                        if (input.StringResult=="L")
+                        {
+                            if(groups.Count>0) { ed.WriteMessage("\n请先用 U 撤回已选图层，再使用列表模式。");continue; }
+                            if(targets.Count!=1) { ed.WriteMessage("\n列表模式请只选一个目标块。");continue; }
+                            ShowList(db,ed,new[]{targets.Single()});
+                            return;
+                        }
+                        if (groups.Count>0) groups.RemoveAt(groups.Count-1);
+                    }
+                    else if(input.Status==PromptStatus.OK && subtract)
+                    {
+                        if(groups.Count==0){ed.WriteMessage("\n当前未选中任何图层。");continue;}
+                        var second=ed.GetCorner("\n指定取消范围的另一角点（向右全包，向左交叉）：",input.Value);
+                        if(second.Status!=PromptStatus.OK)return;
+                        using var view=ed.GetCurrentView();
+                        var eye=Matrix3d.Rotation(-view.ViewTwist,view.ViewDirection,view.Target)
+                            *Matrix3d.Displacement(view.Target-Point3d.Origin)
+                            *Matrix3d.PlaneToWorld(view.ViewDirection);
+                        var wcsToView=eye.Inverse();
+                        var ucsToView=wcsToView*ed.CurrentUserCoordinateSystem;
+                        var first=input.Value.TransformBy(ucsToView);
+                        var last=second.Value.TransformBy(ucsToView);
+                        if(Math.Abs(first.X-last.X)<1e-9||Math.Abs(first.Y-last.Y)<1e-9)continue;
+                        using var read=db.TransactionManager.StartOpenCloseTransaction();
+                        var removed=groups.RemoveAll(g=>g.Any(p=>TouchesWindow(read,p,wcsToView,first,last)));
+                        ed.WriteMessage($"\n已取消 {removed} 个图层，剩余 {groups.Count} 层。");
+                    }
+                    else if (input.Status==PromptStatus.OK)
+                    {
+                        var hit=ed.GetNestedEntity(new PromptNestedEntityOptions("\n点选块内图元："){
+                            UseNonInteractivePickPoint=true,NonInteractivePickPoint=input.Value
+                        });
+                        if(hit.Status!=PromptStatus.OK){ed.WriteMessage("\n未点中图元，请重选。");continue;}
+                        var containers=hit.GetContainers()??new ObjectId[0];
+                        if (!containers.Any(targets.Contains)) {ed.WriteMessage("\n不属于已选图块，已忽略。");continue;}
+                        try
+                        {
+                            using var read=db.TransactionManager.StartOpenCloseTransaction();
+                            var path=ResolvePath(read,db.CurrentSpaceId,containers);
+                            if(!targets.Contains(path[0]))continue;
+                            var layer=PickLayer(read,path.Last(),hit.ObjectId);
+                            if(layer.IsNull){ ed.WriteMessage("\n请点选块内普通图元，属性不参与删除。");continue; }
+                            if(groups.Any(g=>g[0].Layer==layer)){
+                                ed.WriteMessage("\n该图层已覆盖全部已选父块，无需重复点选。");continue;
+                            }
+                            var matches=CollectMatches(read,targets,path,layer);
+                            groups.Add(matches);
+                            ed.WriteMessage($"\n{matches[0].Name}，匹配 {matches.Count} 个块，新增 {matches.Sum(m=>m.Ids.Length)} 个图元。");
+                        }
+                        catch(InvalidOperationException e){ed.WriteMessage("\n"+e.Message);continue;}
+                    }
+                    else return;
+                    var desired=new Dictionary<string,ObjectId[]>();
+                    foreach(var group in groups.SelectMany(g=>g))
+                        foreach(var id in group.Ids){
+                            var full=group.Path.Concat(new[]{id}).ToArray();
+                            desired.Add(BeamLayerPreview.PathKey(full),full);
+                        }
+                    if(preview.SyncPaths(desired)!=desired.Count)
+                        throw new InvalidOperationException("部分图元无法高亮，已取消本次删除。");
+                }
+            }
+            if(groups.Count==0)return;
+            RemoveBatch(db,groups.SelectMany(g=>g).ToList());
+            ed.Regen();
+            ed.WriteMessage($"\n已清理 {groups.Count} 层，共删除 {groups.SelectMany(g=>g).Sum(x=>x.Ids.Length)} 个图元。U 可撤销整批。");
+        }
+        catch(System.Exception ex){ed.WriteMessage("\n块内删层："+ex.Message);}
+    }
+
+    internal static bool TouchesWindow(Transaction tr,LayerPick pick,Matrix3d worldToView,Point3d first,Point3d last)
+    {
+        var transform=worldToView;
+        foreach(var id in pick.Path)
+            transform=transform*((BlockReference)tr.GetObject(id,OpenMode.ForRead)).BlockTransform;
+        double left=Math.Min(first.X,last.X),right=Math.Max(first.X,last.X);
+        double bottom=Math.Min(first.Y,last.Y),top=Math.Max(first.Y,last.Y);
+        bool crossing=first.X>last.X;
+        using var box=new Polyline(4);
+        box.AddVertexAt(0,new Point2d(left,bottom),0,0,0);
+        box.AddVertexAt(1,new Point2d(right,bottom),0,0,0);
+        box.AddVertexAt(2,new Point2d(right,top),0,0,0);
+        box.AddVertexAt(3,new Point2d(left,top),0,0,0);
+        box.Closed=true;
+        using var plane=new Plane(Point3d.Origin,Vector3d.ZAxis);
+        foreach(var id in pick.Ids)
+        {
+            var source=(Entity)tr.GetObject(id,OpenMode.ForRead);
+            if(!source.Bounds.HasValue)continue;
+            var ext=source.GeometricExtents;
+            ext.TransformBy(transform);
+            bool Outside(Extents3d b)=>b.MaxPoint.X<left||b.MinPoint.X>right||b.MaxPoint.Y<bottom||b.MinPoint.Y>top;
+            bool Inside(Extents3d b)=>b.MinPoint.X>=left&&b.MaxPoint.X<=right&&b.MinPoint.Y>=bottom&&b.MaxPoint.Y<=top;
+            if(Outside(ext))continue;
+            if(Inside(ext))return true;
+            try
+            {
+                using var copy=source.GetTransformedCopy(transform);
+                var bounds=copy.GeometricExtents;
+                if(Outside(bounds))continue;
+                if(Inside(bounds))return true;
+                if(!crossing)continue;
+                if(!(copy is Curve curve))return true;
+                using var intersections=new Point3dCollection();
+                curve.IntersectWith(box,Intersect.OnBothOperands,plane,intersections,IntPtr.Zero,IntPtr.Zero);
+                if(intersections.Count>0)return true;
+            }
+            catch(Autodesk.AutoCAD.Runtime.Exception)
+            {
+                // Some proxy objects cannot be transformed or intersected.
+                if(crossing)return true;
+            }
+        }
+        return false;
+    }
+
+    internal sealed class LayerPick
+    {
+        internal ObjectId[] Path=Array.Empty<ObjectId>(), Ids=Array.Empty<ObjectId>();
+        internal ObjectId Layer;
+        internal string Name="";
+    }
+
+    internal static LayerPick Collect(Transaction tr,ObjectId[] path,ObjectId layer)
+    {
+        var record=(LayerTableRecord)tr.GetObject(layer,OpenMode.ForRead);
+        if(record.IsLocked)throw new InvalidOperationException("目标图层已锁定。");
+        var def=Definition(tr,path.Last());
+        var ids=def.Cast<ObjectId>().Where(id=>tr.GetObject(id,OpenMode.ForRead) is Entity e &&
+            e.LayerId==layer && !(e is BlockReference) && !(e is AttributeDefinition) && !(e is AttributeReference)).ToArray();
+        if(ids.Length==0)throw new InvalidOperationException("没有可删除的普通图元。");
+        return new LayerPick{Path=path,Layer=layer,Ids=ids,Name=def.Name+" / "+record.Name};
+    }
+
+    // Cache geometry by definition, but retain every insertion path for highlighting
+    // and copy-on-write. A missing layer in an ancestor must not stop traversal.
+    internal static List<LayerPick> CollectMatches(Transaction tr, HashSet<ObjectId> roots,
+        ObjectId[] path, ObjectId layer)
+    {
+        if(path.Length==0 || !roots.Contains(path[0]))
+            throw new InvalidOperationException("点选位置不在已选范围。");
+        var record=(LayerTableRecord)tr.GetObject(layer,OpenMode.ForRead);
+        if(record.IsLocked)throw new InvalidOperationException("目标图层已锁定。");
+        var result=new List<LayerPick>();
+        var cache=new Dictionary<ObjectId,(ObjectId[] Children,ObjectId[] Matches)>();
+        var stack=new Stack<(ObjectId Id,bool Leaving)>();
+        var active=new HashSet<ObjectId>();
+        var chain=new List<ObjectId>();
+        int skipped=0;
+        foreach(var root in roots)stack.Push((root,false));
+        while(stack.Count>0)
+        {
+            var (id,leaving)=stack.Pop();
+            if(leaving){
+                active.Remove(id);
+                chain.RemoveAt(chain.Count-1);
+                continue;
+            }
+            BlockTableRecord def;
+            try { def=Definition(tr,id); }
+            catch(InvalidOperationException) { skipped++;continue; }
+            if(!active.Add(def.ObjectId))throw new InvalidOperationException("检测到循环引用，已停止选层。");
+            chain.Add(id);
+            stack.Push((def.ObjectId,true));
+            if(!cache.TryGetValue(def.ObjectId,out var content))
+            {
+                var children=new List<ObjectId>();
+                var matches=new List<ObjectId>();
+                foreach(ObjectId child in def)
+                {
+                    var obj=tr.GetObject(child,OpenMode.ForRead);
+                    if(obj is BlockReference)children.Add(child);
+                    else if(obj is Entity e && e.LayerId==layer && !(e is AttributeDefinition) &&
+                        !(e is AttributeReference))matches.Add(child);
+                }
+                content=(children.ToArray(),matches.ToArray());
+                cache.Add(def.ObjectId,content);
+            }
+            if(content.Matches.Length>0)
+                result.Add(new LayerPick{Path=chain.ToArray(),Layer=layer,Ids=content.Matches,Name=record.Name});
+            foreach(var child in content.Children)stack.Push((child,false));
+        }
+        if(!result.Any(m=>m.Path.SequenceEqual(path)))
+            throw new InvalidOperationException("未能确认点选位置，已取消此次取层。");
+        if(skipped>0)result[0].Name+=$"（跳过 {skipped} 个锁定或不支持的块）";
+        return result;
+    }
+
+    internal static void RemoveBatch(Database db,List<LayerPick> picks)
+    {
+        using var tr=db.TransactionManager.StartTransaction();
+        foreach(var p in picks)
+        {
+            if(!ResolvePath(tr,db.CurrentSpaceId,p.Path).SequenceEqual(p.Path)||
+               !Collect(tr,p.Path,p.Layer).Ids.SequenceEqual(p.Ids))
+                throw new InvalidOperationException("预览后图块发生变化，已取消。");
+        }
+        // Cache each isolated insertion, not its shared definition. Sibling selections
+        // then follow the same cloned parent without invalidating the original paths.
+        var maps=new Dictionary<ObjectId,IdMapping?>();
+        // All selected occurrences of a nested definition share the edited copy.
+        // Keeping them linked also lets subsequent BLDL runs match them again.
+        var nested=new Dictionary<ObjectId,(ObjectId Definition,IdMapping? Mapping)>();
+        var erased=new HashSet<ObjectId>();
+        foreach(var p in picks)
+        {
+            IdMapping? map=null;
+            for(int depth=0;depth<p.Path.Length;depth++)
+            {
+                var original=p.Path[depth];
+                var id=map==null?original:map[original].Value;
+                if(maps.TryGetValue(id,out map))continue;
+                var def=Definition(tr,id);
+                if(depth>0 && nested.TryGetValue(def.ObjectId,out var shared))
+                {
+                    var br=(BlockReference)tr.GetObject(id,OpenMode.ForWrite);
+                    if(br.BlockTableRecord!=shared.Definition)br.BlockTableRecord=shared.Definition;
+                    map=shared.Mapping;
+                }
+                else
+                {
+                    if(def.GetBlockReferenceIds(true,true).Cast<ObjectId>().Any(other=>other!=id))
+                        map=Isolate(db,tr,id,def);
+                    if(depth>0)nested.Add(def.ObjectId,(Definition(tr,id).ObjectId,map));
+                }
+                maps.Add(id,map);
+                ((BlockReference)tr.GetObject(id,OpenMode.ForWrite)).RecordGraphicsModified(true);
+            }
+            foreach(var original in p.Ids)
+            {
+                var id=map==null?original:map[original].Value;
+                if(erased.Add(id))tr.GetObject(id,OpenMode.ForWrite).Erase();
+            }
+        }
+        tr.Commit();
+    }
+
+    static void ShowList(Database db,Editor ed,ObjectId[] path)
+    {
+        try
+        {
+            string name;
+            int refs;
+            LayerInfo[] layers;
+            using (var tr = db.TransactionManager.StartOpenCloseTransaction())
+            {
+                var def = Definition(tr, path.Last());
+                name = string.Join(" → ", path.Select(id => Definition(tr,id).Name));
+                refs = def.GetBlockReferenceIds(true, true).Count;
+                layers = Layers(tr, def);
+            }
+            if (layers.Length == 0) { ed.WriteMessage("\n该块没有图元。"); return; }
+            using var dialog = new Forms.Form {
+                Text = "块内删层  ·  " + name, ClientSize = new System.Drawing.Size(490, 435),
+                Font = new System.Drawing.Font("Microsoft YaHei UI", 9),
+                FormBorderStyle = Forms.FormBorderStyle.FixedDialog,
+                StartPosition = Forms.FormStartPosition.CenterParent, MaximizeBox = false, MinimizeBox = false
+            };
+            var title = new Forms.Label { Left=16, Top=14, Width=458, Text="选择一个图层。只删除块内直接图元，保留图层定义和块外对象。" };
+            var list = new Forms.ListBox { Left=16, Top=44, Width=458, Height=202, HorizontalScrollbar=true };
+            list.Items.AddRange(layers);
+            var all = new Forms.CheckBox { Left=16, Top=251, Width=458, Text=$"同步修改最内层块的全部引用（直接参照 {refs} 个，含其他父块内的引用）" };
+            var info = new Forms.Label { Left=16, Top=284, Width=458, Height=92 };
+            var ok = new Forms.Button { Left=224, Top=385, Width=146, Height=34, Enabled=false, DialogResult=Forms.DialogResult.OK, Text="删除所选层图元" };
+            var cancel = new Forms.Button { Left=380, Top=385, Width=94, Height=34, Text="取消", DialogResult=Forms.DialogResult.Cancel };
+            dialog.Controls.AddRange(new Forms.Control[]{title,list,all,info,ok,cancel});
+            dialog.CancelButton=cancel;
+            void Preview()
+            {
+                var item = list.SelectedItem as LayerInfo;
+                ok.Enabled = item != null && !item.Locked && item.Count > 0;
+                if (item == null) { info.Text="请在上方选择图层。"; return; }
+                var scope = all.Checked ? "将修改共享块定义，所有引用都会变化。" :
+                    path.Length > 1 ? "仅修改点中的子块实例，必要时沿路径生成独立块名。" :
+                    refs > 1 ? "仅所选块生效，将为它生成独立块名。" : "仅修改这个块定义。";
+                info.Text = (item.Locked ? "图层已锁定，不能删除。" : scope) +
+                    $"\n删除 {item.Count} 个图元，保留 {item.Attributes} 个属性定义。" +
+                    (item.Nested > 0 ? $"\n其中 {item.Nested} 个子块参照将整块移除，不修改子块定义。" : "\n不深入子块内部。") +
+                    (layers.Sum(l=>l.Count+l.Attributes)==item.Count ? "\n注意：删除后块将为空。" : "");
+            }
+            list.SelectedIndexChanged += (_,_) => Preview();
+            all.CheckedChanged += (_,_) => Preview();
+            Preview();
+            if (App.ShowModalDialog(dialog) != Forms.DialogResult.OK || list.SelectedItem is not LayerInfo choice) return;
+            var result = RemovePath(db,path,choice.Id,all.Checked,choice.Count);
+            ed.Regen();
+            ed.WriteMessage($"\n图块 [{result}] 已删除图层 [{choice.Name}] 上的 {choice.Count} 个图元。可用 U 撤销。");
+        }
+        catch (System.Exception ex) { ed.WriteMessage("\n块内删层：" + ex.Message); }
+    }
+
+    static IdMapping Isolate(Database db, Transaction tr, ObjectId selected, BlockTableRecord source)
+    {
+            var ids = source.Cast<ObjectId>().ToArray();
+            var table = (BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForWrite);
+            int suffix=0;
+            string name;
+            var prefix = source.Name.Substring(0,Math.Min(220,source.Name.Length));
+            do { name=prefix+"_BLDL_"+(++suffix); } while (table.Has(name));
+            var target = new BlockTableRecord {Name=name,Origin=source.Origin,Units=source.Units,
+                Explodable=source.Explodable,BlockScaling=source.BlockScaling,Comments=source.Comments};
+            table.Add(target);
+            tr.AddNewlyCreatedDBObject(target,true);
+            var map=new IdMapping();
+            db.DeepCloneObjects(new ObjectIdCollection(ids),target.ObjectId,map,false);
+            foreach(var id in ids)
+                if(!map.Contains(id)||!map[id].IsCloned||map[id].Value==id)
+                    throw new InvalidOperationException("无法安全复制图元，已取消。");
+            var br=(BlockReference)tr.GetObject(selected,OpenMode.ForWrite);
+            br.BlockTableRecord=target.ObjectId;
+            br.RecordGraphicsModified(true);
+            return map;
+    }
+
+    internal static string RemovePath(Database db,ObjectId[] path,ObjectId layer,bool all,int expected)
+    {
+        using var tr = db.TransactionManager.StartTransaction();
+        if (path.Length == 0 || !ResolvePath(tr,db.CurrentSpaceId,path).SequenceEqual(path))
+            throw new InvalidOperationException("嵌套路径已变化，请重新点选。");
+        var selected = path[0];
+        // A single child reference can have many visible instances through a shared parent.
+        // Isolate from the outside in and follow the mapped child after each clone.
+        for (int i=0; i<path.Length; i++)
+        {
+            var def = Definition(tr, selected);
+            var next = i+1<path.Length ? path[i+1] : ObjectId.Null;
+            if (!all && def.GetBlockReferenceIds(true,true).Cast<ObjectId>().Any(id=>id!=selected))
+            {
+                var map = Isolate(db,tr,selected,def);
+                if (!next.IsNull) next=map[next].Value;
+            }
+            if (!next.IsNull) selected=next;
+        }
+        var source = Definition(tr,selected);
+        if (((LayerTableRecord)tr.GetObject(layer,OpenMode.ForRead)).IsLocked)
+            throw new InvalidOperationException("目标图层已锁定。");
+        var ids = source.Cast<ObjectId>().ToArray();
+        var remove = ids.Where(id => tr.GetObject(id,OpenMode.ForRead) is Entity e &&
+            e.LayerId == layer && !(e is AttributeDefinition)).ToArray();
+        if (remove.Length == 0 || remove.Length != expected)
+            throw new InvalidOperationException("图块内容已变化，请重新选择。");
+        var refs = source.GetBlockReferenceIds(true,true).Cast<ObjectId>().ToArray();
+        if (!all && refs.Any(id=>id!=selected))
+            throw new InvalidOperationException("未能隔离所选子块，已取消。");
+        foreach(var id in remove)tr.GetObject(id,OpenMode.ForWrite).Erase();
+        {
+            foreach(var id in refs){
+                var br=(BlockReference)tr.GetObject(id,OpenMode.ForRead);
+                if(((LayerTableRecord)tr.GetObject(br.LayerId,OpenMode.ForRead)).IsLocked)
+                    throw new InvalidOperationException("存在锁定图层上的同名块，已取消。可改用仅所选块。");
+                ((BlockReference)tr.GetObject(id,OpenMode.ForWrite)).RecordGraphicsModified(true);
+            }
+        }
+        var result=source.Name;
+        tr.Commit();
+        return result;
+    }
+}

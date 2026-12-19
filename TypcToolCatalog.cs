@@ -16,12 +16,12 @@ internal static class TypcToolCatalog
 {
     // Add feature metadata here. UI renders the resulting hierarchy, not hard-coded button grids.
     internal static readonly TypcTool[] All = {
-        new("构件深化","预制楼梯","测试中","YZLT","预制楼梯深化、楼梯参数、预留预埋、配筋和出图"),
         new("通用工具","图纸编号","批量图号","THBH","框选范围，顺序编排图号"),
         new("通用工具","批量打印","批量打印","PLDY","模型空间图框、矩形批量出图，单张或合并 PDF、打印机"),
         new("通用工具","批量打印","生成图纸目录","TZML","模型空间生成 CAD 表格和 Excel 图纸目录"),
         new("通用工具","图块处理","分堆成块","BBLK","按聚簇距离自动分组"),
         new("通用工具","图块处理","图元加块","ADDBLK","把图元加入已有图块"),
+        new("通用工具","图块处理","块内删层","BLDL","先选块，再点选取层，父块及各级子块同层高亮。两步均按空格或回车确认，U 撤回"),
         new("通用工具","图块处理","同名选择","SELBLK","选中相同名称的图块"),
         new("通用工具","文字处理","批量前后缀","WZQF","为文字或图块属性增添前后缀"),
         new("通用工具","线型管理","文字线型","WZXX","创建带文字的自定义线型"),
@@ -35,6 +35,7 @@ internal static class TypcToolCatalog
         new("图纸校审","梁校审","梁宽校审设置","LJJSSZ","单位、找边范围及偏差容差"),
         new("图纸校审","梁校审","框选清除标记","LJJSQF","只清除框内校审标记"),
         new("图纸校审","梁校审","清除当前空间标记","LJJSQC","仅清除当前空间校审标记"),
+        new("构件深化","预制楼梯","测试中","YZLT","预制楼梯深化、楼梯参数、预留预埋、配筋和出图"),
         new("AI 助手","本机","校审记录","TYAIREV","查看当前空间最近的梁宽及叠合板测量依据"),
         new("AI 助手","本机","模型设置","TYAICFG","仅保存本机模型预设，尚未联网"),
     };
@@ -63,14 +64,15 @@ internal static class TypcToolCatalog
     internal static string Glyph(string code) => code switch
     {
         "LJJSDB" or "LJJSFH" => "ruler", "LJJSJG" => "target", "THBH" or "PLDY" or "TZML" => "pages",
+        "YZLT" => "block",
         "TYAIREV" => "review", "TYAICFG" => "settings",
-        "DHBLK" or "DHBLKCLEAR" => "slab", "BBLK" or "ADDBLK" or "SELBLK" => "block", "WZQF" => "text",
+        "DHBLK" or "DHBLKCLEAR" => "slab", "BLDL" or "BBLK" or "ADDBLK" or "SELBLK" => "block", "WZQF" => "text",
         "WZXX" or "TAXX" or "LINETYPE" => "line", _ => "command"
     };
 
     internal static string[] Areas() => All.Select(x=>x.Area).Where(a=>a!="AI 助手").Distinct().ToArray();
     internal static string[] SidebarAreas() =>
-        Areas().Union(new[]{"计算工具","构件深化","AI 助手"}).ToArray();
+        Areas().Where(a=>a!="构件深化").Union(new[]{"计算工具","构件深化","AI 助手"}).ToArray();
     internal static string[] Groups(string area) =>
         All.Where(x=>x.Area==area).Select(x=>x.Group).Distinct().ToArray();
     internal static TypcTool[] Search(string? query) {

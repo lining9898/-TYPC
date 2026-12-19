@@ -10,6 +10,7 @@ using Autodesk.AutoCAD.Runtime;
 [assembly: CommandClass(typeof(CadDrawingNumber.DrawingNumberCommands))]
 [assembly: CommandClass(typeof(CadDrawingNumber.DrawingNumberPaletteCommands))]
 [assembly: CommandClass(typeof(CadDrawingNumber.BatchBlockCommands))]
+[assembly: CommandClass(typeof(CadDrawingNumber.BlockLayerRemoval))]
 [assembly: CommandClass(typeof(CadDrawingNumber.LinetypeCommands))]
 [assembly: CommandClass(typeof(CadDrawingNumber.TextPrefixSuffixCommands))]
 [assembly: CommandClass(typeof(CadDrawingNumber.BeamSectionCommands))]

@@ -24,6 +24,7 @@ internal sealed class StairSheet
     const string Body="楼梯_楼梯主体",Parts="构件_预埋件",Note="构件_文字",Table="构件_图表",Bars="楼梯_加强筋";
     internal StairSheet(StairSpec spec,int page=3){
         s=spec;h=s.字高*s.比例;
+        if(page==-1){Plan(0,0,false,true);return;}
         if(page<3){
             Plan(0,s.H+s.t2+12*h,false,page==1);
             Side(0,s.t2,page==2,page==1);
@@ -47,6 +48,13 @@ internal sealed class StairSheet
         Marks.Add(new StairMark{Points=new[]{Pt(a,b),Pt(c,d),Pt(c+(v?offset:0),d+(v?0:offset))},View=view,Layer="PUB_DIM",Color=4,Height=h});
     }
     void Title(string title)=>Label(0,-3*h,(s.显示编号?s.编号+"  ":"")+title,2,1.12);
+    bool Symbol(string key,double px,double py,bool flip=false){
+        if(!StairSymbols.Items.TryGetValue(key,out var items))return false;
+        foreach(var m in items)Marks.Add(new StairMark{
+            Points=m.Points.Select(p=>Pt(px+p.X,py+(flip?-p.Y:p.Y))).ToArray(),
+            Closed=m.Closed,Radius=m.Radius,Color=4,Layer=Parts});
+        return true;
+    }
     void Plan(double ox,double oy,bool bottom,bool inserts){
         view++;x=ox;y=oy;double l=s.L,w=s.B;
         Path(Body,7,true,(0,-s.Left),(s.b1,-s.Left),(s.b1,0),(l,0),(l,w),(s.b1,w),(s.b1,w+s.Right),(0,w+s.Right));
@@ -72,7 +80,8 @@ internal sealed class StairSheet
             }
         }
         if(inserts)foreach(var item in s.Locations()){
-            Circle(item.x,item.y,h*.48);Label(item.x+h*.5,item.y+h*.45,item.part.代号,3,.8);
+            if(!Symbol(item.part.代号+"-PM",item.x,item.y,item.y==0))Circle(item.x,item.y,h*.48);
+            Label(item.x+h*.5,item.y+h*.45,item.part.代号,3,.8);
         }
         var cuts=new List<double>{0,s.b1,l-s.b2,l};
         if(!bottom&&!inserts)for(int i=1;i<s.N-1;i++)cuts.Add(s.b1+i*s.b);
@@ -95,8 +104,10 @@ internal sealed class StairSheet
         Dim(s.L,s.H,s.L,-s.t2,4*h);
         Label(0,s.H+h,"▽ "+(s.标高+s.H).ToString("0.##"));
         Label(s.L-s.b2, h,"▽ "+s.标高.ToString("0.##"));
-        if(inserts)foreach(var m in s.Locations()){
+        if(inserts)foreach(var m in s.Locations().GroupBy(q=>new{q.x,q.part.代号,q.part.H1,q.part.位置,q.part.立面偏移}).Select(g=>g.First())){
             var p=m.part;double z=s.Level(s.N-p.踏步);
+            if(Symbol(p.代号+"-LM",m.x,z+(p.位置=="踏面"?0:-p.H1)+p.立面偏移))continue;
+            z+=p.立面偏移;
             if(p.位置=="踏面")Line(m.x,z,m.x,z-h*1.5,4,Parts);
             else Circle(m.x,z-p.H1,h*.48);
         }
@@ -163,7 +174,7 @@ internal sealed class StairSheet
         double a=8*h+extraX,b=a+col+4*h+extraX,top=ht-low-extraY,baseY=top-10*h-s.Left-s.H-extraY;
         double base2=baseY-s.t2-12*h-s.B-s.Right-extraY;
         Plan(a,top,false,false);Plan(b,top,true,false);
-        Side(a,baseY,false,false);
+        Side(a,baseY,false,!s.分图);
         Side(b,shift+baseY,true,false);
         End(a,base2+s.B-s.t1,true,false);End(a,base2,false,false);
         Plan(b,base2,false,true);

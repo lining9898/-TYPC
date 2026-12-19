@@ -29,6 +29,7 @@ public class StairPart
     public double H1 {get;set;}=300;
     public bool 居中 {get;set;}=true;
     public bool 镜像 {get;set;}
+    public double 立面偏移 {get;set;}
 }
 public class StairSpec
 {
@@ -100,7 +101,7 @@ public class StairSpec
         if(销键孔&&(!Hole(D1,D2,S1,J1,E1,E2,b1,t1,B+Left+Right)||!Hole(D3,D4,S2,J2,E3,E4,b2,t2,B)))return "销键孔越界、重叠或深度不符";
         if(防滑槽&&(槽数<1||槽数>10||槽宽<=0||槽深>=t||槽距<槽宽||槽边距<槽宽/2||槽边距+(槽数-1)*槽距+槽宽/2>=Math.Min(b,b1)))return "防滑槽尺寸越界";
         if(滴水线&&(滴水宽<=0||滴水边距+滴水宽>=B||滴水深>=t))return "滴水线尺寸越界";
-        if(Parts.Count>60||Parts.Any(p=>p.踏步<1||p.踏步>=N||!(p.居中||p.L1>=0&&p.L1<=b)||!(p.H1>=0&&p.H1<= (p.位置=="踏面"?B:Level(N-p.踏步)+t2))||!new[]{"踏面","左侧","右侧"}.Contains(p.位置)||string.IsNullOrWhiteSpace(p.代号)))return "检查埋件位置、踏步和偏距";
+        if(Parts.Count>60||Parts.Any(p=>!(Math.Abs(p.立面偏移)<10000)||p.踏步<1||p.踏步>=N||!(p.居中||p.L1>=0&&p.L1<=b)||!(p.H1>=0&&p.H1<= (p.位置=="踏面"?B:Level(N-p.踏步)+t2))||!new[]{"踏面","左侧","右侧"}.Contains(p.位置)||string.IsNullOrWhiteSpace(p.代号)))return "检查埋件位置、踏步和偏距";
         if(Bars.Count>60||Bars.GroupBy(p=>p.编号).Any(g=>g.Count()>1)||Bars.Any(p=>string.IsNullOrWhiteSpace(p.编号)||string.IsNullOrWhiteSpace(p.部位)||!(p.直径>0&&p.直径<500&&p.根数>0&&p.根数<=500&&p.单长>=0&&p.单长<1e6&&p.间距>=0&&p.间距<1e5&&p.左距>=0&&p.右距>=0&&p.左距+p.右距<B)))return "检查钢筋编号、数量和尺寸";
         return "";
     }
