@@ -22,6 +22,7 @@ internal static class TypcToolCatalog
         new("通用工具","图块处理","分堆成块","BBLK","按聚簇距离自动分组"),
         new("通用工具","图块处理","图元加块","ADDBLK","把图元加入已有图块"),
         new("通用工具","图块处理","图元减块","SUBBLK","选择父块，再点选要原位移出的图元，支持嵌套和 Shift 框选取消"),
+        new("通用工具","图块处理","图块减块","SUBBLOCK","选父块后点选内部图元，将第一级子块整体原位移出"),
         new("通用工具","图块处理","块内删图元","DELBLK","点选或 W 框选块内图元，支持嵌套、Shift 取消和 S 同名同步"),
         new("通用工具","图块处理","块内删图层","BLDL","先选块，再点选取层，父块及各级子块同层高亮。两步均按空格或回车确认，U 撤回"),
         new("通用工具","图块处理","同名选择","SELBLK","选中相同名称的图块"),
@@ -68,7 +69,7 @@ internal static class TypcToolCatalog
         "LJJSDB" or "LJJSFH" => "ruler", "LJJSJG" => "target", "THBH" or "PLDY" or "TZML" => "pages",
         "YZLT" => "block",
         "TYAIREV" => "review", "TYAICFG" => "settings",
-        "DHBLK" or "DHBLKCLEAR" => "slab", "SUBBLK" or "DELBLK" or "BLDL" or "BBLK" or "ADDBLK" or "SELBLK" => "block", "WZQF" => "text",
+        "DHBLK" or "DHBLKCLEAR" => "slab", "SUBBLK" or "SUBBLOCK" or "DELBLK" or "BLDL" or "BBLK" or "ADDBLK" or "SELBLK" => "block", "WZQF" => "text",
         "WZXX" or "TAXX" or "LINETYPE" => "line", _ => "command"
     };
 

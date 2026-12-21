@@ -9,6 +9,10 @@ internal static class TypcMenuChecks
         Test(TypcToolCatalog.Search("图元减块").Single().Code=="SUBBLK","extract tool");
         Test(TypcToolCatalog.Search("DELBLK").Single().Label=="块内删图元","delete members");
         Test(TypcToolCatalog.Search("BLDL").Single().Label=="块内删图层","delete layer label");
+        Test(TypcToolCatalog.Search("图块减块").Single().Code=="SUBBLOCK","child block command");
+        Test(BeamNestedLayer.FirstChild(new[]{1,2,3},out int child)&&child==2,"move B with C");
+        Test(BeamNestedLayer.FirstChild(new[]{1,4},out child)&&child==4,"direct child");
+        Test(!BeamNestedLayer.FirstChild(new[]{1},out child),"ignore direct line");
         var commands=TypcToolCatalog.All.Select(x=>x.Code).ToArray();
         Test(commands.Distinct(StringComparer.OrdinalIgnoreCase).Count()==commands.Length,"one real command per catalog entry");
         Test(TypcToolCatalog.Areas().SequenceEqual(new[]{"通用工具","图纸校审","构件深化"}),"no empty future feature in top level");
@@ -26,8 +30,8 @@ internal static class TypcMenuChecks
         Test(TypcToolCatalog.Roots.Where(x=>x.Area=="图纸校审").Select(x=>x.Code).SequenceEqual(new[]{"LJJSDB","DHBLK"}),"review roots");
         Test(TypcToolCatalog.SlabActions.Select(x=>x.Code).SequenceEqual(new[]{"DHBLK","DHBLKCLEAR"}),"slab actions");
         Test(TypcToolCatalog.WidthActions.Select(x=>x.Code).SequenceEqual(new[]{"LJJSDB","LJJSJG","LJJSFH","LJJSSZ","LJJSQF","LJJSQC"}),"six width actions");
-        Test(TypcToolCatalog.Roots.Where(x=>x.Area=="通用工具").GroupBy(x=>x.Group).Select(g=>g.Count()).SequenceEqual(new[]{1,2,6,1,3}),"group actions");
-        Test(TypcToolCatalog.Roots.Where(x=>x.Group=="图块处理").Select(x=>x.Code).SequenceEqual(new[]{"BBLK","ADDBLK","SUBBLK","DELBLK","BLDL","SELBLK"}),"block command order");
+        Test(TypcToolCatalog.Roots.Where(x=>x.Area=="通用工具").GroupBy(x=>x.Group).Select(g=>g.Count()).SequenceEqual(new[]{1,2,7,1,3}),"group actions");
+        Test(TypcToolCatalog.Roots.Where(x=>x.Group=="图块处理").Select(x=>x.Code).SequenceEqual(new[]{"BBLK","ADDBLK","SUBBLK","SUBBLOCK","DELBLK","BLDL","SELBLK"}),"block command order");
         ColumnOutline Column(string layer,double x,double y,double w)=>new ColumnOutline(layer,new[]{
             new BeamEdge(x,y,x+w,y),new BeamEdge(x+w,y,x+w,y+w),new BeamEdge(x+w,y+w,x,y+w),new BeamEdge(x,y+w,x,y)});
         var col=Column("柱",1000,2000,500);

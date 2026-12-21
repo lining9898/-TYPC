@@ -101,6 +101,18 @@ public sealed partial class BlockLayerRemoval
     [CommandMethod("SUBBLK", CommandFlags.Modal | CommandFlags.NoBlockEditor | CommandFlags.Redraw)]
     public void Subtract() => SelectInside(true);
 
+    [CommandMethod("SUBBLOCK", CommandFlags.Modal | CommandFlags.NoBlockEditor | CommandFlags.Redraw)]
+    public void SubtractBlock() => SelectInside(true,true);
+
+    static ObjectId ChildLayer(Transaction tr,ObjectId parent,ObjectId child)
+    {
+        var def=Definition(tr,parent);
+        if(tr.GetObject(child,OpenMode.ForRead) is not BlockReference br||
+            br.OwnerId!=def.ObjectId||!Editable(tr,br))return ObjectId.Null;
+        Definition(tr,child);
+        return br.LayerId;
+    }
+
     // A native entity-selection cursor, while still allowing the first Shift
     // corner to fall in empty space. Only GetCorner draws the rubber-band box.
     sealed class PickBoxJig : DrawJig
@@ -119,7 +131,7 @@ public sealed partial class BlockLayerRemoval
         protected override bool WorldDraw(Autodesk.AutoCAD.GraphicsInterface.WorldDraw draw) => true;
     }
 
-    static void SelectInside(bool extract)
+    static void SelectInside(bool extract,bool blocks=false)
     {
         var doc = App.DocumentManager.MdiActiveDocument;
         if (doc == null) return;
@@ -143,14 +155,16 @@ public sealed partial class BlockLayerRemoval
             var targets = new HashSet<ObjectId>(selection.Value.GetObjectIds());
             if (targets.Count == 0) return;
             var groups = new List<List<LayerPick>>();
-            if(extract)ed.WriteMessage($"\n已选 {targets.Count} 个父块。点选需要移到块外的图元，按原位置生成独立对象，仅修改点中的实例。");
+            string member=blocks?"一级子块":"图元";
+            if(blocks)ed.WriteMessage("\n点选子块内部图元，整体移出所选父块下的第一级子块，保留内部嵌套。");
+            else if(extract)ed.WriteMessage($"\n已选 {targets.Count} 个父块。点选需要移到块外的图元，按原位置生成独立对象，仅修改点中的实例。");
             else ed.WriteMessage($"\n已选 {targets.Count} 个块。点选取层，范围包含已选父块及全部可编辑子块，不限块名。保留属性和子块参照。");
             using (var preview = new BeamLayerPreview(db,ed))
             {
                 while (true)
                 {
                     var prompt = new JigPromptPointOptions(extract
-                        ? $"\n已选 {groups.Count} 个图元。点选增加，Shift 框选取消 [撤回(U)] <空格或回车移出>："
+                        ? $"\n已选 {groups.Count} 个{member}。点选增加，Shift 框选取消 [撤回(U)] <空格或回车移出>："
                         : $"\n已选 {groups.Count} 层，共 {groups.SelectMany(g=>g).Sum(x=>x.Ids.Length)} 个图元。点选取层，Shift 框选取消整层 [撤回(U)/图层列表(L)] <空格或回车确认删除>：")
                     {
                         Cursor=CursorType.EntitySelect,
@@ -203,7 +217,7 @@ public sealed partial class BlockLayerRemoval
                         if(Math.Abs(first.X-last.X)<1e-9||Math.Abs(first.Y-last.Y)<1e-9)continue;
                         using var read=db.TransactionManager.StartOpenCloseTransaction();
                         var removed=groups.RemoveAll(g=>g.Any(p=>TouchesWindow(read,p,wcsToView,first,last)));
-                        string unit=extract?"个图元":"个图层";
+                        string unit=extract?"个"+member:"个图层";
                         ed.WriteMessage($"\n已取消 {removed} {unit}，剩余 {groups.Count} {unit}。");
                     }
                     else if (input.Status==PromptStatus.OK)
@@ -219,18 +233,30 @@ public sealed partial class BlockLayerRemoval
                             using var read=db.TransactionManager.StartOpenCloseTransaction();
                             var path=ResolvePath(read,db.CurrentSpaceId,containers);
                             if(!targets.Contains(path[0]))continue;
+                            var target=hit.ObjectId;
+                            if(blocks)
+                            {
+                                if(!BeamNestedLayer.FirstChild(path,out var child))
+                                {
+                                    if(read.GetObject(target,OpenMode.ForRead) is not BlockReference)
+                                    {ed.WriteMessage("\n该图元直接属于父块，请点选子块内部。");continue;}
+                                }
+                                else target=child;
+                                path=new[]{path[0]};
+                            }
                             if(extract)foreach(var id in path)Definition(read,id);
-                            var layer=PickLayer(read,path.Last(),hit.ObjectId);
+                            var layer=blocks?ChildLayer(read,path[0],target):PickLayer(read,path.Last(),target);
+                            if(blocks&&layer.IsNull){ed.WriteMessage("\n未找到可编辑的一级子块。");continue;}
                             if(layer.IsNull){ ed.WriteMessage("\n请点选块内普通图元，属性不参与处理。");continue; }
                             if(extract)
                             {
-                                if(groups.Any(g=>g[0].Ids[0]==hit.ObjectId&&g[0].Path.SequenceEqual(path))){
-                                    ed.WriteMessage("\n此图元已选。");continue;
+                                if(groups.Any(g=>g[0].Ids[0]==target&&g[0].Path.SequenceEqual(path))){
+                                    ed.WriteMessage($"\n此{member}已选。");continue;
                                 }
                                 if(((LayerTableRecord)read.GetObject(layer,OpenMode.ForRead)).IsLocked){
                                     ed.WriteMessage("\n该图元所在图层已锁定。");continue;
                                 }
-                                groups.Add(new List<LayerPick>{new LayerPick{Path=path,Layer=layer,Ids=new[]{hit.ObjectId}}});
+                                groups.Add(new List<LayerPick>{new LayerPick{Path=path,Layer=layer,Ids=new[]{target}}});
                             }
                             else
                             {
@@ -258,10 +284,11 @@ public sealed partial class BlockLayerRemoval
             if(groups.Count==0)return;
             if(extract)
             {
-                var moved=Extract(db,groups.Select(g=>g[0]).ToList());
+                var picks=groups.Select(g=>g[0]).ToList();
+                var moved=blocks?EditMembers(db,picks,false,true):Extract(db,picks);
                 ed.Regen();
                 ed.SetImpliedSelection(moved);
-                ed.WriteMessage($"\n已原位移出 {moved.Length} 个图元，其他实例不变。U 可撤销整批。");
+                ed.WriteMessage($"\n已原位移出 {moved.Length} 个{member}，其他实例不变。U 可撤销整批。");
                 return;
             }
             var pending=groups.SelectMany(g=>g).ToList();
@@ -283,12 +310,12 @@ public sealed partial class BlockLayerRemoval
             ed.Regen();
             ed.WriteMessage($"\n已清理 {groups.Count} 层，共删除 {groups.SelectMany(g=>g).Sum(x=>x.Ids.Length)} 个图元。U 可撤销整批。");
         }
-        catch(System.Exception ex){ed.WriteMessage((extract?"\n图元减块：":"\n块内删图层：")+ex.Message);}
+        catch(System.Exception ex){ed.WriteMessage((blocks?"\n图块减块：":extract?"\n图元减块：":"\n块内删图层：")+ex.Message);}
     }
 
     internal static ObjectId[] Extract(Database db,List<LayerPick> picks)=>EditMembers(db,picks,false);
 
-    static ObjectId[] EditMembers(Database db,List<LayerPick> picks,bool deleteOnly)
+    static ObjectId[] EditMembers(Database db,List<LayerPick> picks,bool deleteOnly,bool blocks=false)
     {
         using var tr=db.TransactionManager.StartTransaction();
         var result=new List<ObjectId>();
@@ -298,7 +325,8 @@ public sealed partial class BlockLayerRemoval
         {
             if(pick.Path.Length==0||pick.Ids.Length!=1||
                 !ResolvePath(tr,db.CurrentSpaceId,pick.Path).SequenceEqual(pick.Path)||
-                PickLayer(tr,pick.Path.Last(),pick.Ids[0])!=pick.Layer||
+                (blocks?(pick.Path.Length!=1||ChildLayer(tr,pick.Path[0],pick.Ids[0])!=pick.Layer):
+                    PickLayer(tr,pick.Path.Last(),pick.Ids[0])!=pick.Layer)||
                 ((LayerTableRecord)tr.GetObject(pick.Layer,OpenMode.ForRead)).IsLocked)
                 throw new InvalidOperationException("图元已变化或所在层已锁定，已取消。");
             if(!paths.Add(BeamLayerPreview.PathKey(pick.Path.Concat(pick.Ids).ToArray())))
@@ -362,6 +390,14 @@ public sealed partial class BlockLayerRemoval
                 try { entity.TransformBy(transform); }
                 catch(Autodesk.AutoCAD.Runtime.Exception ex){
                     throw new InvalidOperationException("该图元无法按当前块变换原位移出，整批取消。"+ex.Message);
+                }
+                if(blocks)
+                {
+                    var original=(BlockReference)tr.GetObject(id,OpenMode.ForRead);
+                    if(entity is not BlockReference copy||copy.BlockTableRecord!=original.BlockTableRecord||
+                        copy.AttributeCollection.Count!=original.AttributeCollection.Count||
+                        copy.Position.DistanceTo(original.Position.TransformBy(transform))>1e-5)
+                        throw new InvalidOperationException("子块位置或属性校验失败，整批取消。");
                 }
                 result.Add(entity.ObjectId);
             }

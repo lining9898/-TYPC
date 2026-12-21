@@ -12,6 +12,12 @@ internal sealed class LayerContainer<TId, TLayer>
 
 internal static class BeamNestedLayer
 {
+    internal static bool FirstChild<T>(T[] path,out T child)
+    {
+        child=path.Length>1?path[1]:default!;
+        return path.Length>1;
+    }
+
     // Resolve from the leaf's owner outward, rather than depending on the order
     // in which a selection API returns its nested block references.
     internal static TLayer Resolve<TId, TLayer>(TLayer layer, TId owner, TLayer zero,
