@@ -10,7 +10,7 @@ using App = Autodesk.AutoCAD.ApplicationServices.Application;
 
 namespace CadDrawingNumber;
 
-public sealed class BlockLayerRemoval
+public sealed partial class BlockLayerRemoval
 {
     sealed class LayerInfo
     {
@@ -283,10 +283,12 @@ public sealed class BlockLayerRemoval
             ed.Regen();
             ed.WriteMessage($"\n已清理 {groups.Count} 层，共删除 {groups.SelectMany(g=>g).Sum(x=>x.Ids.Length)} 个图元。U 可撤销整批。");
         }
-        catch(System.Exception ex){ed.WriteMessage((extract?"\n图元减块：":"\n块内删层：")+ex.Message);}
+        catch(System.Exception ex){ed.WriteMessage((extract?"\n图元减块：":"\n块内删图层：")+ex.Message);}
     }
 
-    internal static ObjectId[] Extract(Database db,List<LayerPick> picks)
+    internal static ObjectId[] Extract(Database db,List<LayerPick> picks)=>EditMembers(db,picks,false);
+
+    static ObjectId[] EditMembers(Database db,List<LayerPick> picks,bool deleteOnly)
     {
         using var tr=db.TransactionManager.StartTransaction();
         var result=new List<ObjectId>();
@@ -298,7 +300,7 @@ public sealed class BlockLayerRemoval
                 !ResolvePath(tr,db.CurrentSpaceId,pick.Path).SequenceEqual(pick.Path)||
                 PickLayer(tr,pick.Path.Last(),pick.Ids[0])!=pick.Layer||
                 ((LayerTableRecord)tr.GetObject(pick.Layer,OpenMode.ForRead)).IsLocked)
-                throw new InvalidOperationException("图元已变化或所在层已锁定，未移出。");
+                throw new InvalidOperationException("图元已变化或所在层已锁定，已取消。");
             if(!paths.Add(BeamLayerPreview.PathKey(pick.Path.Concat(pick.Ids).ToArray())))
                 throw new InvalidOperationException("检测到重复图元，已取消。");
         }
@@ -313,9 +315,11 @@ public sealed class BlockLayerRemoval
             var color=Autodesk.AutoCAD.Colors.Color.FromColorIndex(Autodesk.AutoCAD.Colors.ColorMethod.ByLayer,256);
             var lineType=db.ByLayerLinetype;
             var weight=LineWeight.ByLayer;
+            ObjectId mappingParent=ObjectId.Null;
             foreach(var original in group.First().Path)
             {
                 var id=mapping==null?original:mapping[original].Value;
+                mappingParent=id;
                 if(!isolated.TryGetValue(id,out mapping))
                 {
                     var def=Definition(tr,id);
@@ -332,6 +336,17 @@ public sealed class BlockLayerRemoval
                 br.RecordGraphicsModified(true);
             }
             var sources=group.Select(p=>mapping==null?p.Ids[0]:mapping[p.Ids[0]].Value).ToArray();
+            if(deleteOnly)
+            {
+                foreach(var id in sources)
+                {
+                    var entity=(Entity)tr.GetObject(id,OpenMode.ForWrite);
+                    if(entity.OwnerId!=Definition(tr,mappingParent).ObjectId||!Editable(tr,entity))
+                        throw new InvalidOperationException("目标图元已变化，已取消整批。");
+                    entity.Erase();
+                }
+                continue;
+            }
             var clones=new IdMapping();
             db.DeepCloneObjects(new ObjectIdCollection(sources),db.CurrentSpaceId,clones,false);
             foreach(var id in sources)
@@ -356,7 +371,7 @@ public sealed class BlockLayerRemoval
         return result.ToArray();
     }
 
-    internal static bool TouchesWindow(Transaction tr,LayerPick pick,Matrix3d worldToView,Point3d first,Point3d last)
+    internal static bool TouchesWindow(Transaction tr,LayerPick pick,Matrix3d worldToView,Point3d first,Point3d last,bool strict=false)
     {
         var transform=worldToView;
         foreach(var id in pick.Path)
@@ -396,7 +411,7 @@ public sealed class BlockLayerRemoval
             catch(Autodesk.AutoCAD.Runtime.Exception)
             {
                 // Some proxy objects cannot be transformed or intersected.
-                if(crossing)return true;
+                if(crossing&&!strict)return true;
             }
         }
         return false;
@@ -618,7 +633,7 @@ public sealed class BlockLayerRemoval
             }
             if (layers.Length == 0) { ed.WriteMessage("\n该块没有图元。"); return; }
             using var dialog = new Forms.Form {
-                Text = "块内删层  ·  " + name, ClientSize = new System.Drawing.Size(490, 435),
+                Text = "块内删图层  ·  " + name, ClientSize = new System.Drawing.Size(490, 435),
                 Font = new System.Drawing.Font("Microsoft YaHei UI", 9),
                 FormBorderStyle = Forms.FormBorderStyle.FixedDialog,
                 StartPosition = Forms.FormStartPosition.CenterParent, MaximizeBox = false, MinimizeBox = false
@@ -653,7 +668,7 @@ public sealed class BlockLayerRemoval
             ed.Regen();
             ed.WriteMessage($"\n图块 [{result}] 已删除图层 [{choice.Name}] 上的 {choice.Count} 个图元。可用 U 撤销。");
         }
-        catch (System.Exception ex) { ed.WriteMessage("\n块内删层：" + ex.Message); }
+        catch (System.Exception ex) { ed.WriteMessage("\n块内删图层：" + ex.Message); }
     }
 
     static IdMapping Isolate(Database db, Transaction tr, ObjectId selected, BlockTableRecord source)
