@@ -89,7 +89,7 @@ public sealed partial class BlockLayerRemoval
             {
                 while(true)
                 {
-                    var prompt=new JigPromptPointOptions($"\n块内删图元 · {(sync?"同步当前空间同名父块":"仅选中实例")} · {pending.Count} 个图元，点选增加，Shift 框选取消 [框选(W)/撤回(U)/切换同名同步(S)] <回车删除>：")
+                    var prompt=new JigPromptPointOptions($"\n块内删图元 · {(sync?"同步当前空间同名父块":"仅选中实例")} · {pending.Count} 个图元，点选增加，点空白处框选，Shift 框选取消 [框选(W)/撤回(U)/切换同名同步(S)] <回车删除>：")
                     {
                         Cursor=CursorType.EntitySelect,AppendKeywordsToMessage=false,
                         UserInputControls=UserInputControls.NullResponseAccepted|UserInputControls.Accept3dCoordinates|UserInputControls.DoNotUpdateLastPoint
@@ -119,11 +119,15 @@ public sealed partial class BlockLayerRemoval
                     else
                     {
                         var added=new List<LayerPick>();
-                        if(key=="W"||shift)
+                        bool subtract=shift&&key!="W";
+                        var hit=key=="W"||subtract?null:ed.GetNestedEntity(new PromptNestedEntityOptions("\n点选块内图元："){
+                            UseNonInteractivePickPoint=true,NonInteractivePickPoint=input.Value});
+                        if(hit?.Status==PromptStatus.Cancel)return;
+                        if(hit==null||hit.Status!=PromptStatus.OK)
                         {
                             var a=key=="W"?ed.GetPoint("\n框选块内图元，第一角点："):input;
                             if(a.Status!=PromptStatus.OK)return;
-                            var b=ed.GetCorner("\n另一角点（向右全包，向左交叉）：",a.Value);
+                            var b=ed.GetCorner(subtract?"\n框选取消，指定另一角点：":"\n框选增加，指定另一角点（向右全包，向左交叉）：",a.Value);
                             if(b.Status!=PromptStatus.OK)return;
                             using var view=ed.GetCurrentView();
                             var eye=Matrix3d.Rotation(-view.ViewTwist,view.ViewDirection,view.Target)
@@ -134,7 +138,7 @@ public sealed partial class BlockLayerRemoval
                             if(Math.Abs(first.X-last.X)<1e-9||Math.Abs(first.Y-last.Y)<1e-9)continue;
                             using var tr=db.TransactionManager.StartOpenCloseTransaction();
                             bool Hit(LayerPick p)=>TouchesWindow(tr,p,toView,first,last,true);
-                            if(key=="W")
+                            if(!subtract)
                                 added.AddRange(targets.SelectMany(root=>Inside(tr,new[]{root})).Where(Hit));
                             else
                             {
@@ -145,9 +149,6 @@ public sealed partial class BlockLayerRemoval
                         }
                         else
                         {
-                            var hit=ed.GetNestedEntity(new PromptNestedEntityOptions("\n点选块内图元："){
-                                UseNonInteractivePickPoint=true,NonInteractivePickPoint=input.Value});
-                            if(hit.Status!=PromptStatus.OK){ed.WriteMessage("\n未点中，可输入 W 框选。");continue;}
                             var containers=hit.GetContainers()??Array.Empty<ObjectId>();
                             if(!containers.Any(targets.Contains)){ed.WriteMessage("\n请在已选父块中点选。");continue;}
                             using var tr=db.TransactionManager.StartOpenCloseTransaction();
@@ -166,7 +167,7 @@ public sealed partial class BlockLayerRemoval
                         var seen=new HashSet<string>(pending.Select(MemberKey));
                         added.RemoveAll(p=>!seen.Add(MemberKey(p)));
                         if(added.Count>0)groups.Add(added);
-                        else if(!shift)ed.WriteMessage("\n未新增可删除的图元。");
+                        else if(!subtract)ed.WriteMessage("\n未新增可删除的图元。");
                     }
                     using(var tr=db.TransactionManager.StartOpenCloseTransaction())
                         pending=ExpandMembers(tr,db,groups.SelectMany(g=>g),sync);
