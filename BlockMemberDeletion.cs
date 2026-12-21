@@ -89,7 +89,7 @@ public sealed partial class BlockLayerRemoval
             {
                 while(true)
                 {
-                    var prompt=new JigPromptPointOptions($"\n块内删除图元 · {(sync?"同步当前空间同名父块":"仅选中实例")} · {pending.Count} 个图元，点选增加，Shift 框选取消 [框选(W)/撤回(U)/切换同名同步(S)] <回车删除>：")
+                    var prompt=new JigPromptPointOptions($"\n块内删图元 · {(sync?"同步当前空间同名父块":"仅选中实例")} · {pending.Count} 个图元，点选增加，Shift 框选取消 [框选(W)/撤回(U)/切换同名同步(S)] <回车删除>：")
                     {
                         Cursor=CursorType.EntitySelect,AppendKeywordsToMessage=false,
                         UserInputControls=UserInputControls.NullResponseAccepted|UserInputControls.Accept3dCoordinates|UserInputControls.DoNotUpdateLastPoint
@@ -178,11 +178,11 @@ public sealed partial class BlockLayerRemoval
             if(pending.Count==0)return;
             int count=pending.Select(p=>p.Path[0]).Distinct().Count();
             if(sync&&Forms.MessageBox.Show($"将同步删除当前空间 {count} 个父块中的 {pending.Count} 个图元，是否继续？",
-                "块内删除图元",Forms.MessageBoxButtons.YesNo,Forms.MessageBoxIcon.Warning,Forms.MessageBoxDefaultButton.Button2)!=Forms.DialogResult.Yes)return;
+                "块内删图元",Forms.MessageBoxButtons.YesNo,Forms.MessageBoxIcon.Warning,Forms.MessageBoxDefaultButton.Button2)!=Forms.DialogResult.Yes)return;
             EditMembers(db,pending,true);
             ed.Regen();
             ed.WriteMessage($"\n已从 {count} 个父块删除 {pending.Count} 个图元。U 可撤销整批。");
         }
-        catch(System.Exception ex){ed.WriteMessage("\n块内删除图元："+ex.Message);}
+        catch(System.Exception ex){ed.WriteMessage("\n块内删图元："+ex.Message);}
     }
 }

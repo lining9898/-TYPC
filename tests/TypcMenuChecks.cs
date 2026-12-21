@@ -7,7 +7,7 @@ internal static class TypcMenuChecks
         int n=0;
         void Test(bool ok,string message){if(!ok)throw new Exception(message);n++;}
         Test(TypcToolCatalog.Search("图元减块").Single().Code=="SUBBLK","extract tool");
-        Test(TypcToolCatalog.Search("DELBLK").Single().Label=="块内删除图元","delete members");
+        Test(TypcToolCatalog.Search("DELBLK").Single().Label=="块内删图元","delete members");
         Test(TypcToolCatalog.Search("BLDL").Single().Label=="块内删图层","delete layer label");
         var commands=TypcToolCatalog.All.Select(x=>x.Code).ToArray();
         Test(commands.Distinct(StringComparer.OrdinalIgnoreCase).Count()==commands.Length,"one real command per catalog entry");
