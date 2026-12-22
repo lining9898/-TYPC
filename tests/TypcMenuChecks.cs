@@ -13,6 +13,11 @@ internal static class TypcMenuChecks
         Test(BeamNestedLayer.FirstChild(new[]{1,2,3},out int child)&&child==2,"move B with C");
         Test(BeamNestedLayer.FirstChild(new[]{1,4},out child)&&child==4,"direct child");
         Test(!BeamNestedLayer.FirstChild(new[]{1},out child),"ignore direct line");
+        Test(HealthRules.FontFile("P3Deng")=="P3Deng.shx"&&HealthRules.FontFile("arial.ttf")=="arial.ttf","font names");
+        Test(HealthRules.Issue("2400",true)=="缺字体文字"&&HealthRules.Issue("2400",false)=="文字"&&HealthRules.Issue("??",false)=="疑似乱码","text triage");
+        Test(HealthRules.Line("a","b")==HealthRules.Line("b","a"),"reverse line");
+        var levels=HealthRules.Depths(new Dictionary<int,List<int>>{{1,new(){2,3}},{2,new(){3}},{3,new()}});
+        Test(levels[1]==2&&levels[3]==0,"shared nested levels");
         var commands=TypcToolCatalog.All.Select(x=>x.Code).ToArray();
         Test(commands.Distinct(StringComparer.OrdinalIgnoreCase).Count()==commands.Length,"one real command per catalog entry");
         Test(TypcToolCatalog.Areas().SequenceEqual(new[]{"通用工具","图纸校审","构件深化"}),"no empty future feature in top level");
@@ -27,7 +32,7 @@ internal static class TypcMenuChecks
         Test(TypcToolCatalog.DefaultFavorites.All(code=>commands.Contains(code)),"home defaults contain only implemented tools");
         Test(TypcToolCatalog.DefaultFavorites.Distinct().Count()==6,"six distinct default home tiles");
         Test(TypcToolCatalog.DefaultFavorites.Select(TypcToolCatalog.Glyph).Distinct().Count()==6,"default tiles use meaningful distinct glyphs");
-        Test(TypcToolCatalog.Roots.Where(x=>x.Area=="图纸校审").Select(x=>x.Code).SequenceEqual(new[]{"LJJSDB","DHBLK"}),"review roots");
+        Test(TypcToolCatalog.Roots.Where(x=>x.Area=="图纸校审").Select(x=>x.Code).SequenceEqual(new[]{"LJJSDB","DHBLK","TZTJ"}),"review roots");
         Test(TypcToolCatalog.SlabActions.Select(x=>x.Code).SequenceEqual(new[]{"DHBLK","DHBLKCLEAR"}),"slab actions");
         Test(TypcToolCatalog.WidthActions.Select(x=>x.Code).SequenceEqual(new[]{"LJJSDB","LJJSJG","LJJSFH","LJJSSZ","LJJSQF","LJJSQC"}),"six width actions");
         Test(TypcToolCatalog.Roots.Where(x=>x.Area=="通用工具").GroupBy(x=>x.Group).Select(g=>g.Count()).SequenceEqual(new[]{1,2,7,1,3}),"group actions");
