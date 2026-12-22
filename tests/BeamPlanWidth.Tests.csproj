@@ -7,7 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\SlabLayerPolicy.cs" />
-    <Compile Include="..\HealthRules.cs" />
     <Compile Include="..\SlabDepth.cs" />
     <Compile Include="..\SlabPanelCheck.cs" />
     <Compile Include="..\BatchPlotPlan.cs" />
