@@ -116,12 +116,13 @@ internal sealed class StairSheet
             foreach(var r in s.Bars){
                 double c=s.保护层+r.直径/2,dy=c*Math.Sqrt(1+s.Slope*s.Slope);
                 bool upper=r.部位.Contains("上部")||r.编号=="12";
-                double z=upper?s.V-dy:dy;
                 string layer=r.部位=="上部纵筋"||r.部位=="下部纵筋"||r.部位=="分布筋"?"楼梯_"+r.部位:Bars;
                 if(r.部位.Contains("分布")){
                     int n=(r.根数+1)/2;
                     for(int j=0;j<r.根数;j++){
-                        double f=(j%n+.5)/n;
+                        double f=r.根数方式=="按斜长双层"
+                            ?(r.左距+(s.Incline-r.左距-r.右距)*(j%n)/(n-1))/s.Incline
+                            :(j%n+.5)/n;
                         Circle(s.X0+f*(s.X1-s.X0),s.H-s.t1-f*(s.H-s.t1+s.t2)+(j<n?dy:s.V-dy),r.直径/2,layer,3);
                     }
                 }else if(r.部位.Contains("顶部")||r.部位.Contains("底部")){
@@ -135,8 +136,7 @@ internal sealed class StairSheet
                         Path(Bars,6,false,(a-h,b-c),(a-h,b-2*c),(a+h,b-2*c),(a+h,b-c));
                     }
                 }else{
-                    double edge=upper?c:s.t1-c, end=upper?c:s.t2-c;
-                    double a=s.X0+(edge-s.t1+z)/s.Slope,b=s.X1+(end-s.t2+z)/s.Slope;
+                    var (a,b,edge,end)=s.Longitudinal(r);
                     Path(layer,upper?(short)1:(short)3,false,(c,s.H-edge),(a,s.H-edge),(b,-end),(s.L-c,-end));
                 }
                 Label(s.L+7*h,s.H-1.65*h*k++,r.编号+" "+r.部位+"  "+r.根数+"Φ"+r.直径+(r.间距>0?"@"+r.间距:""),3,.84);
@@ -210,13 +210,13 @@ internal sealed class StairSheet
             y-=h;
         }
         if(s.钢筋表){
-            Row("编号","部位","等级","直径","根数","单长 mm","重量 kg");
-            foreach(var r in s.Bars)Row(r.编号,r.部位,r.等级,"Φ"+r.直径,r.根数.ToString(),r.单长>0?r.单长.ToString():"待核",r.单长>0?r.Kg(s.钢密度).ToString("0.000"):"待核");
+            Row("编号","部位","等级","直径","根数","单长 mm","总长 m","重量 kg");
+            foreach(var r in s.Bars)Row(r.编号,r.部位,r.等级,"Φ"+r.直径,r.根数.ToString(),r.单长>0?r.单长.ToString():"待核",r.单长>0?r.总长米.ToString("0.####"):"待核",r.单长>0?r.Kg(s.钢密度).ToString("0.000"):"待核");
             bool ok=s.Bars.Count>0&&s.Bars.All(r=>r.单长>0);
-            Row("钢筋合计 kg",ok?s.Bars.Sum(r=>r.Kg(s.钢密度)).ToString("0.000"):"待补加工数据");
+            Row("总长 m",ok?s.Bars.Sum(r=>r.总长米).ToString("0.####"):"待核","钢筋合计 kg",ok?s.Bars.Sum(r=>r.Kg(s.钢密度)).ToString("0.000"):"待补加工数据");
             Row("砼毛重加钢筋 t（未计附件）",ok?((s.Volume()*s.砼密度+s.Bars.Sum(r=>r.Kg(s.钢密度)))/1000).ToString("0.000"):"待核");
         }
-        Row(s.说明);Row("示意图，非加工依据。毛量未扣孔槽，吊点与钢筋须专项复核。");
+        Row(s.说明);Row("示意图，非加工依据。毛量未扣孔槽，钢筋弯钩、弯曲调整及吊点须复核。");
     }
     internal IEnumerable<P[]> Chains(){
         foreach(var drawing in Marks.Where(m=>m.Layer=="PUB_DIM").GroupBy(m=>m.View)){

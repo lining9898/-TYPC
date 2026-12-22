@@ -2,6 +2,32 @@ using CadDrawingNumber;
 using System.Text.Json;
 
 int checks = 0;
+{
+    var stair=StairSpec.ForSchedule();
+    AssertRole("Stair "+stair.Check(),stair.Check()=="",true);
+    var longitudinal=stair.Bars[0];
+    double expected=stair.L-2*(stair.保护层+longitudinal.直径/2)+stair.Incline-(stair.X1-stair.X0);
+    AssertRole("longitudinal length",Math.Abs(longitudinal.单长-expected)<=.05,true);
+    AssertRole("top stirrup perimeter",stair.Bars[4].单长==2*(400+180-4*24),true);
+    var bar=stair.Bars[2];
+    AssertRole("net width",bar.单长==1165,true);
+    bar.长度方式="分段求和";bar.分段="90+1140+90";bar.根数方式="手填";bar.根数=24;
+    AssertRole("L20G302 p14 ZST-12-28 nominal segments",stair.Check()==""&&bar.单长==1320&&bar.总长米==31.68,true);
+    bar.调整=-20;bar.根数方式="按梯宽";bar.间距=130;
+    AssertRole("round up spacing",stair.Check()==""&&bar.根数==10&&bar.单长==1300,true);
+    AssertRole("weight using density",Math.Abs(bar.Kg(7850)-13*7850*Math.PI*16/1e6)<1e-8,true);
+    bar.分段="90++90";
+    AssertRole("invalid segments",stair.Check()!="",true);
+    bar.长度方式="梯宽直筋";bar.根数方式="按斜长双层";bar.调整=0;
+    AssertRole("double distribution",stair.Check()==""&&bar.根数==2*(1+Math.Ceiling((stair.Incline-75)/130)),true);
+    AssertRole("pending schedule",new StairSheet(stair).Marks.Any(m=>m.Text=="待补加工数据"),true);
+    foreach(var r in stair.Bars.Where(r=>r.长度方式=="手填"))r.单长=600;
+    AssertRole("complete schedule",!new StairSheet(stair).Marks.Any(m=>m.Text=="待补加工数据"),true);
+    stair.B+=100;stair.ResetLengths();
+    AssertRole("recalculate width",stair.Check()==""&&bar.单长==1265&&stair.Bars[7].单长==0,true);
+    var legacy=StairSpec.Sample();
+    AssertRole("keep original sample",legacy.Check()==""&&legacy.Bars[0].单长==3354,true);
+}
 void AssertRole(string name, bool actual, bool expected)
 {
     if (actual != expected) throw new Exception($"{name}: expected {expected}, got {actual}");

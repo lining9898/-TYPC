@@ -16,7 +16,7 @@ public sealed class StairCommands
     public void Run(){
         var doc=App.DocumentManager.MdiActiveDocument;
         var ed=doc.Editor;
-        var s=StairSpec.Sample();
+        var s=StairSpec.ForSchedule();
         var selected=ObjectId.Null;
         try{
             while(true){
