@@ -138,10 +138,12 @@ internal sealed class StairForm:Form
                     if(key=="总长米")col.ReadOnly=true;
                     g.Columns.Add(col);
                 }
-                Column("编号");Column("部位");Column("等级");Column("直径");Column("间距");Column("根数");
+                Column("编号");Column("部位");Column("等级",StairBar.Models.Concat(Spec.Bars.Select(r=>r.等级)).Distinct().ToArray());Column("直径");Column("间距");Column("根数");
                 Column("根数方式","手填","按梯宽","按斜长双层");
                 Column("长度方式","手填","纵筋折线","梯宽直筋","顶宽直筋","顶部箍筋","底部箍筋","分段求和");
                 Column("分段");Column("调整");Column("单长");Column("总长米");Column("左距");Column("右距");
+                g.Columns["等级"].HeaderText="钢筋型号";
+                g.Columns["等级"].MinimumWidth=108;
                 g.Columns["分段"].MinimumWidth=110;
                 g.Columns["总长米"].DefaultCellStyle.Format="0.####";
                 g.DataSource=data;
@@ -231,9 +233,9 @@ internal sealed class StairForm:Form
         Heading("  纵筋按示意折线，箍筋按中心周长。弯钩及弯曲增减填入调整。");
         Heading("  分段求和示例 90+1140+90。手填单长含调整，0 表示待核。");
         Heading("  改尺寸后复核分段及调整，手填单长清零。出图设置可预览料表。");
-        Page("出图设置");Heading("  图纸与布局    /    模型空间 1:1，标注沿用天正当前设置");
-        Fields("图名 图号 比例/详图比例1∶ 字高/纸面字高 行距/纸面行距 列距/纸面列距 图框 分图/模板配筋分图 钢筋表 附件表 信息表 显示编号 说明");
-        Heading("  天正逐点标注    /    自由标注，关闭自动总尺寸");
+        Page("出图设置");Heading("  图纸与布局    /    模型空间 1:1，默认使用 CAD 原生标注");
+        Fields("图名 图号 比例/详图比例1∶ 字高/纸面字高 行距/纸面行距 列距/纸面列距 图框 分图/模板配筋分图 钢筋表 附件表 信息表 显示编号 说明 优先天正/优先天正标注");
+        Heading("  勾选后优先使用天正逐点标注，需设自由标注并关闭自动总尺寸。");
         Heading("  导出模板保存全部参数、钢筋和埋件，可用于下一梯段。");
         loading=false;RefreshSheet();
     }

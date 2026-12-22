@@ -45,6 +45,7 @@ internal sealed class StairSheet
         if(!string.IsNullOrEmpty(text))Marks.Add(new StairMark{Points=new[]{Pt(a,b)},Text=text,Height=h*size,Color=color,Layer=Note});
     }
     void Dim(double a,double b,double c,double d,double offset){
+        if(a==c&&b==d)return;
         bool v=a==c;
         Marks.Add(new StairMark{Points=new[]{Pt(a,b),Pt(c,d),Pt(c+(v?offset:0),d+(v?0:offset))},View=view,Layer="PUB_DIM",Color=4,Height=h});
     }
@@ -145,7 +146,7 @@ internal sealed class StairSheet
                     var (a,b,edge,end)=s.Longitudinal(r);
                     Path(layer,upper?(short)1:(short)3,false,(c,s.H-edge),(a,s.H-edge),(b,-end),(s.L-c,-end));
                 }
-                Label(s.L+7*h,s.H-1.65*h*k++,r.编号+" "+r.部位+"  "+r.根数+"Φ"+r.直径+(r.间距>0?"@"+r.间距:""),3,.84);
+                Label(s.L+7*h,s.H-1.65*h*k++,r.编号+" "+r.部位+"  "+r.Callout,3,.84);
             }
         }
         Label(0,-s.t2-2*h,(bars?"配筋示意":inserts?"埋件侧视":"侧立面")+"   "+s.N+" 级  b="+s.b+"  h="+s.Rise.ToString("0.##")+"  t="+s.t);
@@ -216,8 +217,8 @@ internal sealed class StairSheet
             y-=h;
         }
         if(s.钢筋表){
-            Row("编号","部位","等级","直径","根数","单长 mm","总长 m","重量 kg");
-            foreach(var r in s.Bars)Row(r.编号,r.部位,r.等级,"Φ"+r.直径,r.根数.ToString(),r.单长>0?r.单长.ToString():"待核",r.单长>0?r.总长米.ToString("0.####"):"待核",r.单长>0?r.Kg(s.钢密度).ToString("0.000"):"待核");
+            Row("编号","部位","钢筋型号","直径","根数","单长 mm","总长 m","重量 kg");
+            foreach(var r in s.Bars)Row(r.编号,r.部位,r.Grade,"Φ"+r.直径,r.根数.ToString(),r.单长>0?r.单长.ToString():"待核",r.单长>0?r.总长米.ToString("0.####"):"待核",r.单长>0?r.Kg(s.钢密度).ToString("0.000"):"待核");
             bool ok=s.Bars.Count>0&&s.Bars.All(r=>r.单长>0);
             Row("总长 m",ok?s.Bars.Sum(r=>r.总长米).ToString("0.####"):"待核","钢筋合计 kg",ok?s.Bars.Sum(r=>r.Kg(s.钢密度)).ToString("0.000"):"待补加工数据");
             Row("砼毛重加钢筋 t（未计附件）",ok?((s.Volume()*s.砼密度+s.Bars.Sum(r=>r.Kg(s.钢密度)))/1000).ToString("0.000"):"待核");

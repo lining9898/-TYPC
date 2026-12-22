@@ -3,6 +3,17 @@ using System.Text.Json;
 
 int checks = 0;
 {
+    var s=StairSpec.ForSchedule();
+    AssertRole("native dimensions default",!s.优先天正,true);
+    AssertRole("new bars HRB400",s.Bars.All(b=>b.等级=="HRB400")&&new StairBar().等级=="HRB400",true);
+    s.Bars[0].等级="HRB500E";s.Bars[1].等级="待核";
+    var sheet=new StairSheet(s);
+    AssertRole("grade on drawing and schedule",sheet.Marks.Any(m=>m.Text=="HRB500E")&&sheet.Marks.Any(m=>m.Text.Contains("HRB500E  ")&&m.Text.Contains("Φ10")),true);
+    AssertRole("pending grade preserved",s.Bars[1].Grade=="待核",true);
+    AssertRole("orthogonal dimension segments",sheet.Marks.Where(m=>m.Layer=="PUB_DIM").All(m=>
+        m.Points.Length==3&&(m.Points[0].X==m.Points[1].X ^ m.Points[0].Y==m.Points[1].Y)),true);
+}
+{
     var spec=StairSpec.Sample();
     spec.Parts.Clear();
     foreach(var model in EmbedModel.Catalog()){

@@ -66,10 +66,18 @@ public sealed class StairCommands
         var sheet=new StairSheet(s);
         var chains=sheet.Chains().ToList();
         var db=doc.Database;
+        if(!s.优先天正){
+            NativeDimensions(db,sheet,origin);
+            ed.WriteMessage("\n"+s.编号+" 已绘制，使用 CAD 原生尺寸。钢筋与埋件为待复核示意。");
+            return;
+        }
         int count=0;
+        bool fallback=false;
         var created=new List<ObjectId>();
+        var appended=new List<ObjectId>();
         void Added(object sender,ObjectEventArgs args){
             var obj=args.DBObject;
+            if(obj is Entity&&obj.OwnerId==db.CurrentSpaceId)appended.Add(obj.ObjectId);
             if(obj.GetRXClass().DxfName.StartsWith("TCH_DIMENSION",StringComparison.OrdinalIgnoreCase))created.Add(obj.ObjectId);
         }
         object os=App.GetSystemVariable("OSMODE");
@@ -84,12 +92,40 @@ public sealed class StairCommands
                 int start=created.Count;
                 ed.Command(cmd.ToArray());
                 var live=created.Skip(start).Where(id=>id.IsValid&&!id.IsErased).Distinct().ToArray();
-                if(live.Length!=1)throw new InvalidOperationException("未生成单个天正尺寸对象。请用天正启动 CAD，逐点标注设为自由标注并关闭自动总尺寸。");
+                if(live.Length!=1){fallback=true;break;}
                 count++;
             }
-            Draw(db,tr,sheet,origin);tr.Commit();
+            if(fallback)tr.Abort();else{Draw(db,tr,sheet,origin);tr.Commit();}
         }finally{db.ObjectAppended-=Added;App.SetSystemVariable("OSMODE",os);}
+        if(fallback){
+            if(appended.Concat(created).Any(id=>id.IsValid&&!id.IsErased))
+                throw new InvalidOperationException("检测到天正尺寸残留，请检查图面后取消勾选优先天正标注再生成。");
+            NativeDimensions(db,sheet,origin);
+            ed.WriteMessage("\n天正尺寸返回数量异常，已回退并使用 CAD 原生尺寸绘制 "+s.编号+"。");
+            return;
+        }
         ed.WriteMessage("\n"+s.编号+" 已绘制，天正尺寸链 "+count+" 排。钢筋与埋件为待复核示意。");
+    }
+    static void NativeDimensions(Database db,StairSheet sheet,Point3d origin){
+        using var tr=db.TransactionManager.StartTransaction();
+        Draw(db,tr,sheet,origin);
+        var space=(BlockTableRecord)tr.GetObject(db.CurrentSpaceId,OpenMode.ForWrite);
+        var layers=(LayerTable)tr.GetObject(db.LayerTableId,OpenMode.ForRead);
+        const string name="PUB_DIM";
+        if(!layers.Has(name)){
+            if(!layers.IsWriteEnabled)layers.UpgradeOpen();
+            var layer=new LayerTableRecord{Name=name};
+            layers.Add(layer);tr.AddNewlyCreatedDBObject(layer,true);
+        }
+        foreach(var m in sheet.Marks.Where(q=>q.Layer==name)){
+            Point3d Point(int i)=>origin+new Vector3d(m.Points[i].X,m.Points[i].Y,0);
+            var a=Point(0);var b=Point(1);
+            if(a.IsEqualTo(b))continue;
+            var dim=new RotatedDimension(a.X==b.X?Math.PI/2:0,a,b,Point(2),"",db.Dimstyle);
+            dim.LayerId=layers[name];
+            space.AppendEntity(dim);tr.AddNewlyCreatedDBObject(dim,true);
+        }
+        tr.Commit();
     }
     internal static void Draw(Database db,Transaction tr,StairSheet sheet,Point3d origin,BlockTableRecord? target=null){
         var space=target??(BlockTableRecord)tr.GetObject(db.CurrentSpaceId,OpenMode.ForWrite);

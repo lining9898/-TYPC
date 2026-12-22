@@ -15,12 +15,15 @@ public class StairBar
     public double 间距 {get;set;}
     public double 左距 {get;set;}=40;
     public double 右距 {get;set;}=35;
-    public string 等级 {get;set;}="待核";
+    public string 等级 {get;set;}="HRB400";
     public string 长度方式 {get;set;}="手填";
     public string 分段 {get;set;}="";
     public double 调整 {get;set;}
     public string 根数方式 {get;set;}="手填";
     public double 总长米=>单长*根数/1000;
+    internal static readonly string[] Models={"待核","HPB300","HRB335","HRB400","HRB400E","HRB500","HRB500E","HRB600","HRBF400","HRBF400E","HRBF500","HRBF500E","CRB550","CRB600H"};
+    internal string Grade=>string.IsNullOrWhiteSpace(等级)?"待核":等级.Trim();
+    internal string Callout=>Grade+"  "+根数+"Φ"+直径+(间距>0?"@"+间距:"");
     internal double Kg(double density)=> Math.PI*直径*直径/4*单长*根数*density/1e9;
 }
 public class StairPart
@@ -47,7 +50,7 @@ public class StairSpec
     public double tc=80,D1=50,D2=50,D3=60,D4=50,S1=0,S2=40,J1=100,J2=100,E1=300,E2=380,E3=300,E4=300;
     public bool 销键孔=true,防滑槽=true,滴水线=true,图框=true,钢筋表=true,附件表=true,信息表=true,显示编号=true,分图=false;
     public double 槽距=30,槽边距=30,槽宽=15,槽深=6,滴水边距=30,滴水宽=10,滴水深=10,保护层=20,砼密度=2500,钢密度=7850,比例=20,字高=3,行距=10,列距=10;
-    public bool 埋件详图=true;
+    public bool 埋件详图=true,优先天正=false;
     public int 槽数=2;
     public BindingList<StairBar> Bars=new();
     public BindingList<StairPart> Parts=new();
