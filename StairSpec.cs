@@ -18,8 +18,9 @@ public class StairBar
     public string 等级 {get;set;}="HRB400";
     public string 长度方式 {get;set;}="手填";
     public string 形状 {get;set;}="自动";
-    internal static readonly string[] Shapes={"自动","直筋","L形","U形","Z形","纵筋折线","单折斜筋","双端斜钩","矩形箍"};
-    internal bool ChooseShape=>长度方式=="手填"||长度方式=="分段求和";
+    internal static readonly string[] Shapes={"自动","直筋","L形","U形","Z形","纵筋折线","单折斜筋","双端斜钩","矩形箍","回弯筋"};
+    internal bool EditableLength=>长度方式=="手填"||长度方式=="固定单长";
+    internal bool ChooseShape=>EditableLength||长度方式=="分段求和";
     internal string Shape=>长度方式 switch{
         "纵筋折线"=>"纵筋折线",
         "梯宽直筋" or "顶宽直筋"=>"直筋",
@@ -64,7 +65,7 @@ public class StairSpec
     public BindingList<StairBar> Bars=new();
     public BindingList<StairPart> Parts=new();
     internal string GeometryKey()=>string.Join("|",H,B,b,t,b1,b2,t1,t2,hs,hw,N,挑出方向,tc,保护层);
-    internal void ResetLengths(){foreach(var r in Bars)r.单长=0;}
+    internal void ResetLengths(){foreach(var r in Bars)if(r.长度方式!="固定单长")r.单长=0;}
     internal (double a,double b,double top,double bottom) Longitudinal(StairBar r){
         double c=保护层+r.直径/2,dy=c*Math.Sqrt(1+Slope*Slope);
         bool upper=r.部位.Contains("上部")||r.编号=="12";
@@ -111,6 +112,7 @@ public class StairSpec
         double c=保护层+r.直径/2;
         var segments=NominalSegments(r);
         switch(r.长度方式){
+            case "固定单长":
             case "手填":return "";
             case "纵筋折线":
                 var p=Longitudinal(r);
@@ -173,6 +175,7 @@ public class StairSpec
     internal static StairSpec ForSchedule(){
         var s=Sample();
         foreach(var r in s.Bars){
+            if(r.长度方式=="固定单长"||r.长度方式=="梯宽直筋")continue;
             r.单长=0;
             if(r.间距>0)r.根数方式=r.部位=="分布筋"?"按斜长双层":"按梯宽";
             r.长度方式=r.部位 switch{
@@ -191,6 +194,11 @@ public class StairSpec
         int[] count={10,9,28,6,9,6,9,4,4,8,2,2,2},dia={10,8,8,12,8,12,8,8,8,8,8,14,14},
             len={3354,3018,1302,1245,1157,1165,1136,694,710,859,1165,3338,3285},pitch={130,150,200,0,150,0,150,0,0,0,0,0,0};
         for(int i=0;i<len.Length;i++)s.Bars.Add(new StairBar{编号=i==8?"8a":(i<8?i+1:i).ToString(),部位=names[i],根数=count[i],直径=dia[i],单长=len[i],间距=pitch[i]});
+        foreach(var bar in s.Bars.Where(r=>r.编号=="8"||r.编号=="8a"||r.编号=="9")){
+            bar.长度方式="固定单长";
+            bar.形状=bar.编号=="9"?"双端斜钩":"回弯筋";
+        }
+        s.Bars.Single(r=>r.编号=="10").长度方式="梯宽直筋";
         foreach(int i in new[]{2,7}){
             s.Parts.Add(new StairPart{踏步=i,镜像=true});
             s.Parts.Add(new StairPart{代号="M2",名称="弯吊钩",规格="φ14 HPB300",踏步=i,位置="右侧",H1=0});

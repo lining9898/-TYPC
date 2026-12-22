@@ -141,7 +141,7 @@ internal sealed class StairForm:Form
                 }
                 Column("编号");Column("部位");Column("等级",StairBar.Models.Concat(Spec.Bars.Select(r=>r.等级)).Distinct().ToArray());Column("直径");Column("间距");Column("根数");
                 Column("根数方式","手填","按梯宽","按斜长双层");
-                Column("长度方式","手填","纵筋折线","梯宽直筋","顶宽直筋","顶部箍筋","底部箍筋","分段求和");
+                Column("长度方式","手填","固定单长","纵筋折线","梯宽直筋","顶宽直筋","顶部箍筋","底部箍筋","分段求和");
                 Column("形状",StairBar.Shapes);
                 Column("分段");Column("调整");Column("单长");Column("总长米");Column("左距");Column("右距");
                 g.Columns["等级"].HeaderText="钢筋型号";
@@ -179,8 +179,8 @@ internal sealed class StairForm:Form
                 if(data==Spec.Bars&&e.RowIndex<Spec.Bars.Count){
                     var r=Spec.Bars[e.RowIndex];var key=g.Columns[e.ColumnIndex].Name;
                     if(key=="形状"&&!r.ChooseShape){e.Cancel=true;status.Text="几何计算行由长度方式确定钢筋形状。";return;}
-                    if(key=="单长"&&r.长度方式!="手填"||key=="根数"&&r.根数方式!="手填"||
-                       key=="调整"&&r.长度方式=="手填"||key=="分段"&&r.长度方式!="分段求和"){
+                    if(key=="单长"&&!r.EditableLength||key=="根数"&&r.根数方式!="手填"||
+                       key=="调整"&&r.EditableLength||key=="分段"&&r.长度方式!="分段求和"){
                         e.Cancel=true;status.Text="请先切换对应的长度方式或根数方式。";return;
                     }
                 }
@@ -241,7 +241,7 @@ internal sealed class StairForm:Form
         Heading("  按梯宽或斜长扣两端边距，除以间距向上取整加一，双层翻倍。");
         Heading("  纵筋按示意折线，箍筋按中心周长。弯钩及弯曲增减填入调整。");
         Heading("  分段求和示例 90+1140+90。手填单长含调整，0 表示待核。");
-        Heading("  手填、分段求和可选形状。改尺寸后须复核，手填单长清零。");
+        Heading("  改尺寸后，固定单长保留，手填单长清零。固定规格可直接改单长。");
         var showTable=new CheckBox{Text="预览钢筋下料表及形状",Left=10,Top=pos,Width=300,Checked=previewSchedule};
         showTable.CheckedChanged+=(_,_)=>{previewSchedule=showTable.Checked;zoom=1;pan=PointF.Empty;RefreshSheet();};
         page.Controls.Add(showTable);
@@ -261,7 +261,7 @@ internal sealed class StairForm:Form
             status.Text=$"{Spec.编号}    总长 {Spec.L:0.##}    中间步高 {Spec.Rise:0.###}    坡角 {Math.Atan(Spec.Slope)*180/Math.PI:0.0}°    毛体积 {Spec.Volume():0.000} m³    |    滚轮缩放，拖动平移，双击复位。非加工依据。";
             if(tabs.SelectedIndex==2){
                 int pending=Spec.Bars.Count(r=>r.单长<=0);
-                status.Text=pending>0?$"{pending} 项单长待核，暂不合计。特殊筋请填单长或选择分段求和。":
+                status.Text=pending>0?$"{pending} 项单长待核，暂不合计。特殊筋可填固定单长或选择分段求和。":
                     $"单件钢筋  {Spec.Bars.Sum(r=>r.根数)} 根    总长 {Spec.Bars.Sum(r=>r.总长米):0.####} m    重量 {Spec.Bars.Sum(r=>r.Kg(Spec.钢密度)):0.000} kg    请复核弯钩及弯曲调整。";
             }
         }else status.Text=error;

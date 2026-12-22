@@ -250,6 +250,7 @@ internal sealed class StairSheet
         if(s.埋件详图)Details(shift-row);
         Row(s.说明);Row("示意图，非加工依据。毛量未扣孔槽，钢筋弯钩、弯曲调整及吊点须复核。");
     }
+    static string Millimetres(double mm)=>Math.Round(mm,MidpointRounding.AwayFromZero).ToString("0");
     void Schedule(){
         double[] widths={4,7,8,4,4,21,7,7,8};
         void Grid(double height,params string[] cells){
@@ -267,13 +268,13 @@ internal sealed class StairSheet
         y-=2.3*h;
         foreach(var r in s.Bars){
             Grid(5,r.编号,r.部位,r.Grade,"Φ"+r.直径,r.根数.ToString(),"",
-                r.单长>0?r.单长.ToString():"待核",r.单长>0?r.总长米.ToString("0.####"):"待核",
+                r.单长>0?Millimetres(r.单长):"待核",r.单长>0?r.总长米.ToString("0.####"):"待核",
                 r.单长>0?r.Kg(s.钢密度).ToString("0.000"):"待核");
             Sketch(r);
             y-=5*h;
         }
         Box(0,-2*h,70*h,2*h,Table,8);
-        Label(.4*h,-1.35*h,"形状不按比例。分段尺寸未计调整，单长含调整。手填弯筋仅示意形状。",7,.8);
+        Label(.4*h,-1.35*h,"形状不按比例。段长和单长分别取整至毫米，单长含调整。总长、重量按取整前单长计算。",7,.8);
         y-=2*h;
     }
     void Sketch(StairBar r){
@@ -285,7 +286,7 @@ internal sealed class StairSheet
             Label((27+a)*h,(b-5)*h,text,4,size);
         }
         void D(int n,double a,double b){
-            if(n<dims.Length)Text(a,b,dims[n].ToString("0.##"));
+            if(n<dims.Length)Text(a,b,Millimetres(dims[n]));
         }
         switch(r.Shape){
             case "直筋":
@@ -306,11 +307,17 @@ internal sealed class StairSheet
             case "双端斜钩":
                 Stroke(false,(2,4.1),(5,3),(12,3),(12,1.55),(15,.6));
                 D(0,1,1.9);D(1,6.5,3.4);D(2,12.6,2.2);D(3,15.5,.6);break;
+            case "回弯筋":
+                var loop=Enumerable.Range(0,21).Select(i=>Math.PI*i/20)
+                    .Select(t=>(5-1.1*Math.Sin(t),2.5+1.1*Math.Cos(t)));
+                Stroke(false,new[]{(17.0,3.6)}.Concat(loop).Concat(new[]{(17.0,1.4)}).ToArray());
+                if(dims.Length>0)Text(6,2.1,string.Join("+",dims.Select(Millimetres)),10);
+                break;
             case "矩形箍":
                 Stroke(true,(5,1.55),(14,1.55),(14,3.75),(5,3.75));D(0,8,.45);D(1,14.5,2.3);break;
             default:
                 Text(1,dims.Length==0?2:3,"形状待核",12);
-                if(dims.Length>0)Text(1,1,dims.Length<=5?string.Join("+",dims.Select(mm=>mm.ToString("0.##"))):dims.Length+" 段待核",19);
+                if(dims.Length>0)Text(1,1,dims.Length<=5?string.Join("+",dims.Select(Millimetres)):dims.Length+" 段待核",19);
                 break;
         }
     }
