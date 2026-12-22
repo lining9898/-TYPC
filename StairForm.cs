@@ -20,6 +20,7 @@ internal sealed class StairForm:Form
     readonly Button ok=new(){Text="生成详图",Width=100,Height=32,BackColor=Color.Teal,ForeColor=Color.White,FlatStyle=FlatStyle.Flat};
     StairSheet? sheet;
     DataGridView? barGrid;
+    bool previewSchedule;
     bool loading;
     string error="";
     readonly System.Collections.Generic.HashSet<string> invalid=new();
@@ -141,10 +142,17 @@ internal sealed class StairForm:Form
                 Column("编号");Column("部位");Column("等级",StairBar.Models.Concat(Spec.Bars.Select(r=>r.等级)).Distinct().ToArray());Column("直径");Column("间距");Column("根数");
                 Column("根数方式","手填","按梯宽","按斜长双层");
                 Column("长度方式","手填","纵筋折线","梯宽直筋","顶宽直筋","顶部箍筋","底部箍筋","分段求和");
+                Column("形状",StairBar.Shapes);
                 Column("分段");Column("调整");Column("单长");Column("总长米");Column("左距");Column("右距");
                 g.Columns["等级"].HeaderText="钢筋型号";
                 g.Columns["等级"].MinimumWidth=108;
                 g.Columns["分段"].MinimumWidth=110;
+                g.Columns["形状"].MinimumWidth=108;
+                g.CellFormatting+=(_,e)=>{
+                    if(e.RowIndex<0||e.RowIndex>=Spec.Bars.Count||g.Columns[e.ColumnIndex].Name!="形状")return;
+                    var bar=Spec.Bars[e.RowIndex];
+                    if(!bar.ChooseShape)e.Value=bar.Shape;
+                };
                 g.Columns["总长米"].DefaultCellStyle.Format="0.####";
                 g.DataSource=data;
             }
@@ -170,6 +178,7 @@ internal sealed class StairForm:Form
                 }
                 if(data==Spec.Bars&&e.RowIndex<Spec.Bars.Count){
                     var r=Spec.Bars[e.RowIndex];var key=g.Columns[e.ColumnIndex].Name;
+                    if(key=="形状"&&!r.ChooseShape){e.Cancel=true;status.Text="几何计算行由长度方式确定钢筋形状。";return;}
                     if(key=="单长"&&r.长度方式!="手填"||key=="根数"&&r.根数方式!="手填"||
                        key=="调整"&&r.长度方式=="手填"||key=="分段"&&r.长度方式!="分段求和"){
                         e.Cancel=true;status.Text="请先切换对应的长度方式或根数方式。";return;
@@ -232,7 +241,10 @@ internal sealed class StairForm:Form
         Heading("  按梯宽或斜长扣两端边距，除以间距向上取整加一，双层翻倍。");
         Heading("  纵筋按示意折线，箍筋按中心周长。弯钩及弯曲增减填入调整。");
         Heading("  分段求和示例 90+1140+90。手填单长含调整，0 表示待核。");
-        Heading("  改尺寸后复核分段及调整，手填单长清零。出图设置可预览料表。");
+        Heading("  手填、分段求和可选形状。改尺寸后须复核，手填单长清零。");
+        var showTable=new CheckBox{Text="预览钢筋下料表及形状",Left=10,Top=pos,Width=300,Checked=previewSchedule};
+        showTable.CheckedChanged+=(_,_)=>{previewSchedule=showTable.Checked;zoom=1;pan=PointF.Empty;RefreshSheet();};
+        page.Controls.Add(showTable);
         Page("出图设置");Heading("  图纸与布局    /    模型空间 1:1，默认使用 CAD 原生标注");
         Fields("图名 图号 比例/详图比例1∶ 字高/纸面字高 行距/纸面行距 列距/纸面列距 图框 分图/模板配筋分图 钢筋表 附件表 信息表 显示编号 说明 优先天正/优先天正标注");
         Heading("  勾选后优先使用天正逐点标注，需设自由标注并关闭自动总尺寸。");
@@ -245,7 +257,7 @@ internal sealed class StairForm:Form
         barGrid?.Invalidate();
         sheet=null;
         if(error==""){
-            sheet=new StairSheet(Spec,tabs.SelectedIndex);
+            sheet=new StairSheet(Spec,tabs.SelectedIndex==2&&previewSchedule?4:tabs.SelectedIndex);
             status.Text=$"{Spec.编号}    总长 {Spec.L:0.##}    中间步高 {Spec.Rise:0.###}    坡角 {Math.Atan(Spec.Slope)*180/Math.PI:0.0}°    毛体积 {Spec.Volume():0.000} m³    |    滚轮缩放，拖动平移，双击复位。非加工依据。";
             if(tabs.SelectedIndex==2){
                 int pending=Spec.Bars.Count(r=>r.单长<=0);

@@ -138,6 +138,13 @@ public sealed class StairCommands
             var p=m.Points[0];var a=origin+new Vector3d(p.X,p.Y,0);
             Entity ent;
             if(m.Text!="")ent=new DBText{Position=a,Height=m.Height,TextString=m.Text,TextStyleId=db.Textstyle};
+            else if(m.Radius>0&&m.Closed){
+                // Two semicircles form an exact, editable closed rebar section.
+                var section=new Polyline(2){Elevation=a.Z};
+                section.AddVertexAt(0,new Point2d(a.X-m.Radius,a.Y),1,0,0);
+                section.AddVertexAt(1,new Point2d(a.X+m.Radius,a.Y),1,0,0);
+                section.Closed=true;ent=section;
+            }
             else if(m.Radius>0)ent=new Circle(a,Vector3d.ZAxis,m.Radius);
             else{
                 var pl=new Polyline();pl.Elevation=origin.Z;

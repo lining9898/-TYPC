@@ -3,6 +3,38 @@ using System.Text.Json;
 
 int checks = 0;
 {
+    var spec=StairSpec.ForSchedule();
+    foreach(double dia in new[]{8.0,10,16,22}){
+        spec.Bars[0].直径=dia;
+        AssertRole("outline inputs",spec.Check()=="",true);
+        var marks=new StairSheet(spec,2).Marks;
+        var bar=marks.Single(m=>m.Layer=="楼梯_下部纵筋");
+        var points=bar.Points;
+        AssertRole("bar closed",bar.Closed&&points.Length==8,true);
+        for(int i=0;i<3;i++){
+            var a=points[i];var b=points[i+1];var c=points[7-i];
+            double dx=b.X-a.X,dy=b.Y-a.Y;
+            double distance=Math.Abs(dx*(a.Y-c.Y)-dy*(a.X-c.X))/Math.Sqrt(dx*dx+dy*dy);
+            AssertRole("normal thickness "+dia+" run "+i,Math.Abs(distance-dia)<.002,true);
+        }
+        var rings=marks.Where(m=>m.Layer=="楼梯_加强筋"&&m.Points.Length==4).ToArray();
+        AssertRole("stirrup boundaries",rings.Length==4&&rings.All(m=>m.Closed)
+            &&Math.Abs(rings[1].Points[0].X-rings[0].Points[0].X-spec.Bars[4].直径)<.002,true);
+        AssertRole("round bar ends",marks.Any(m=>m.Layer=="楼梯_加强筋"&&m.Closed&&m.Radius==dia/2),true);
+        AssertRole("distribution diameter",marks.Where(m=>m.Layer=="楼梯_分布筋").All(m=>m.Closed&&m.Radius==4),true);
+    }
+    var u=spec.Bars[2];u.长度方式="分段求和";u.形状="U形";u.分段="90+1140+90";u.调整=-20;
+    AssertRole("U bar nominal dimensions and net length",spec.Check()==""&&u.单长==1300,true);
+    var list=new StairSheet(spec,4).Marks;
+    AssertRole("sketch labels",list.Count(m=>m.Text=="90")==2&&list.Any(m=>m.Text=="1140"),true);
+    AssertRole("stirrup sketches",list.Count(m=>m.Layer=="构件_钢筋形状"&&m.Closed)==2,true);
+    AssertRole("missing geometry not invented",list.Count(m=>m.Text=="形状待核")==4,true);
+    u.分段="90+1140";AssertRole("missing leg",spec.Check()!="",true);
+    u.形状="L形";AssertRole("two legs",spec.Check()=="",true);
+    spec.钢筋表=false;
+    AssertRole("hidden schedule",new StairSheet(spec).Marks.Any(m=>m.Layer=="构件_钢筋形状"),false);
+}
+{
     var s=StairSpec.ForSchedule();
     AssertRole("native dimensions default",!s.优先天正,true);
     AssertRole("new bars HRB400",s.Bars.All(b=>b.等级=="HRB400")&&new StairBar().等级=="HRB400",true);

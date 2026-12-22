@@ -25,6 +25,7 @@ internal sealed class StairSheet
     const string Body="楼梯_楼梯主体",Parts="构件_预埋件",Note="构件_文字",Table="构件_图表",Bars="楼梯_加强筋";
     internal StairSheet(StairSpec spec,int page=3){
         s=spec;h=s.字高*s.比例;
+        if(page==4){Schedule();return;}
         if(page==-1){Plan(0,0,false,true);return;}
         if(page<3){
             Plan(0,s.H+s.t2+12*h,false,page==1);
@@ -41,6 +42,8 @@ internal sealed class StairSheet
     void Line(double a,double b,double c,double d,short color=7,string layer=Body)=>Path(layer,color,false,(a,b),(c,d));
     void Box(double a,double b,double w,double d,string layer=Body,short color=7)=>Path(layer,color,true,(a,b),(a+w,b),(a+w,b+d),(a,b+d));
     void Circle(double a,double b,double r,string layer=Parts,short color=4)=>Marks.Add(new StairMark{Points=new[]{Pt(a,b)},Radius=r,Layer=layer,Color=color});
+    void BarSection(double a,double b,double diameter,string layer,short color)=>
+        Marks.Add(new StairMark{Points=new[]{Pt(a,b)},Radius=diameter/2,Layer=layer,Color=color,Closed=true});
     void Label(double a,double b,string text,short color=2,double size=1){
         if(!string.IsNullOrEmpty(text))Marks.Add(new StairMark{Points=new[]{Pt(a,b)},Text=text,Height=h*size,Color=color,Layer=Note});
     }
@@ -104,6 +107,24 @@ internal sealed class StairSheet
         Dim(0,0,l,0,-4*h-s.Left);Dim(l,0,l,w,4*h);
         Label(0,w+s.Right+h,(s.显示编号?s.编号+"  ":"")+(bottom?"底面图":inserts?"吊筋及预埋件定位图":"平面图"));
     }
+    // Offset adjacent straight runs to their common miter and cap both free ends.
+    void BarOutline(string layer,short color,double diameter,params (double x,double y)[] axis){
+        var pts=axis.Where((p,i)=>i==0||p!=axis[i-1]).ToArray();
+        if(pts.Length<2)return;
+        var normals=pts.Zip(pts.Skip(1),(p,q)=>{
+            double dx=q.x-p.x,dy=q.y-p.y,len=Math.Sqrt(dx*dx+dy*dy);
+            return (x:-dy/len,y:dx/len);
+        }).ToArray();
+        var outline=new (double x,double y)[2*pts.Length];
+        for(int i=0;i<pts.Length;i++){
+            var a=normals[Math.Max(0,i-1)];var b=normals[Math.Min(i,normals.Length-1)];
+            double factor=diameter/2/(1+a.x*b.x+a.y*b.y);
+            double dx=(a.x+b.x)*factor,dy=(a.y+b.y)*factor;
+            outline[i]=(pts[i].x+dx,pts[i].y+dy);
+            outline[outline.Length-1-i]=(pts[i].x-dx,pts[i].y-dy);
+        }
+        Path(layer,color,true,outline);
+    }
     void Side(double ox,double oy,bool bars,bool inserts){
         view++;x=ox;y=oy;Path(Body,7,true,s.Profile().ToArray());
         Dim(0,s.H,0,0,-3*h);Dim(s.L,0,s.L,-s.t2,2*h);
@@ -130,21 +151,25 @@ internal sealed class StairSheet
                         double f=r.根数方式=="按斜长双层"
                             ?(r.左距+(s.Incline-r.左距-r.右距)*(j%n)/(n-1))/s.Incline
                             :(j%n+.5)/n;
-                        Circle(s.X0+f*(s.X1-s.X0),s.H-s.t1-f*(s.H-s.t1+s.t2)+(j<n?dy:s.V-dy),r.直径/2,layer,3);
+                        BarSection(s.X0+f*(s.X1-s.X0),s.H-s.t1-f*(s.H-s.t1+s.t2)+(j<n?dy:s.V-dy),r.直径,layer,3);
                     }
                 }else if(r.部位.Contains("顶部")||r.部位.Contains("底部")){
                     double a=r.部位.Contains("顶部")?0:s.L-s.b2,b=a==0?s.H:0,w=a==0?s.b1:s.b2,t=a==0?s.t1:s.t2;
-                    if(r.部位.Contains("箍"))Box(a+c,b-t+c,w-2*c,t-2*c,layer,3);
-                    else for(int j=0;j<r.根数;j++)Circle(a+c+(w-2*c)*(j/2)/Math.Max(1,(r.根数-1)/2),b-(j%2==0?c:t-c),r.直径/2,layer,1);
+                    if(r.部位.Contains("箍")){
+                        foreach(double inset in new[]{s.保护层,s.保护层+r.直径})
+                            Box(a+inset,b-t+inset,w-2*inset,t-2*inset,layer,3);
+                    }
+                    else for(int j=0;j<r.根数;j++)BarSection(a+c+(w-2*c)*(j/2)/Math.Max(1,(r.根数-1)/2),b-(j%2==0?c:t-c),r.直径,layer,1);
                 }else if(r.部位.Contains("吊点")||r.部位.Contains("销键")){
                     var anchors=r.部位.Contains("吊点")?s.Locations().Select(q=>q.x).Distinct():s.销键孔?new[]{s.J1,s.L-s.J2}:Array.Empty<double>();
                     foreach(double a in anchors){
                         double b=a<s.b1?s.H:a>s.L-s.b2?0:s.Level(1+(int)((a-s.b1)/s.b));
-                        Path(Bars,6,false,(a-h,b-c),(a-h,b-2*c),(a+h,b-2*c),(a+h,b-c));
+                        double halfSpan=Math.Max(h,r.直径);
+                        BarOutline(Bars,6,r.直径,(a-halfSpan,b-c),(a-halfSpan,b-2*c),(a+halfSpan,b-2*c),(a+halfSpan,b-c));
                     }
                 }else{
                     var (a,b,edge,end)=s.Longitudinal(r);
-                    Path(layer,upper?(short)1:(short)3,false,(c,s.H-edge),(a,s.H-edge),(b,-end),(s.L-c,-end));
+                    BarOutline(layer,upper?(short)1:(short)3,r.直径,(c,s.H-edge),(a,s.H-edge),(b,-end),(s.L-c,-end));
                 }
                 Label(s.L+7*h,s.H-1.65*h*k++,r.编号+" "+r.部位+"  "+r.Callout,3,.84);
             }
@@ -161,14 +186,14 @@ internal sealed class StairSheet
         }
         if(bars)foreach(var r in s.Bars.Where(q=>q.部位=="下部纵筋"||q.部位=="上部纵筋")){
             double c=s.保护层+r.直径/2;
-            for(int i=0;i<r.根数;i++)Circle(r.左距+(w-r.左距-r.右距)*i/Math.Max(1,r.根数-1),r.部位.Contains("上")?t-c:c,r.直径/2,Bars,1);
+            for(int i=0;i<r.根数;i++)BarSection(r.左距+(w-r.左距-r.右距)*i/Math.Max(1,r.根数-1),r.部位.Contains("上")?t-c:c,r.直径,Bars,1);
         }
         Title(top?"1-1 顶端剖面":"2-2 底端剖面");
     }
     void Layout(){
         double gap=(s.列距+18)*s.比例+6*h,row=(s.行距+12)*s.比例+6*h,
             col=Math.Max(s.L+gap,34*h),high=Math.Max(Math.Max(s.H+s.t2+row,(s.Bars.Count*1.65+8)*h),s.B+s.Left+s.Right+s.t1+s.t2+32*h),
-            low=Math.Max(s.B+s.Right+s.Left+row,30*h),w=Math.Max(841*s.比例,2*col+87*h),ht=Math.Max(Math.Max(594*s.比例,high+low+Math.Max(low,s.t1+s.t2+18*h)+22*h),(44+2*s.Bars.Count+2*s.Parts.Count+2*s.Locations().Count())*h);
+            low=Math.Max(s.B+s.Right+s.Left+row,30*h),w=Math.Max(841*s.比例,2*col+108*h),ht=Math.Max(Math.Max(594*s.比例,high+low+Math.Max(low,s.t1+s.t2+18*h)+22*h),(50+5*s.Bars.Count+2*s.Parts.Count+2*s.Locations().Count())*h);
         double shift=s.分图?-(ht+row):0;
         void Frame(double off,string name){
             x=0;y=off;
@@ -177,7 +202,7 @@ internal sealed class StairSheet
         }
         Frame(0,s.分图?"模板图":"");
         if(s.分图)Frame(shift,"配筋图");
-        double extraX=Math.Max(0,w-2*col-87*h)/3,extraY=Math.Max(0,ht-low-s.H-s.t2-s.B-s.Left-s.Right-36*h)/4;
+        double extraX=Math.Max(0,w-2*col-108*h)/3,extraY=Math.Max(0,ht-low-s.H-s.t2-s.B-s.Left-s.Right-36*h)/4;
         double a=8*h+extraX,b=a+col+4*h+extraX,top=ht-low-extraY,baseY=top-10*h-s.Left-s.H-extraY;
         double base2=baseY-s.t2-12*h-s.B-s.Right-extraY;
         Plan(a,top,false,false);Plan(b,top,true,false);
@@ -189,9 +214,9 @@ internal sealed class StairSheet
             End(a,shift+top,true,true);End(b,shift+top,false,true);
             Side(a,shift+baseY,false,true);
         }
-        x=w-54*h;y=shift+ht-5*h;
+        x=w-75*h;y=shift+ht-5*h;
         void Row(params string[] cells){
-            double width=49*h,step=width/cells.Length;
+            double width=70*h,step=width/cells.Length;
             Box(0,-2*h,width,2*h,Table,8);
             for(int i=0;i<cells.Length;i++){
                 if(i!=0)Line(i*step,0,i*step,-2*h,8,Table);
@@ -217,14 +242,77 @@ internal sealed class StairSheet
             y-=h;
         }
         if(s.钢筋表){
-            Row("编号","部位","钢筋型号","直径","根数","单长 mm","总长 m","重量 kg");
-            foreach(var r in s.Bars)Row(r.编号,r.部位,r.Grade,"Φ"+r.直径,r.根数.ToString(),r.单长>0?r.单长.ToString():"待核",r.单长>0?r.总长米.ToString("0.####"):"待核",r.单长>0?r.Kg(s.钢密度).ToString("0.000"):"待核");
+            Schedule();
             bool ok=s.Bars.Count>0&&s.Bars.All(r=>r.单长>0);
             Row("总长 m",ok?s.Bars.Sum(r=>r.总长米).ToString("0.####"):"待核","钢筋合计 kg",ok?s.Bars.Sum(r=>r.Kg(s.钢密度)).ToString("0.000"):"待补加工数据");
             Row("砼毛重加钢筋 t（未计附件）",ok?((s.Volume()*s.砼密度+s.Bars.Sum(r=>r.Kg(s.钢密度)))/1000).ToString("0.000"):"待核");
         }
         if(s.埋件详图)Details(shift-row);
         Row(s.说明);Row("示意图，非加工依据。毛量未扣孔槽，钢筋弯钩、弯曲调整及吊点须复核。");
+    }
+    void Schedule(){
+        double[] widths={4,7,8,4,4,21,7,7,8};
+        void Grid(double height,params string[] cells){
+            Box(0,-height*h,70*h,height*h,Table,8);
+            double left=0;
+            for(int i=0;i<cells.Length;i++){
+                if(i>0)Line(left*h,0,left*h,-height*h,8,Table);
+                string text=cells[i];
+                double size=Math.Min(.88,(widths[i]-.6)/Math.Max(1,text.Length));
+                Label((left+.34)*h,-(height+size)*h/2,text,7,size);
+                left+=widths[i];
+            }
+        }
+        Grid(2.3,"编号","部位","钢筋型号","直径","根数","钢筋形状（分段 mm）","单长 mm","总长 m","重量 kg");
+        y-=2.3*h;
+        foreach(var r in s.Bars){
+            Grid(5,r.编号,r.部位,r.Grade,"Φ"+r.直径,r.根数.ToString(),"",
+                r.单长>0?r.单长.ToString():"待核",r.单长>0?r.总长米.ToString("0.####"):"待核",
+                r.单长>0?r.Kg(s.钢密度).ToString("0.000"):"待核");
+            Sketch(r);
+            y-=5*h;
+        }
+        Box(0,-2*h,70*h,2*h,Table,8);
+        Label(.4*h,-1.35*h,"形状不按比例。分段尺寸未计调整，单长含调整。手填弯筋仅示意形状。",7,.8);
+        y-=2*h;
+    }
+    void Sketch(StairBar r){
+        var dims=s.NominalSegments(r);
+        void Stroke(bool closed,params (double x,double y)[] pts)=>
+            Path("构件_钢筋形状",3,closed,pts.Select(p=>((27+p.x)*h,(p.y-5)*h)).ToArray());
+        void Text(double a,double b,string text,double width=4.6){
+            double size=Math.Min(.8,width/Math.Max(1,text.Length));
+            Label((27+a)*h,(b-5)*h,text,4,size);
+        }
+        void D(int n,double a,double b){
+            if(n<dims.Length)Text(a,b,dims[n].ToString("0.##"));
+        }
+        switch(r.Shape){
+            case "直筋":
+                Stroke(false,(3,2.1),(18,2.1));D(0,9,2.55);break;
+            case "纵筋折线":
+                Stroke(false,(2,3.15),(7,3.15),(14,1.75),(19,1.75));
+                D(0,2.5,3.55);D(1,9.5,3.2);D(2,14.5,.55);break;
+            case "单折斜筋":
+                Stroke(false,(3,3.4),(12,1.6),(18,1.6));D(0,6,3.35);D(1,13,.45);break;
+            case "L形":
+                Stroke(false,(5.5,3.7),(5.5,1.5),(17,1.5));D(0,.55,2.5);D(1,10,.45);break;
+            case "U形":
+                Stroke(false,(5.5,3.8),(5.5,1.65),(15.5,1.65),(15.5,3.8));
+                D(0,.55,2.4);D(1,9,.45);D(2,15.9,2.4);break;
+            case "Z形":
+                Stroke(false,(3,3.3),(10,3.3),(10,1.65),(18,1.65));
+                D(0,4,3.6);D(1,10.5,2.15);D(2,13,.5);break;
+            case "双端斜钩":
+                Stroke(false,(2,4.1),(5,3),(12,3),(12,1.55),(15,.6));
+                D(0,1,1.9);D(1,6.5,3.4);D(2,12.6,2.2);D(3,15.5,.6);break;
+            case "矩形箍":
+                Stroke(true,(5,1.55),(14,1.55),(14,3.75),(5,3.75));D(0,8,.45);D(1,14.5,2.3);break;
+            default:
+                Text(1,dims.Length==0?2:3,"形状待核",12);
+                if(dims.Length>0)Text(1,1,dims.Length<=5?string.Join("+",dims.Select(mm=>mm.ToString("0.##"))):dims.Length+" 段待核",19);
+                break;
+        }
     }
     void Details(double start){
         var saved=(x,y);
