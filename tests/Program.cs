@@ -3,6 +3,33 @@ using System.Text.Json;
 
 int checks = 0;
 {
+    var spec=StairSpec.Sample();
+    spec.Parts.Clear();
+    foreach(var model in EmbedModel.Catalog()){
+        AssertRole(model.Kind+" valid",model.Check()=="",true);
+        AssertRole(model.Kind+" two views",model.Shape(true).Count>0&&model.Shape(false).Count>0,true);
+        spec.Parts.Add(new StairPart{Model=model,名称=model.Name,规格=model.Size,代号=model.Kind,H1=200,镜像=true});
+    }
+    AssertRole("catalog schedule",spec.Check()=="",true);
+    var layout=new StairSheet(spec);
+    AssertRole("two plan one elevation two details",layout.Inserts.Count==45,true);
+    AssertRole("nine part cards",layout.Marks.Count(q=>q.Text.Contains("2 件"))==9,true);
+    AssertRole("dimension chains",layout.Chains().All(q=>q.Length>=3),true);
+    spec.埋件详图=false;
+    AssertRole("hide details",new StairSheet(spec).Inserts.Count==27,true);
+    spec.Parts[0].位置="左侧";spec.Parts[0].H1=50;
+    var side=new StairSheet(spec,-1).Inserts.Where(i=>i.key=="M1-LM").ToArray();
+    AssertRole("side view flips inward",side.Length==2&&side[0].flip&&!side[1].flip,true);
+    var ser=new System.Xml.Serialization.XmlSerializer(typeof(StairSpec));
+    using var stream=new MemoryStream();ser.Serialize(stream,spec);stream.Position=0;
+    var copy=(StairSpec)ser.Deserialize(stream)!;
+    AssertRole("roundtrip",copy.Check()==""&&copy.Parts[3].Model!.Depth==640&&!copy.埋件详图,true);
+    copy.Parts[1].Model!.Diameter=120;
+    AssertRole("invalid hook",copy.Check()!="",true);
+    copy.Parts[1].Model!.Diameter=12;copy.Parts[1].代号="M1";
+    AssertRole("conflicting code",copy.Check()!="",true);
+}
+{
     var stair=StairSpec.ForSchedule();
     AssertRole("Stair "+stair.Check(),stair.Check()=="",true);
     var longitudinal=stair.Bars[0];

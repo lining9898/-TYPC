@@ -94,7 +94,7 @@ public sealed class StairCommands
     internal static void Draw(Database db,Transaction tr,StairSheet sheet,Point3d origin,BlockTableRecord? target=null){
         var space=target??(BlockTableRecord)tr.GetObject(db.CurrentSpaceId,OpenMode.ForWrite);
         var lt=(LayerTable)tr.GetObject(db.LayerTableId,OpenMode.ForRead);
-        foreach(var m in sheet.Marks.Where(q=>q.Layer!="PUB_DIM")){
+        foreach(var m in sheet.Marks.Where(q=>q.Layer!="PUB_DIM"&&!q.PreviewOnly)){
             if(!lt.Has(m.Layer)){
                 if(!lt.IsWriteEnabled)lt.UpgradeOpen();
                 var lr=new LayerTableRecord{Name=m.Layer};lt.Add(lr);tr.AddNewlyCreatedDBObject(lr,true);
@@ -114,6 +114,51 @@ public sealed class StairCommands
             ent.LayerId=lt[m.Layer];ent.ColorIndex=m.Color;
             space.AppendEntity(ent);tr.AddNewlyCreatedDBObject(ent,true);
         }
+        if(sheet.Inserts.Count==0)return;
+        const string layer="构件_预埋件";
+        if(!lt.Has(layer)){
+            if(!lt.IsWriteEnabled)lt.UpgradeOpen();
+            var lr=new LayerTableRecord{Name=layer};lt.Add(lr);tr.AddNewlyCreatedDBObject(lr,true);
+        }
+        var blocks=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForWrite);
+        foreach(var item in sheet.Inserts){
+            string name=InsertName(item.key,item.geometry);
+            if(!blocks.Has(name)){
+                var def=new BlockTableRecord{Name=name,Origin=Point3d.Origin};
+                blocks.Add(def);tr.AddNewlyCreatedDBObject(def,true);
+                foreach(var mark in item.geometry){
+                    Entity entity;
+                    if(mark.Radius>0){
+                        var p=mark.Points[0];
+                        entity=new Circle(new Point3d(p.X,p.Y,0),Vector3d.ZAxis,mark.Radius);
+                    }else{
+                        var line=new Polyline();
+                        foreach(var p in mark.Points)line.AddVertexAt(line.NumberOfVertices,new Point2d(p.X,p.Y),0,0,0);
+                        line.Closed=mark.Closed;entity=line;
+                    }
+                    entity.LayerId=lt["0"];entity.ColorIndex=0;
+                    def.AppendEntity(entity);tr.AddNewlyCreatedDBObject(entity,true);
+                }
+            }
+            var at=origin+new Vector3d(item.at.X,item.at.Y,0);
+            var reference=new BlockReference(at,blocks[name]){LayerId=lt[layer],ColorIndex=4};
+            if(item.flip)reference.ScaleFactors=new Scale3d(1,-1,1);
+            space.AppendEntity(reference);tr.AddNewlyCreatedDBObject(reference,true);
+        }
+    }
+    internal static string InsertName(string key,List<StairMark> geometry){
+        using var data=new MemoryStream();
+        using var writer=new BinaryWriter(data);
+        writer.Write(key);
+        foreach(var m in geometry){
+            writer.Write(m.Closed);writer.Write(m.Radius);writer.Write(m.Points.Length);
+            foreach(var p in m.Points){writer.Write(p.X);writer.Write(p.Y);}
+        }
+        writer.Flush();
+        using var sha=System.Security.Cryptography.SHA256.Create();
+        var id=BitConverter.ToString(sha.ComputeHash(data.ToArray()),0,10).Replace("-","");
+        var safe=new string(key.Where(c=>char.IsLetterOrDigit(c)||c=='-').Take(60).ToArray());
+        return "TYPC_YMJ_"+safe+"_"+id;
     }
     internal static void Recognize(StairSpec s,Polyline pl){
         var pts=Enumerable.Range(0,pl.NumberOfVertices).Select(pl.GetPoint2dAt).ToArray();

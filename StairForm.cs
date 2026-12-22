@@ -62,10 +62,10 @@ internal sealed class StairForm:Form
         Build();
     }
     bool CheckSymbols(){
-        var missing=Spec.Parts.SelectMany(p=>new[]{p.代号+"-PM",p.代号+"-LM"}).Distinct()
+        var missing=Spec.Parts.Where(p=>p.Model==null).SelectMany(p=>new[]{p.代号+"-PM",p.代号+"-LM"}).Distinct()
             .Where(k=>!StairSymbols.Items.ContainsKey(k)).ToArray();
         if(missing.Length==0)return true;
-        return MessageBox.Show(this,"未加载 "+string.Join("、",missing)+"。继续将使用示意符号。可取消并在埋件设置中选择图库。","核对埋件",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)==DialogResult.OK;
+        return MessageBox.Show(this,"外部图形缺失 "+string.Join("、",missing)+"。继续将使用示意符号。可取消后在埋件设置中选中相应行，点击“修改选中埋件”改用内置图块。","核对埋件",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)==DialogResult.OK;
     }
     void FileOp(bool read){
         try{
@@ -120,7 +120,7 @@ internal sealed class StairForm:Form
             }
             if(col==1)pos+=31;
         }
-        void Grid(object data){
+        DataGridView Grid(object data){
             var g=new DataGridView{Left=6,Top=pos,Width=462,Height=345,AllowUserToAddRows=true,AllowUserToDeleteRows=true,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.AllCells,RowHeadersWidth=25,BackgroundColor=Color.White,DataSource=data};
             if(data==Spec.Bars){
                 barGrid=g;
@@ -162,6 +162,10 @@ internal sealed class StairForm:Form
             g.CurrentCellDirtyStateChanged+=(_,_)=>{if(g.IsCurrentCellDirty&&(g.CurrentCell is DataGridViewCheckBoxCell||g.CurrentCell is DataGridViewComboBoxCell))g.CommitEdit(DataGridViewDataErrorContexts.Commit);};
             g.CellValueChanged+=(_,_)=>RefreshSheet();
             g.CellBeginEdit+=(_,e)=>{
+                if(data==Spec.Parts&&e.RowIndex<Spec.Parts.Count&&Spec.Parts[e.RowIndex].Model!=null&&
+                    (g.Columns[e.ColumnIndex].Name=="规格"||g.Columns[e.ColumnIndex].Name=="名称")){
+                    e.Cancel=true;status.Text="通过“修改选中埋件”切换型号或调整尺寸。";return;
+                }
                 if(data==Spec.Bars&&e.RowIndex<Spec.Bars.Count){
                     var r=Spec.Bars[e.RowIndex];var key=g.Columns[e.ColumnIndex].Name;
                     if(key=="单长"&&r.长度方式!="手填"||key=="根数"&&r.根数方式!="手填"||
@@ -172,20 +176,44 @@ internal sealed class StairForm:Form
                 if(data==Spec.Parts&&e.RowIndex<Spec.Parts.Count&&g.Columns[e.ColumnIndex].DataPropertyName=="L1"&&Spec.Parts[e.RowIndex].居中){
                     e.Cancel=true;status.Text="取消居中后可调整 L1。";
                 }
-            };page.Controls.Add(g);pos+=352;
+            };page.Controls.Add(g);pos+=352;return g;
         }
         Page("楼梯布置");Heading("  01    梯段与踏步    /    下端 → 上端");Fields("编号 H/梯段高度H N/踏步个数N b/踏步宽b hs/首步高hs hw/尾步高hw B/梯段宽B t/斜板厚t b1/顶端宽b1 t1/顶端厚t1 b2/底端宽b2 t2/底端厚t2 挑出方向 tc/挑出宽tc 标高/底端标高");
         Heading("  02    销键孔    /    上口、下口、深度、端距、两侧边距");Fields("销键孔 D1/顶端上口D1 D2/顶端下口D2 S1/上口深S1 J1/端距J1 E1/左距E1 E2/右距E2 D3/底端上口D3 D4/底端下口D4 S2/上口深S2 J2/端距J2 E3/左距E3 E4/右距E4");
         Heading("  03    踏面与底面");Fields("防滑槽 槽数 槽宽 槽深 槽边距 槽距 滴水线 滴水边距 滴水宽 滴水深");
-        Page("埋件设置");Heading("  踏步从下向上编号   ·   位置填 踏面 / 左侧 / 右侧");Grid(Spec.Parts);
+        Page("埋件设置");Heading("  踏步从下向上编号   ·   位置填 踏面 / 左侧 / 右侧");
+        var add=new Button{Text="图库新增",Left=6,Top=pos,Width=120,Height=32,BackColor=Color.Teal,ForeColor=Color.White,FlatStyle=FlatStyle.Flat};
+        var edit=new Button{Text="修改选中埋件",Left=132,Top=pos,Width=134,Height=32};
+        var details=new CheckBox{Text="生成内置埋件详图",Left=276,Top=pos+4,Width=190,Checked=Spec.埋件详图};
+        details.CheckedChanged+=(_,_)=>{Spec.埋件详图=details.Checked;RefreshSheet();};
+        page.Controls.AddRange(new Control[]{add,edit,details});pos+=38;
+        var parts=Grid(Spec.Parts);
+        void Pick(bool replace){
+            if(!parts.EndEdit())return;
+            var old=replace?parts.CurrentRow?.DataBoundItem as StairPart:null;
+            if(replace&&old==null){status.Text="请先选中埋件行";return;}
+            using var chooser=new EmbedPicker(old?.Model);
+            if(chooser.ShowDialog(this)!=DialogResult.OK)return;
+            var model=chooser.Model;
+            var p=old??new StairPart{H1=Spec.B/2};
+            string code=old?.Model?.Kind==model.Kind?p.代号:model.Kind;
+            int suffix=1;
+            while(Spec.Parts.Any(q=>q!=p&&q.代号==code&&(q.Model?.Kind!=model.Kind||q.规格!=model.Size)))
+                code=model.Kind+"-"+(++suffix);
+            p.Model=model;p.代号=code;p.名称=model.Name;p.规格=model.Size;
+            if(old==null)Spec.Parts.Add(p);
+            int index=Spec.Parts.IndexOf(p);
+            Spec.Parts.ResetItem(index);parts.CurrentCell=parts.Rows[index].Cells[0];RefreshSheet();
+        }
+        add.Click+=(_,_)=>Pick(false);edit.Click+=(_,_)=>Pick(true);
         Heading("  L1 从踏步高端量起，居中取半步。H1 为横距或侧面下距。");
-        Heading("  镜像按梯宽中心复制。末行新增，选整行按 Delete 删除。");
+        Heading("  镜像按梯宽中心复制。外部/示意行可用「修改选中埋件」替换。");
         var library=new Button{Text="选择埋件 DWG 目录",Left=6,Top=pos,Width=170,Height=32};
-        var clear=new Button{Text="恢复示意符号",Left=185,Top=pos,Width=140,Height=32};
+        var clear=new Button{Text="卸载外部图库",Left=185,Top=pos,Width=140,Height=32};
         var info=new Label{Left=8,Top=pos+40,Width=450,Height=65};
         void UpdateLibrary(){
-            info.Text=StairSymbols.Items.Count==0?"未加载图库。文件命名为代号-PM.dwg 和代号-LM.dwg。":
-                "本次会话已加载 "+string.Join("、",StairSymbols.Items.Keys)+"。缺图时使用示意符号，请核对立面偏移。";
+            info.Text=StairSymbols.Items.Count==0?"内置图库可用。外部 DWG 按代号-PM 和代号-LM 命名。":
+                "外部图库已加载 "+string.Join("、",StairSymbols.Items.Keys)+"。缺图时使用示意符号，请核对立面偏移。";
             RefreshSheet();
         }
         library.Click+=(_,_)=>{

@@ -25,7 +25,9 @@ public class StairBar
 }
 public class StairPart
 {
+    [Browsable(false)] public EmbedModel? Model {get;set;}
     public string 代号 {get;set;}="M1";
+    public string 图源=>Model?.Kind??"外部/示意";
     public string 名称 {get;set;}="圆头吊钉";
     public string 规格 {get;set;}="M20";
     public string 位置 {get;set;}="踏面";
@@ -45,6 +47,7 @@ public class StairSpec
     public double tc=80,D1=50,D2=50,D3=60,D4=50,S1=0,S2=40,J1=100,J2=100,E1=300,E2=380,E3=300,E4=300;
     public bool 销键孔=true,防滑槽=true,滴水线=true,图框=true,钢筋表=true,附件表=true,信息表=true,显示编号=true,分图=false;
     public double 槽距=30,槽边距=30,槽宽=15,槽深=6,滴水边距=30,滴水宽=10,滴水深=10,保护层=20,砼密度=2500,钢密度=7850,比例=20,字高=3,行距=10,列距=10;
+    public bool 埋件详图=true;
     public int 槽数=2;
     public BindingList<StairBar> Bars=new();
     public BindingList<StairPart> Parts=new();
@@ -173,6 +176,14 @@ public class StairSpec
         if(销键孔&&(!Hole(D1,D2,S1,J1,E1,E2,b1,t1,B+Left+Right)||!Hole(D3,D4,S2,J2,E3,E4,b2,t2,B)))return "销键孔越界、重叠或深度不符";
         if(防滑槽&&(槽数<1||槽数>10||槽宽<=0||槽深>=t||槽距<槽宽||槽边距<槽宽/2||槽边距+(槽数-1)*槽距+槽宽/2>=Math.Min(b,b1)))return "防滑槽尺寸越界";
         if(滴水线&&(滴水宽<=0||滴水边距+滴水宽>=B||滴水深>=t))return "滴水线尺寸越界";
+        foreach(var part in Parts.Where(p=>p.Model!=null)){
+            var model=part.Model!;
+            string issue=model.Check();
+            if(issue!="")return part.代号+" "+issue;
+            if(part.名称!=model.Name||part.规格!=model.Size)return "请通过埋件图库修改内置规格";
+            if(Parts.Any(p=>p!=part&&p.代号==part.代号&&(p.Model?.Kind!=model.Kind||p.规格!=part.规格)))
+                return "同代号埋件型号或尺寸不同，请修改代号";
+        }
         if(Parts.Count>60||Parts.Any(p=>!(Math.Abs(p.立面偏移)<10000)||p.踏步<1||p.踏步>=N||!(p.居中||p.L1>=0&&p.L1<=b)||!(p.H1>=0&&p.H1<= (p.位置=="踏面"?B:Level(N-p.踏步)+t2))||!new[]{"踏面","左侧","右侧"}.Contains(p.位置)||string.IsNullOrWhiteSpace(p.代号)))return "检查埋件位置、踏步和偏距";
         foreach(var r in Bars){
             if(string.IsNullOrWhiteSpace(r.部位))return "请填写钢筋部位";

@@ -12,10 +12,11 @@ internal sealed class StairMark
     internal double Radius,Height;
     internal short Color;
     internal int View;
-    internal bool Closed;
+    internal bool Closed,PreviewOnly;
 }
 internal sealed class StairSheet
 {
+    internal readonly List<(string key,P at,bool flip,List<StairMark> geometry)> Inserts=new();
     readonly StairSpec s;
     internal readonly List<StairMark> Marks=new();
     double x,y;
@@ -48,11 +49,16 @@ internal sealed class StairSheet
         Marks.Add(new StairMark{Points=new[]{Pt(a,b),Pt(c,d),Pt(c+(v?offset:0),d+(v?0:offset))},View=view,Layer="PUB_DIM",Color=4,Height=h});
     }
     void Title(string title)=>Label(0,-3*h,(s.显示编号?s.编号+"  ":"")+title,2,1.12);
-    bool Symbol(string key,double px,double py,bool flip=false){
-        if(!StairSymbols.Items.TryGetValue(key,out var items))return false;
+    bool Symbol(StairPart part,bool plan,double px,double py,bool flip=false){
+        var model=part.Model;
+        string key=(model?.Kind??part.代号)+(plan?"-PM":"-LM");
+        List<StairMark> items;
+        if(model!=null)items=model.Shape(plan);
+        else if(!StairSymbols.Items.TryGetValue(key,out items!))return false;
+        Inserts.Add((key,Pt(px,py),flip,items));
         foreach(var m in items)Marks.Add(new StairMark{
             Points=m.Points.Select(p=>Pt(px+p.X,py+(flip?-p.Y:p.Y))).ToArray(),
-            Closed=m.Closed,Radius=m.Radius,Color=4,Layer=Parts});
+            PreviewOnly=true,Closed=m.Closed,Radius=m.Radius,Color=4,Layer=Parts});
         return true;
     }
     void Plan(double ox,double oy,bool bottom,bool inserts){
@@ -80,7 +86,7 @@ internal sealed class StairSheet
             }
         }
         if(inserts)foreach(var item in s.Locations()){
-            if(!Symbol(item.part.代号+"-PM",item.x,item.y,item.y==0))Circle(item.x,item.y,h*.48);
+            if(!Symbol(item.part,item.part.Model==null||item.part.位置=="踏面",item.x,item.y,item.part.Model==null?item.y==0:item.y==0&&item.part.位置!="踏面"))Circle(item.x,item.y,h*.48);
             Label(item.x+h*.5,item.y+h*.45,item.part.代号,3,.8);
         }
         var cuts=new List<double>{0,s.b1,l-s.b2,l};
@@ -106,7 +112,7 @@ internal sealed class StairSheet
         Label(s.L-s.b2, h,"▽ "+s.标高.ToString("0.##"));
         if(inserts)foreach(var m in s.Locations().GroupBy(q=>new{q.x,q.part.代号,q.part.H1,q.part.位置,q.part.立面偏移}).Select(g=>g.First())){
             var p=m.part;double z=s.Level(s.N-p.踏步);
-            if(Symbol(p.代号+"-LM",m.x,z+(p.位置=="踏面"?0:-p.H1)+p.立面偏移))continue;
+            if(Symbol(p,p.Model!=null&&p.位置!="踏面",m.x,z+(p.位置=="踏面"?0:-p.H1)+p.立面偏移))continue;
             z+=p.立面偏移;
             if(p.位置=="踏面")Line(m.x,z,m.x,z-h*1.5,4,Parts);
             else Circle(m.x,z-p.H1,h*.48);
@@ -216,7 +222,34 @@ internal sealed class StairSheet
             Row("总长 m",ok?s.Bars.Sum(r=>r.总长米).ToString("0.####"):"待核","钢筋合计 kg",ok?s.Bars.Sum(r=>r.Kg(s.钢密度)).ToString("0.000"):"待补加工数据");
             Row("砼毛重加钢筋 t（未计附件）",ok?((s.Volume()*s.砼密度+s.Bars.Sum(r=>r.Kg(s.钢密度)))/1000).ToString("0.000"):"待核");
         }
+        if(s.埋件详图)Details(shift-row);
         Row(s.说明);Row("示意图，非加工依据。毛量未扣孔槽，钢筋弯钩、弯曲调整及吊点须复核。");
+    }
+    void Details(double start){
+        var saved=(x,y);
+        var groups=s.Locations().Where(q=>q.part.Model!=null).GroupBy(q=>q.part.代号).ToList();
+        double cell=Math.Max(55*h,groups.Select(g=>g.First().part.Model!).Select(m=>2*Math.Max(m.Length,Math.Max(m.Width+8*m.Diameter,m.Diameter))+14*h).DefaultIfEmpty().Max());
+        double tall=groups.Select(g=>g.First().part.Model!).Select(m=>m.Depth+m.Height+2*Math.Max(m.Width,m.Diameter)).DefaultIfEmpty().Max()+16*h;
+        int i=0;
+        foreach(var g in groups){
+            var p=g.First().part;var m=p.Model!;
+            x=i%3*cell;y=start-(i/3+1)*tall;i++;
+            Box(0,0,cell,tall,Table,8);
+            Label(h,tall-2*h,p.代号+"   "+p.名称+"   "+g.Count()+" 件    "+m.Source,2,.9);
+            Label(h,h,m.Description+" mm",7,.75);
+            double mid=tall/2,baseY=mid+(m.Depth-(m.Hook?m.Height:0))/2;
+            double width=m.Kind=="GB"?m.Length:m.Hook?m.Width:m.Diameter;
+            double top=m.Hook?m.Height:0;
+            double a=cell*.25,b=cell*.72;
+            Symbol(p,true,a,mid);Symbol(p,false,b,baseY);
+            Label(a-2*h,3*h,"平面",4,.85);Label(b-2*h,3*h,"剖面",4,.85);
+            view++;
+            Dim(a-width/2,mid,a+width/2,mid,Math.Max(m.Width,m.Diameter)/2+2*h);
+            double off=Math.Max(m.Length/2,Math.Max(m.Width,m.Diameter)/2+(m.Hook?4*m.Diameter:0))+2*h;
+            Dim(b,baseY-m.Depth,b,baseY,off);
+            if(top>0)Dim(b,baseY,b,baseY+top,off);
+        }
+        (x,y)=saved;
     }
     internal IEnumerable<P[]> Chains(){
         foreach(var drawing in Marks.Where(m=>m.Layer=="PUB_DIM").GroupBy(m=>m.View)){
