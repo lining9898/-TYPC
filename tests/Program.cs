@@ -3,6 +3,69 @@ using System.Text.Json;
 
 int checks = 0;
 {
+    var s=StairSpec.ForSchedule();
+    var pins=s.Locations().Where(i=>i.part.位置=="踏面").ToArray();
+    var loops=s.Locations().Where(i=>i.part.位置=="右侧").ToArray();
+    AssertRole("M20 pin defaults",pins.Length==4&&pins.All(i=>i.part.Model?.Kind=="DJ"&&i.part.规格=="M20"),true);
+    AssertRole("14 loop defaults",loops.Length==2&&loops.All(i=>i.part.Model?.Kind=="DH"&&i.part.规格=="Φ14"),true);
+    var b=s.Bars[7];var c=s.Bars[8];var d=s.Bars[9];
+    b.分段="300+94+300";c.分段="305 ＋ 100 ＋ 305";d.分段="120+370+249+120";
+    AssertRole("verify fixed lengths",s.Check()==""&&b.单长==694&&c.单长==710&&d.单长==859,true);
+    var marks=new StairSheet(s,4).Marks;
+    AssertRole("arc labels",marks.Any(m=>m.Text=="弧长 94")&&marks.Any(m=>m.Text=="弧长 100"),true);
+    AssertRole("all hook dimensions",marks.Any(m=>m.Text=="370")&&marks.Any(m=>m.Text=="249")&&marks.Count(m=>m.Text=="120")==2,true);
+    b.分段="300+95+300";
+    AssertRole("fixed delta",s.Check().Contains("+1 mm")&&b.单长==694,true);
+    b.分段="";d.分段="120+619+120";
+    AssertRole("hook needs four numbers",s.Check().Contains("4 个分段"),true);
+    d.分段="120+370+249+120";s.标注比例=35;
+    var serializer=new System.Xml.Serialization.XmlSerializer(typeof(StairSpec));
+    using var buffer=new MemoryStream();serializer.Serialize(buffer,s);buffer.Position=0;
+    var restored=(StairSpec)serializer.Deserialize(buffer)!;
+    AssertRole("restore segment labels, inserts and scale",restored.Check()==""&&restored.DimensionScale==35&&restored.Bars[9].分段==d.分段&&restored.Parts[1].规格=="Φ14",true);
+}
+{
+    var s=StairSpec.ForSchedule();
+    s.比例=25;
+    AssertRole("follow sheet dimension scale",s.Check()==""&&s.DimensionScale==25,true);
+    var original=new StairSheet(s,2).Marks.Where(m=>m.Layer=="PUB_DIM").ToArray();
+    var len=s.Bars[0].单长;
+    s.标注比例=40;
+    AssertRole("independent dimension scale",s.Check()==""&&s.DimensionScale==40&&s.比例==25&&s.Bars[0].单长==len,true);
+    var changed=new StairSheet(s,2).Marks.Where(m=>m.Layer=="PUB_DIM").ToArray();
+    AssertRole("same measurements",changed.Length==original.Length&&changed.Zip(original,(a,b)=>
+        a.Points.Take(2).SequenceEqual(b.Points.Take(2))&&a.Height==120&&b.Height==75).All(x=>x),true);
+    AssertRole("dimension layout spacing",changed[0].Points[2]!=original[0].Points[2],true);
+    s.标注比例=201;AssertRole("scale limit",s.Check()!="",true);s.标注比例=0;
+    foreach(int dia in new[]{8,14,22}){
+        s.Bars[0].直径=dia;
+        s.Bars[1].直径=dia+2;
+        s.Bars[2].直径=dia==8?8:10;
+        s.Bars[2].左距=0;
+        s.Bars[2].右距=0;
+        AssertRole("distribution input",s.Check()=="",true);
+        var marks=new StairSheet(s,2).Marks;
+        var circles=marks.Where(m=>m.Layer=="楼梯_分布筋").ToList();
+        var outlines=marks.Where(m=>(m.Layer=="楼梯_上部纵筋"||m.Layer=="楼梯_下部纵筋"||m.Layer=="楼梯_加强筋")&&m.Points.Length==8&&m.Color!=6).ToList();
+        AssertRole("both main and edge layers",outlines.Count==4&&circles.Count==s.Bars[2].根数,true);
+        double Distance(StairMark c,StairMark line){
+            var p=c.Points[0];double shortest=double.MaxValue;bool inside=false;
+            for(int j=0;j<line.Points.Length;j++){
+                var a=line.Points[j];var b=line.Points[(j+1)%line.Points.Length];
+                double dx=b.X-a.X,dy=b.Y-a.Y,x=p.X-a.X,y=p.Y-a.Y;
+                if((a.Y>p.Y)!=(b.Y>p.Y)&&x<dx*y/dy)inside=!inside;
+                double f=Math.Clamp((x*dx+y*dy)/(dx*dx+dy*dy),0,1);
+                shortest=Math.Min(shortest,Math.Sqrt(Math.Pow(x-f*dx,2)+Math.Pow(y-f*dy,2)));
+            }
+            return inside?-shortest:shortest;
+        }
+        double minGap=circles.Min(c=>outlines.Min(o=>Distance(c,o))-c.Radius);
+        AssertRole("clear longitudinal contours including folds "+minGap,minGap>=-.002,true);
+    }
+    s.t=95;
+    AssertRole("insufficient depth for double distribution",s.Check().Contains("排布空间不足"),true);
+}
+{
     var spec=StairSpec.ForSchedule();
     foreach(double dia in new[]{8.0,10,16,22}){
         spec.Bars[0].直径=dia;
@@ -62,11 +125,11 @@ int checks = 0;
     }
     AssertRole("catalog schedule",spec.Check()=="",true);
     var layout=new StairSheet(spec);
-    AssertRole("two plan one elevation two details",layout.Inserts.Count==45,true);
-    AssertRole("nine part cards",layout.Marks.Count(q=>q.Text.Contains("2 件"))==9,true);
+    AssertRole("two plan one elevation two details",layout.Inserts.Count==55,true);
+    AssertRole("eleven part cards",layout.Marks.Count(q=>q.Text.Contains("2 件"))==11,true);
     AssertRole("dimension chains",layout.Chains().All(q=>q.Length>=3),true);
     spec.埋件详图=false;
-    AssertRole("hide details",new StairSheet(spec).Inserts.Count==27,true);
+    AssertRole("hide details",new StairSheet(spec).Inserts.Count==33,true);
     spec.Parts[0].位置="左侧";spec.Parts[0].H1=50;
     var side=new StairSheet(spec,-1).Inserts.Where(i=>i.key=="M1-LM").ToArray();
     AssertRole("side view flips inward",side.Length==2&&side[0].flip&&!side[1].flip,true);

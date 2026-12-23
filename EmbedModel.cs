@@ -21,14 +21,17 @@ public sealed class EmbedModel
         yield return new(){Kind="TT",Name="预埋套筒",Diameter=28,Width=18,Depth=100};
         yield return new(){Kind="D1",Name="栏杆预留孔",Diameter=60,Width=50,Depth=120};
         yield return new(){Kind="GB",Name="预埋钢板",Length=150,Width=100,Depth=10};
+        yield return new(){Kind="DJ",Name="圆头吊钉",Diameter=20,Width=40,Depth=150,Height=10};
+        yield return new(){Kind="DH",Name="侧面吊环",Diameter=14,Width=120,Depth=380,Height=80,Return=60};
     }
-    internal bool Hook=>Kind.StartsWith("M2-",StringComparison.Ordinal);
-    internal string Source=>Kind=="M1"||Kind=="D1"||Hook?
+    internal bool Hook=>Kind=="DH"||Kind.StartsWith("M2-",StringComparison.Ordinal);
+    internal string Source=>Kind=="M1"||Kind=="D1"||(Hook&&Kind!="DH")?
         "参考 L20G302 第 "+(Kind=="M2-3"?60:59)+" 页 · 尺寸可改":"通用示意 · 尺寸待核";
     internal string[] Fields=>Kind switch{
         "M1"=>new[]{"外径","内径","埋深","内孔深","横筋直径","横筋长"},
         "GB"=>new[]{"","板宽","板厚","","","板长"},
         "TT"=>new[]{"外径","内径","埋深"},
+        "DJ"=>new[]{"公称规格 M","头径","埋深","头厚"},
         "DD"=>new[]{"杆径","头径","埋深","头厚"},
         "XK" or "D1"=>new[]{"上口径","下口径","孔深"},
         _=>new[]{"筋径","腿间距","埋深","外露","回钩高"}
@@ -38,7 +41,8 @@ public sealed class EmbedModel
         switch(i){case 0:Diameter=v;break;case 1:Width=v;break;case 2:Depth=v;break;
             case 3:Height=v;break;case 4:Return=v;break;case 5:Length=v;break;}
     }
-    internal string Size=>string.Join("×",Values.Where(v=>v>0).Select(v=>v.ToString("0.##")));
+    internal string Designation=>Kind=="DJ"?"M"+Diameter.ToString("0.##"):Kind=="DH"?"Φ"+Diameter.ToString("0.##"):"";
+    internal string Size=>Designation!=""?Designation:string.Join("×",Values.Where(v=>v>0).Select(v=>v.ToString("0.##")));
     internal string Description=>string.Join("  ",Fields.Select((f,i)=>f==""?"":f+Values[i].ToString("0.##")).Where(f=>f!=""));
     internal string Check(){
         if(!Catalog().Any(e=>e.Kind==Kind&&e.Name==Name))return "未知埋件型号";
@@ -50,7 +54,7 @@ public sealed class EmbedModel
         }
         if((Kind=="TT"||Kind=="M1")&&Width>=Diameter)return "内径应小于外径";
         if(Kind=="M1"&&(Depth<=Height+30+Return/2||Length<=Diameter||Return>=60))return "请检查横筋与内孔尺寸";
-        if(Kind=="DD"&&(Width<=Diameter||2*Height>=Depth))return "请检查吊钉头径与头厚";
+        if((Kind=="DD"||Kind=="DJ")&&(Width<=Diameter||2*Height>=Depth))return "请检查吊钉头径与头厚";
         if(Hook&&(Width<=2*Diameter||Height<(Width+Diameter)/2||Return<=Diameter||Return>=Depth-20))return "请检查吊钩腿间距、外露和回钩高度";
         return "";
     }
@@ -87,7 +91,7 @@ public sealed class EmbedModel
         }else if(plan){
             if(Kind=="M1")Rect(-l/2,-r/2,l,r);
             Ring(0,d);if(w!=d)Ring(0,w);
-        }else if(Kind=="DD"){
+        }else if(Kind=="DD"||Kind=="DJ"){
             Rect(-w/2,-h,w,h);Rect(-d/2,-z+h,d,z-2*h);Rect(-w/2,-z,w,h);
         }else if(Kind=="TT"||Kind=="M1"){
             Rect(-d/2,-z,d,z);Rect(-w/2,Kind=="TT"?-z:-h,w,Kind=="TT"?z:h);

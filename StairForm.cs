@@ -180,7 +180,7 @@ internal sealed class StairForm:Form
                     var r=Spec.Bars[e.RowIndex];var key=g.Columns[e.ColumnIndex].Name;
                     if(key=="形状"&&!r.ChooseShape){e.Cancel=true;status.Text="几何计算行由长度方式确定钢筋形状。";return;}
                     if(key=="单长"&&!r.EditableLength||key=="根数"&&r.根数方式!="手填"||
-                       key=="调整"&&r.EditableLength||key=="分段"&&r.长度方式!="分段求和"){
+                       key=="调整"&&r.EditableLength||key=="分段"&&r.长度方式!="分段求和"&&r.长度方式!="固定单长"){
                         e.Cancel=true;status.Text="请先切换对应的长度方式或根数方式。";return;
                     }
                 }
@@ -209,7 +209,7 @@ internal sealed class StairForm:Form
             var p=old??new StairPart{H1=Spec.B/2};
             string code=old?.Model?.Kind==model.Kind?p.代号:model.Kind;
             int suffix=1;
-            while(Spec.Parts.Any(q=>q!=p&&q.代号==code&&(q.Model?.Kind!=model.Kind||q.规格!=model.Size)))
+            while(Spec.Parts.Any(q=>q!=p&&q.代号==code&&(q.Model?.Kind!=model.Kind||q.规格!=model.Size||!q.Model.Values.SequenceEqual(model.Values))))
                 code=model.Kind+"-"+(++suffix);
             p.Model=model;p.代号=code;p.名称=model.Name;p.规格=model.Size;
             if(old==null)Spec.Parts.Add(p);
@@ -245,9 +245,49 @@ internal sealed class StairForm:Form
         var showTable=new CheckBox{Text="预览钢筋下料表及形状",Left=10,Top=pos,Width=300,Checked=previewSchedule};
         showTable.CheckedChanged+=(_,_)=>{previewSchedule=showTable.Checked;zoom=1;pan=PointF.Empty;RefreshSheet();};
         page.Controls.Add(showTable);
+        var segments=new Button{Text="加强筋分段",Left=305,Top=pos,Width=150,Height=29};
+        segments.Click+=(_,_)=>{
+            if(!barGrid!.EndEdit())return;
+            var rows=Spec.Bars.Where(r=>r.长度方式=="固定单长"&&(r.Shape=="回弯筋"||r.Shape=="双端斜钩")).ToArray();
+            if(rows.Length==0){status.Text="请先将回弯筋或双端斜钩的长度方式设为固定单长。";return;}
+            using var dlg=new Form{Text="加强筋分段    /    mm",Font=Font,ClientSize=new Size(600,Math.Min(530,145+rows.Length*73)),StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false,FormBorderStyle=FormBorderStyle.FixedDialog};
+            var panel=new Panel{Left=8,Top=42,Width=580,Height=dlg.ClientSize.Height-100,AutoScroll=true};
+            dlg.Controls.Add(new Label{Left=16,Top=14,Width=570,Text="按钢筋中心线展开长度填写，各段用 + 分隔。留空仅显示固定单长。"});
+            dlg.Controls.Add(panel);
+            var save=new Button{Text="确定",Left=380,Top=dlg.ClientSize.Height-44,Width=94,Height=32,DialogResult=DialogResult.OK};
+            var cancel=new Button{Text="取消",Left=485,Top=save.Top,Width=92,Height=32,DialogResult=DialogResult.Cancel};
+            dlg.Controls.AddRange(new Control[]{save,cancel});dlg.AcceptButton=save;dlg.CancelButton=cancel;
+            var input=new TextBox[rows.Length];var notes=new Label[rows.Length];
+            void UpdateTotals(){
+                save.Enabled=true;
+                for(int i=0;i<rows.Length;i++){
+                    var r=rows[i];var value=input[i].Text;
+                    var trial=new StairBar{长度方式="固定单长",形状=r.Shape,单长=r.单长,分段=value};
+                    var error=Spec.CalculateBar(trial);
+                    if(error!="")save.Enabled=false;
+                    notes[i].ForeColor=error==""?Color.Teal:Color.Firebrick;
+                    notes[i].Text=error!=""?error:string.IsNullOrWhiteSpace(value)?"未填分段":"合计 "+r.单长+" mm，与固定单长一致";
+                }
+            }
+            for(int i=0;i<rows.Length;i++){
+                var r=rows[i];int y=i*73;
+                var order=r.Shape=="回弯筋"?"上直段 + 中心线弧长 + 下直段":"左斜钩 + 水平段 + 竖段 + 右斜钩";
+                panel.Controls.Add(new Label{Left=8,Top=y+4,Width=550,Text=r.编号+" 号   "+r.部位+"    "+r.单长+" mm      "+order});
+                input[i]=new TextBox{Left=8,Top=y+28,Width=190,Text=r.分段};
+                notes[i]=new Label{Left=204,Top=y+30,Width=345,Height=40};
+                panel.Controls.AddRange(new Control[]{input[i],notes[i]});
+                input[i].TextChanged+=(_,_)=>UpdateTotals();
+            }
+            UpdateTotals();
+            if(dlg.ShowDialog(this)!=DialogResult.OK)return;
+            for(int i=0;i<rows.Length;i++)rows[i].分段=input[i].Text.Trim();
+            showTable.Checked=true;RefreshSheet();
+        };
+        page.Controls.Add(segments);
         Page("出图设置");Heading("  图纸与布局    /    模型空间 1:1，默认使用 CAD 原生标注");
-        Fields("图名 图号 比例/详图比例1∶ 字高/纸面字高 行距/纸面行距 列距/纸面列距 图框 分图/模板配筋分图 钢筋表 附件表 信息表 显示编号 说明 优先天正/优先天正标注");
-        Heading("  勾选后优先使用天正逐点标注，需设自由标注并关闭自动总尺寸。");
+        Fields("图名 图号 比例/详图比例1∶ 标注比例/标注比例1∶ 字高/纸面字高 行距/纸面行距 列距/纸面列距 图框 分图/模板配筋分图 钢筋表 附件表 信息表 显示编号 说明 优先天正/优先天正标注");
+        Heading("  标注比例填 0 跟随详图，填 1～200 单独指定，使用 CAD 原生尺寸。");
+        Heading("  天正逐点标注请将标注比例设为 0，使用天正当前比例。");
         Heading("  导出模板保存全部参数、钢筋和埋件，可用于下一梯段。");
         loading=false;RefreshSheet();
     }
@@ -287,10 +327,10 @@ internal sealed class StairForm:Form
             else if(m.Layer=="PUB_DIM"){
                 bool v=a.X==p[1].X;var q=v?new PointF(p[2].X,a.Y):new PointF(a.X,p[2].Y);
                 g.DrawLines(pen,new[]{a,q,p[2],p[1]});
-                if(tabs.SelectedIndex==3)continue;
+
                 float span=Math.Abs(p[2].X-q.X+p[2].Y-q.Y);
                 string value=(span/k).ToString("0.##");
-                using var dimFont=new Font(Font.FontFamily,Math.Max(7,Math.Min(11,k*(float)Spec.比例*3)),GraphicsUnit.Pixel);
+                using var dimFont=new Font(Font.FontFamily,Math.Max(1,k*(float)m.Height),GraphicsUnit.Pixel);
                 var sz=g.MeasureString(value,dimFont);
                 if(sz.Width>span-1)continue;
                 var saved=g.Save();

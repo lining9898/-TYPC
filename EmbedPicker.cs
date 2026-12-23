@@ -13,9 +13,9 @@ internal sealed class EmbedPicker:Form
     readonly Panel inputs=new();
     readonly Label source=new(),message=new(),title=new();
     readonly Button apply=new(){Text="确定",DialogResult=DialogResult.OK,BackColor=Color.Teal,ForeColor=Color.White,FlatStyle=FlatStyle.Flat};
-    readonly FlowLayoutPanel tiles=new(){WrapContents=true};
+    readonly FlowLayoutPanel tiles=new(){WrapContents=true,AutoScroll=true};
     internal EmbedPicker(EmbedModel? current){
-        Model=current?.Copy()??EmbedModel.Catalog().First();
+        Model=current?.Copy()??EmbedModel.Catalog().Single(m=>m.Kind=="DJ");
         Text="TYPC  ·  埋件图库    /    mm";Font=new Font("Microsoft YaHei UI",9);
         StartPosition=FormStartPosition.CenterParent;FormBorderStyle=FormBorderStyle.FixedDialog;
         MaximizeBox=MinimizeBox=false;ClientSize=new Size(870,552);BackColor=Color.White;
@@ -23,8 +23,8 @@ internal sealed class EmbedPicker:Form
         Add(new Label{Text="选择埋件    /    重新选择恢复示例尺寸",ForeColor=Color.Teal},16,18,420,26);
         Add(tiles,12,48,426,414);
         foreach(var option in EmbedModel.Catalog()){
-            var tile=new Button{Width=134,Height=130,FlatStyle=FlatStyle.Flat,Tag=option,Text=option.Kind+"  "+option.Name,TextAlign=ContentAlignment.BottomCenter,Padding=new Padding(0,0,0,7)};
-            tile.Paint+=(_,e)=>DrawShape(e.Graphics,option,false,new RectangleF(12,10,110,82),Color.Teal);
+            var tile=new Button{Width=130,Height=96,FlatStyle=FlatStyle.Flat,Tag=option,Text=option.Kind+"  "+option.Name,TextAlign=ContentAlignment.BottomCenter,Padding=new Padding(0,0,0,7)};
+            tile.Paint+=(_,e)=>DrawShape(e.Graphics,option,false,new RectangleF(12,6,106,56),Color.Teal);
             tile.Click+=(_,_)=>{Model=option.Copy();RefreshModel();};
             tiles.Controls.Add(tile);
         }

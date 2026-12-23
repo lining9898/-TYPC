@@ -66,9 +66,10 @@ public sealed class StairCommands
         var sheet=new StairSheet(s);
         var chains=sheet.Chains().ToList();
         var db=doc.Database;
-        if(!s.优先天正){
+        if(!s.优先天正||s.标注比例>0){
+            if(s.优先天正)ed.WriteMessage("\n已指定独立标注比例，本次使用 CAD 原生标注。");
             NativeDimensions(db,sheet,origin);
-            ed.WriteMessage("\n"+s.编号+" 已绘制，使用 CAD 原生尺寸。钢筋与埋件为待复核示意。");
+            ed.WriteMessage("\n"+s.编号+" 已绘制，使用 CAD 原生尺寸 1∶"+s.DimensionScale+"。钢筋与埋件为待复核示意。");
             return;
         }
         int count=0;
@@ -123,6 +124,8 @@ public sealed class StairCommands
             if(a.IsEqualTo(b))continue;
             var dim=new RotatedDimension(a.X==b.X?Math.PI/2:0,a,b,Point(2),"",db.Dimstyle);
             dim.LayerId=layers[name];
+            dim.Dimscale=sheet.DimensionScale;
+            dim.Dimtxt=sheet.DimensionText;
             space.AppendEntity(dim);tr.AddNewlyCreatedDBObject(dim,true);
         }
         tr.Commit();

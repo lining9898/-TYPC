@@ -21,10 +21,12 @@ internal sealed class StairSheet
     internal readonly List<StairMark> Marks=new();
     double x,y;
     int view;
-    readonly double h;
+    readonly double h,dh;
+    internal double DimensionScale=>s.DimensionScale;
+    internal double DimensionText=>s.字高;
     const string Body="楼梯_楼梯主体",Parts="构件_预埋件",Note="构件_文字",Table="构件_图表",Bars="楼梯_加强筋";
     internal StairSheet(StairSpec spec,int page=3){
-        s=spec;h=s.字高*s.比例;
+        s=spec;h=s.字高*s.比例;dh=s.字高*s.DimensionScale;
         if(page==4){Schedule();return;}
         if(page==-1){Plan(0,0,false,true);return;}
         if(page<3){
@@ -50,7 +52,7 @@ internal sealed class StairSheet
     void Dim(double a,double b,double c,double d,double offset){
         if(a==c&&b==d)return;
         bool v=a==c;
-        Marks.Add(new StairMark{Points=new[]{Pt(a,b),Pt(c,d),Pt(c+(v?offset:0),d+(v?0:offset))},View=view,Layer="PUB_DIM",Color=4,Height=h});
+        Marks.Add(new StairMark{Points=new[]{Pt(a,b),Pt(c,d),Pt(c+(v?offset:0),d+(v?0:offset))},View=view,Layer="PUB_DIM",Color=4,Height=dh});
     }
     void Title(string title)=>Label(0,-3*h,(s.显示编号?s.编号+"  ":"")+title,2,1.12);
     bool Symbol(StairPart part,bool plan,double px,double py,bool flip=false){
@@ -91,20 +93,20 @@ internal sealed class StairSheet
         }
         if(inserts)foreach(var item in s.Locations()){
             if(!Symbol(item.part,item.part.Model==null||item.part.位置=="踏面",item.x,item.y,item.part.Model==null?item.y==0:item.y==0&&item.part.位置!="踏面"))Circle(item.x,item.y,h*.48);
-            Label(item.x+h*.5,item.y+h*.45,item.part.代号,3,.8);
+            Label(item.x+h*.5,item.y+h*.45,item.part.代号+" "+item.part.Model?.Designation,3,.8);
         }
         var cuts=new List<double>{0,s.b1,l-s.b2,l};
         if(!bottom&&!inserts)for(int i=1;i<s.N-1;i++)cuts.Add(s.b1+i*s.b);
         if(inserts)cuts=new[]{0.0,l}.Concat(s.Locations().Select(z=>z.x)).Distinct().ToList();
         cuts.Sort();
-        for(int i=1;i<cuts.Count;i++)Dim(cuts[i-1],0,cuts[i],0,-2*h-s.Left);
+        for(int i=1;i<cuts.Count;i++)Dim(cuts[i-1],0,cuts[i],0,-2*dh-s.Left);
         if(s.销键孔){
             double[] edge={0,s.E3,w-s.E4,w};
-            for(int i=1;i<edge.Length;i++)Dim(l,edge[i-1],l,edge[i],2*h);
+            for(int i=1;i<edge.Length;i++)Dim(l,edge[i-1],l,edge[i],2*dh);
             double[] upper={-s.Left,s.E1-s.Left,w+s.Right-s.E2,w+s.Right};
-            for(int i=1;i<upper.Length;i++)Dim(0,upper[i-1],0,upper[i],-2*h);
+            for(int i=1;i<upper.Length;i++)Dim(0,upper[i-1],0,upper[i],-2*dh);
         }
-        Dim(0,0,l,0,-4*h-s.Left);Dim(l,0,l,w,4*h);
+        Dim(0,0,l,0,-4*dh-s.Left);Dim(l,0,l,w,4*dh);
         Label(0,w+s.Right+h,(s.显示编号?s.编号+"  ":"")+(bottom?"底面图":inserts?"吊筋及预埋件定位图":"平面图"));
     }
     // Offset adjacent straight runs to their common miter and cap both free ends.
@@ -127,9 +129,9 @@ internal sealed class StairSheet
     }
     void Side(double ox,double oy,bool bars,bool inserts){
         view++;x=ox;y=oy;Path(Body,7,true,s.Profile().ToArray());
-        Dim(0,s.H,0,0,-3*h);Dim(s.L,0,s.L,-s.t2,2*h);
-        for(int i=1;i<=s.N;i++)Dim(s.L,s.Level(i-1),s.L,s.Level(i),2*h);Dim(s.b1,s.H,s.b1+s.b,s.H,2*h);
-        Dim(s.L,s.H,s.L,-s.t2,4*h);
+        Dim(0,s.H,0,0,-3*dh);Dim(s.L,0,s.L,-s.t2,2*dh);
+        for(int i=1;i<=s.N;i++)Dim(s.L,s.Level(i-1),s.L,s.Level(i),2*dh);Dim(s.b1,s.H,s.b1+s.b,s.H,2*dh);
+        Dim(s.L,s.H,s.L,-s.t2,4*dh);
         Label(0,s.H+h,"▽ "+(s.标高+s.H).ToString("0.##"));
         Label(s.L-s.b2, h,"▽ "+s.标高.ToString("0.##"));
         if(inserts)foreach(var m in s.Locations().GroupBy(q=>new{q.x,q.part.代号,q.part.H1,q.part.位置,q.part.立面偏移}).Select(g=>g.First())){
@@ -141,9 +143,11 @@ internal sealed class StairSheet
         }
         if(bars){
             int k=0;
+            double lower=s.LongitudinalDepth(false),upperDepth=s.LongitudinalDepth(true);
+            double normalFactor=Math.Sqrt(1+s.Slope*s.Slope);
             foreach(var r in s.Bars){
-                double c=s.保护层+r.直径/2,dy=c*Math.Sqrt(1+s.Slope*s.Slope);
-                bool upper=r.部位.Contains("上部")||r.编号=="12";
+                double c=s.保护层+r.直径/2;
+                bool upper=StairSpec.IsUpper(r);
                 string layer=r.部位=="上部纵筋"||r.部位=="下部纵筋"||r.部位=="分布筋"?"楼梯_"+r.部位:Bars;
                 if(r.部位.Contains("分布")){
                     int n=(r.根数+1)/2;
@@ -151,7 +155,13 @@ internal sealed class StairSheet
                         double f=r.根数方式=="按斜长双层"
                             ?(r.左距+(s.Incline-r.左距-r.右距)*(j%n)/(n-1))/s.Incline
                             :(j%n+.5)/n;
-                        BarSection(s.X0+f*(s.X1-s.X0),s.H-s.t1-f*(s.H-s.t1+s.t2)+(j<n?dy:s.V-dy),r.直径,layer,3);
+                        // Keep the station along the run. Convert perpendicular cover to vertical offset.
+                        double radius=r.直径/2;
+                        double depth=j<n?lower+radius:s.t-upperDepth-radius;
+                        double cy=s.H-s.t1-f*(s.H-s.t1+s.t2)+depth*normalFactor;
+                        // At the folds also clear the horizontal returns of the longitudinal bars.
+                        cy=Math.Min(s.H-upperDepth-radius,Math.Max(-s.t2+lower+radius,cy));
+                        BarSection(s.X0+f*(s.X1-s.X0),cy,r.直径,layer,3);
                     }
                 }else if(r.部位.Contains("顶部")||r.部位.Contains("底部")){
                     double a=r.部位.Contains("顶部")?0:s.L-s.b2,b=a==0?s.H:0,w=a==0?s.b1:s.b2,t=a==0?s.t1:s.t2;
@@ -171,14 +181,14 @@ internal sealed class StairSheet
                     var (a,b,edge,end)=s.Longitudinal(r);
                     BarOutline(layer,upper?(short)1:(short)3,r.直径,(c,s.H-edge),(a,s.H-edge),(b,-end),(s.L-c,-end));
                 }
-                Label(s.L+7*h,s.H-1.65*h*k++,r.编号+" "+r.部位+"  "+r.Callout,3,.84);
+                Label(s.L+7*Math.Max(h,dh),s.H-1.65*h*k++,r.编号+" "+r.部位+"  "+r.Callout,3,.84);
             }
         }
         Label(0,-s.t2-2*h,(bars?"配筋示意":inserts?"埋件侧视":"侧立面")+"   "+s.N+" 级  b="+s.b+"  h="+s.Rise.ToString("0.##")+"  t="+s.t);
     }
     void End(double ox,double oy,bool top,bool bars){
         view++;x=ox;y=oy;double w=s.B+(top?s.Left+s.Right:0),t=top?s.t1:s.t2;
-        Box(0,0,w,t);Dim(0,t,w,t,2*h);Dim(w,0,w,t,2*h);
+        Box(0,0,w,t);Dim(0,t,w,t,2*dh);Dim(w,0,w,t,2*dh);
         if(s.销键孔){
             double a=(top?s.D1:s.D3)/2,b=(top?s.D2:s.D4)/2,d=top?s.S1:s.S2;
             foreach(double p in top?new[]{s.E1,w-s.E2}:new[]{s.E3,w-s.E4})
@@ -191,9 +201,11 @@ internal sealed class StairSheet
         Title(top?"1-1 顶端剖面":"2-2 底端剖面");
     }
     void Layout(){
-        double gap=(s.列距+18)*s.比例+6*h,row=(s.行距+12)*s.比例+6*h,
+        double pad=Math.Max(0,dh-h);
+        double gap=(s.列距+18)*s.比例+6*h+10*pad,row=(s.行距+12)*s.比例+6*h+8*pad,
             col=Math.Max(s.L+gap,34*h),high=Math.Max(Math.Max(s.H+s.t2+row,(s.Bars.Count*1.65+8)*h),s.B+s.Left+s.Right+s.t1+s.t2+32*h),
             low=Math.Max(s.B+s.Right+s.Left+row,30*h),w=Math.Max(841*s.比例,2*col+108*h),ht=Math.Max(Math.Max(594*s.比例,high+low+Math.Max(low,s.t1+s.t2+18*h)+22*h),(50+5*s.Bars.Count+2*s.Parts.Count+2*s.Locations().Count())*h);
+        w+=6*pad;ht+=12*pad;
         double shift=s.分图?-(ht+row):0;
         void Frame(double off,string name){
             x=0;y=off;
@@ -203,8 +215,8 @@ internal sealed class StairSheet
         Frame(0,s.分图?"模板图":"");
         if(s.分图)Frame(shift,"配筋图");
         double extraX=Math.Max(0,w-2*col-108*h)/3,extraY=Math.Max(0,ht-low-s.H-s.t2-s.B-s.Left-s.Right-36*h)/4;
-        double a=8*h+extraX,b=a+col+4*h+extraX,top=ht-low-extraY,baseY=top-10*h-s.Left-s.H-extraY;
-        double base2=baseY-s.t2-12*h-s.B-s.Right-extraY;
+        double a=8*h+4*pad+extraX,b=a+col+4*h+extraX,top=ht-low-extraY,baseY=top-10*h-8*pad-s.Left-s.H-extraY;
+        double base2=baseY-s.t2-12*h-4*pad-s.B-s.Right-extraY;
         Plan(a,top,false,false);Plan(b,top,true,false);
         Side(a,baseY,false,!s.分图);
         Side(b,shift+baseY,true,false);
@@ -311,7 +323,9 @@ internal sealed class StairSheet
                 var loop=Enumerable.Range(0,21).Select(i=>Math.PI*i/20)
                     .Select(t=>(5-1.1*Math.Sin(t),2.5+1.1*Math.Cos(t)));
                 Stroke(false,new[]{(17.0,3.6)}.Concat(loop).Concat(new[]{(17.0,1.4)}).ToArray());
-                if(dims.Length>0)Text(6,2.1,string.Join("+",dims.Select(Millimetres)),10);
+                if(dims.Length==3){
+                    D(0,10,3.96);Text(5.5,2.1,"弧长 "+Millimetres(dims[1]),8);D(2,10,.3);
+                }
                 break;
             case "矩形箍":
                 Stroke(true,(5,1.55),(14,1.55),(14,3.75),(5,3.75));D(0,8,.45);D(1,14.5,2.3);break;
@@ -324,14 +338,14 @@ internal sealed class StairSheet
     void Details(double start){
         var saved=(x,y);
         var groups=s.Locations().Where(q=>q.part.Model!=null).GroupBy(q=>q.part.代号).ToList();
-        double cell=Math.Max(55*h,groups.Select(g=>g.First().part.Model!).Select(m=>2*Math.Max(m.Length,Math.Max(m.Width+8*m.Diameter,m.Diameter))+14*h).DefaultIfEmpty().Max());
-        double tall=groups.Select(g=>g.First().part.Model!).Select(m=>m.Depth+m.Height+2*Math.Max(m.Width,m.Diameter)).DefaultIfEmpty().Max()+16*h;
+        double cell=14*Math.Max(0,dh-h)+Math.Max(55*h,groups.Select(g=>g.First().part.Model!).Select(m=>2*Math.Max(m.Length,Math.Max(m.Width+8*m.Diameter,m.Diameter))+14*h).DefaultIfEmpty().Max());
+        double tall=10*Math.Max(0,dh-h)+groups.Select(g=>g.First().part.Model!).Select(m=>m.Depth+m.Height+2*Math.Max(m.Width,m.Diameter)).DefaultIfEmpty().Max()+16*h;
         int i=0;
         foreach(var g in groups){
             var p=g.First().part;var m=p.Model!;
             x=i%3*cell;y=start-(i/3+1)*tall;i++;
             Box(0,0,cell,tall,Table,8);
-            Label(h,tall-2*h,p.代号+"   "+p.名称+"   "+g.Count()+" 件    "+m.Source,2,.9);
+            Label(h,tall-2*h,p.代号+"   "+p.名称+" "+m.Designation+"   "+g.Count()+" 件    "+m.Source,2,.9);
             Label(h,h,m.Description+" mm",7,.75);
             double mid=tall/2,baseY=mid+(m.Depth-(m.Hook?m.Height:0))/2;
             double width=m.Kind=="GB"?m.Length:m.Hook?m.Width:m.Diameter;
@@ -340,8 +354,8 @@ internal sealed class StairSheet
             Symbol(p,true,a,mid);Symbol(p,false,b,baseY);
             Label(a-2*h,3*h,"平面",4,.85);Label(b-2*h,3*h,"剖面",4,.85);
             view++;
-            Dim(a-width/2,mid,a+width/2,mid,Math.Max(m.Width,m.Diameter)/2+2*h);
-            double off=Math.Max(m.Length/2,Math.Max(m.Width,m.Diameter)/2+(m.Hook?4*m.Diameter:0))+2*h;
+            Dim(a-width/2,mid,a+width/2,mid,Math.Max(m.Width,m.Diameter)/2+2*dh);
+            double off=Math.Max(m.Length/2,Math.Max(m.Width,m.Diameter)/2+(m.Hook?4*m.Diameter:0))+2*dh;
             Dim(b,baseY-m.Depth,b,baseY,off);
             if(top>0)Dim(b,baseY,b,baseY+top,off);
         }
