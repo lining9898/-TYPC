@@ -119,10 +119,9 @@ internal sealed partial class StairSheet
                         centre=axis[1].y+(axis[2].y-axis[1].y)*f-(i==1?s.H-s.t1:-s.t2);
                         if(centre<rad||centre>t-rad)continue;
                     }
-                    double start=(i==1?s.Left:0)+r.左距;
-                    double span=s.B-r.左距-r.右距;
+                    double start=i==1?s.Left:0;
                     for(int j=0;j<r.根数;j++){
-                        double px=start+(r.根数==1?span/2:span*j/(r.根数-1));
+                        double px=start+r.Layout.At(j);
                         BarSection(px,centre,r.直径,Bars,upper?(short)1:(short)3);
                     }
                 }else if(mid&&r.部位.Contains("分布")){
@@ -134,7 +133,7 @@ internal sealed partial class StairSheet
                 }else if(!mid&&r.部位.Contains(end)){
                     if(r.部位.Contains("箍")){
                         for(int j=0;j<r.根数;j++){
-                            double px=r.左距+(w-r.左距-r.右距)*(r.根数==1?.5:(double)j/(r.根数-1));
+                            double px=r.Layout.At(j)+(i==1&&r.Layout.Range=="梯宽"?s.Left:0);
                             BarOutline(SectionBars,3,r.直径,(px,s.保护层),(px,t-s.保护层));
                         }
                     }else{
@@ -151,8 +150,7 @@ internal sealed partial class StairSheet
             if(mid){
                 var row=s.Bars.FirstOrDefault(q=>q.部位=="下部纵筋"&&q.根数>1);
                 if(row!=null){
-                    double pitch=(w-row.左距-row.右距)/(row.根数-1);
-                    Label(0,-1.55*h,row.编号+" 号  "+row.左距+" + "+(row.根数-1)+"×"+pitch.ToString("0.##")+" + "+row.右距,4,.78);
+                    Label(0,-1.55*h,row.编号+" 号  "+row.Layout.Chain,4,.78);
                 }
             }
             Title(i+"-"+i+(i==1?" 顶端剖面":i==2?" 梯板中部剖面":" 底端剖面"));

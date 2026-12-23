@@ -27,7 +27,9 @@ internal sealed partial class StairSheet
     internal double DimensionText=>s.字高;
     const string Body="楼梯_楼梯主体",Parts="构件_预埋件",Note="构件_文字",Table="构件_图表",Bars="楼梯_加强筋";
     internal StairSheet(StairSpec spec,int page=3){
-        s=spec;h=s.字高*s.比例;dh=s.字高*s.DimensionScale;layoutDim=page==2?h:dh;
+        s=spec;
+        foreach(var bar in s.Bars.Where(b=>b.Regular&&b.Layout.PerLayer==0))StairSpacing.Calculate(s,bar);
+        h=s.字高*s.比例;dh=s.字高*s.DimensionScale;layoutDim=page==2?h:dh;
         if(page==2){
             Side(0,SectionHeight+s.t2,true,false);
             Sections(0,5*h);
@@ -158,11 +160,9 @@ internal sealed partial class StairSheet
                 bool upper=StairSpec.IsUpper(r);
                 string layer=r.部位=="上部纵筋"||r.部位=="下部纵筋"||r.部位=="分布筋"?"楼梯_"+r.部位:Bars;
                 if(r.部位.Contains("分布")){
-                    int n=(r.根数+1)/2;
+                    int n=r.Layout.PerLayer;
                     for(int j=0;j<r.根数;j++){
-                        double f=r.根数方式=="按斜长双层"
-                            ?(r.左距+(s.Incline-r.左距-r.右距)*(j%n)/(n-1))/s.Incline
-                            :(j%n+.5)/n;
+                        double f=r.Layout.At(j%n)/s.Incline;
                         // Keep the station along the run. Convert perpendicular cover to vertical offset.
                         double radius=r.直径/2;
                         double depth=j<n?lower+radius:s.t-upperDepth-radius;
@@ -183,7 +183,7 @@ internal sealed partial class StairSheet
                         for(int j=0;j<r.根数;j++){
                             bool topRow=j%2==0;
                             double depth=Math.Max(s.LongitudinalDepth(topRow)+r.直径/2,inset);
-                            BarSection(a+inset+(w-2*inset)*(j/2)/Math.Max(1,(r.根数-1)/2),b-(topRow?depth:t-depth),r.直径,layer,1);
+                            BarSection(a+r.Layout.At(j/2),b-(topRow?depth:t-depth),r.直径,layer,1);
                         }
                     }
                 }else if(r.部位.Contains("吊点")||r.部位.Contains("销键")){
@@ -289,7 +289,7 @@ internal sealed partial class StairSheet
     }
     static string Millimetres(double mm)=>Math.Round(mm,MidpointRounding.AwayFromZero).ToString("0");
     void Schedule(){
-        double[] widths={4,7,8,4,4,21,7,7,8};
+        double[] widths={3.5,6,6.5,3.5,3,4.5,21,7,7,8};
         void Grid(double height,params string[] cells){
             Box(0,-height*h,70*h,height*h,Table,8);
             double left=0;
@@ -301,11 +301,11 @@ internal sealed partial class StairSheet
                 left+=widths[i];
             }
         }
-        Grid(2.3,"编号","部位","钢筋型号","直径","根数","钢筋形状（分段 mm）","单长 mm","总长 m","重量 kg");
+        Grid(2.3,"编号","部位","钢筋型号","直径","根数","实距 mm","钢筋形状（分段 mm）","单长 mm","总长 m","重量 kg");
         y-=2.3*h;
         foreach(var r in s.Bars){
             int first=Marks.Count;
-            Grid(5,r.编号,r.部位,r.Grade,"Φ"+r.直径,r.根数.ToString(),"",
+            Grid(5,r.编号,r.部位,r.Grade,"Φ"+r.直径,r.根数.ToString(),r.实际间距,"",
                 r.单长>0?Millimetres(r.单长):"待核",r.单长>0?r.总长米.ToString("0.####"):"待核",
                 r.单长>0?r.Kg(s.钢密度).ToString("0.000"):"待核");
             Sketch(r);Tag(first,r);

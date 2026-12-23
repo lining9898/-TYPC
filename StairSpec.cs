@@ -37,11 +37,27 @@ public class StairBar
         部位.Contains("顶部")||部位.Contains("底部")?"端部":"梯板";
     internal bool IsRun=>Group=="梯板"&&!部位.Contains("分布")||部位.Contains("边缘加强");
     public double 调整 {get;set;}
+    // Keep the previous XML field for templates and stair blocks saved before 1.27.
     public string 根数方式 {get;set;}="手填";
+    string? spacingMode;
+    public string 布筋方式 {
+        get=>!Regular?"按件计数":spacingMode??(根数方式=="手填"?"按根数均分":"按间距均分");
+        set=>spacingMode=value=="按件计数"?null:value;
+    }
+    public bool ShouldSerialize布筋方式()=>spacingMode!=null;
+    internal bool 显式布筋=>spacingMode!=null;
+    internal bool LegacyBasis=>!显式布筋&&根数方式!="自动"&&根数方式!="手填";
+    internal bool Regular=>部位==null||(!部位.Contains("销键")&&!部位.Contains("吊点"));
+    internal bool AutoMargin=>Group=="端部"&&!部位.Contains("箍");
+    internal bool ByCount=>!Regular||布筋方式=="按根数均分";
+    internal StairSpacing Layout=new();
+    public string 实际间距=>Layout.Actual;
+    public string 排布范围=>Regular?Layout.Range:"局部加强";
+    public string 末端余量=>布筋方式=="固定间距"&&Layout.PerLayer>0?Layout.Extra.ToString("0.##"):"—";
     public double 总长米=>单长*根数/1000;
     internal static readonly string[] Models={"待核","HPB300","HRB335","HRB400","HRB400E","HRB500","HRB500E","HRB600","HRBF400","HRBF400E","HRBF500","HRBF500E","CRB550","CRB600H"};
     internal string Grade=>string.IsNullOrWhiteSpace(等级)?"待核":等级.Trim();
-    internal string Callout=>Grade+"  "+根数+"Φ"+直径+(间距>0?"@"+间距:"");
+    internal string Callout=>Grade+"  "+根数+"Φ"+直径+(Layout.PerLayer>1?"@"+实际间距:"");
     internal double Kg(double density)=> Math.PI*直径*直径/4*单长*根数*density/1e9;
 }
 public class StairPart
@@ -136,21 +152,11 @@ public class StairSpec
         }
     }
     internal string CalculateBar(StairBar r){
-        if(r.根数方式!="手填"){
-            if(!(r.间距>0))return "请填写正间距";
-            double span;
-            switch(r.根数方式){
-                case "按梯宽":span=B;break;
-                case "按顶宽":span=B+Left+Right;break;
-                case "按斜长双层":span=Incline;break;
-                default:return "根数方式无效";
-            }
-            double run=span-r.左距-r.右距;
-            if(!(run>0))return "排布净距不足";
-            double count=(Math.Ceiling(run/r.间距-1e-10)+1)*(r.根数方式=="按斜长双层"?2:1);
-            if(!(count>=2&&count<=500))return "计算根数超出范围";
-            r.根数=(int)count;
-        }
+        string spacingError=StairSpacing.Calculate(this,r);
+        if(spacingError!="")return spacingError;
+        return CalculateLength(r);
+    }
+    internal string CalculateLength(StairBar r){
         if(r.销键端!="两端"&&r.销键端!="顶端"&&r.销键端!="底端")return "销键端无效";
         if(r.层位!="上层"&&r.层位!="下层"&&r.层位!="自动")return "请选择有效的层位";
         if(!StairBar.Shapes.Contains(r.形状))return "请选择有效的钢筋形状";
@@ -232,7 +238,7 @@ public class StairSpec
             if(r.长度方式=="固定单长"||r.长度方式=="梯宽直筋")continue;
             r.单长=0;
             if(r.部位=="边缘加强")r.层位=r.编号=="12"?"上层":"下层";
-            if(r.间距>0)r.根数方式=r.部位=="分布筋"?"按斜长双层":r.部位=="顶部箍筋"?"按顶宽":"按梯宽";
+            if(r.间距>0)r.根数方式="自动";
             r.长度方式=r.部位 switch{
                 "上部纵筋" or "下部纵筋" or "边缘加强"=>"纵筋折线",
                 "分布筋" or "底部纵筋"=>"梯宽直筋",
@@ -296,7 +302,7 @@ public class StairSpec
         foreach(var r in Bars.Where(p=>p.部位.Contains("分布"))){
             if(free<r.直径*(r.根数>1?2:1))return r.编号+"号分布筋与纵筋排布空间不足，请复核板厚、保护层和直径";
         }
-        if(Bars.Count>60||Bars.GroupBy(p=>p.编号).Any(g=>g.Count()>1)||Bars.Any(p=>string.IsNullOrWhiteSpace(p.编号)||string.IsNullOrWhiteSpace(p.部位)||!(p.直径>0&&p.直径<500&&p.根数>0&&p.根数<=500&&p.单长>=0&&p.单长<1e6&&p.间距>=0&&p.间距<1e5&&p.左距>=0&&p.右距>=0&&p.左距+p.右距<(p.根数方式=="按斜长双层"?Incline:p.根数方式=="按顶宽"?B+Left+Right:B))))return "检查钢筋编号、数量和尺寸";
+        if(Bars.Count>60||Bars.GroupBy(p=>p.编号).Any(g=>g.Count()>1)||Bars.Any(p=>string.IsNullOrWhiteSpace(p.编号)||string.IsNullOrWhiteSpace(p.部位)||!(p.直径>0&&p.直径<500&&p.根数>0&&p.根数<=500&&p.单长>=0&&p.单长<1e6&&(p.ByCount||p.间距>0&&p.间距<1e5)&&p.左距>=0&&p.右距>=0)))return "检查钢筋编号、数量和尺寸";
         return "";
     }
 }
