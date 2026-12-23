@@ -9,6 +9,7 @@
     <Compile Include="..\EmbedModel.cs" />
     <Compile Include="..\StairSpec.cs" />
     <Compile Include="..\StairSheet.cs" />
+    <Compile Include="..\StairRebar.cs" />
     <Compile Include="..\SlabLayerPolicy.cs" />
     <Compile Include="..\SlabDepth.cs" />
     <Compile Include="..\SlabPanelCheck.cs" />

@@ -28,6 +28,14 @@ public class StairBar
         _=>形状
     };
     public string 分段 {get;set;}="";
+    public double 钩角 {get;set;}
+    public double 顶段 {get;set;}
+    public double 底段 {get;set;}
+    public string 销键端 {get;set;}="两端";
+    public string 层位 {get;set;}="自动";
+    internal string Group=>部位==null?"梯板":部位.Contains("加强")?"加强筋":
+        部位.Contains("顶部")||部位.Contains("底部")?"端部":"梯板";
+    internal bool IsRun=>Group=="梯板"&&!部位.Contains("分布")||部位.Contains("边缘加强");
     public double 调整 {get;set;}
     public string 根数方式 {get;set;}="手填";
     public double 总长米=>单长*根数/1000;
@@ -60,6 +68,7 @@ public class StairSpec
     public double tc=80,D1=50,D2=50,D3=60,D4=50,S1=0,S2=40,J1=100,J2=100,E1=300,E2=380,E3=300,E4=300;
     public bool 销键孔=true,防滑槽=true,滴水线=true,图框=true,钢筋表=true,附件表=true,信息表=true,显示编号=true,分图=false;
     public double 槽距=30,槽边距=30,槽宽=15,槽深=6,滴水边距=30,滴水宽=10,滴水深=10,保护层=20,砼密度=2500,钢密度=7850,比例=20,字高=3,行距=10,列距=10;
+    public bool 加强筋详图=true;
     public bool 埋件详图=true,优先天正=false;
     public double 标注比例=0;
     internal double DimensionScale=>标注比例==0?比例:标注比例;
@@ -68,11 +77,11 @@ public class StairSpec
     public BindingList<StairPart> Parts=new();
     internal string GeometryKey()=>string.Join("|",H,B,b,t,b1,b2,t1,t2,hs,hw,N,挑出方向,tc,保护层);
     internal void ResetLengths(){foreach(var r in Bars)if(r.长度方式!="固定单长")r.单长=0;}
-    internal static bool IsUpper(StairBar r)=>r.部位.Contains("上部")||r.编号=="12";
+    internal static bool IsUpper(StairBar r)=>r.层位=="上层"||r.层位=="自动"&&
+        (r.部位.Contains("上部")||r.部位.Contains("边缘加强")&&r.编号=="12");
     // In the side view a transverse bar must clear the thickest visible longitudinal bar.
     internal double LongitudinalDepth(bool upper)=>保护层+Bars
-        .Where(r=>(r.部位.Contains("纵筋")||r.部位.Contains("边缘加强"))
-            &&!r.部位.Contains("顶部")&&!r.部位.Contains("底部")&&IsUpper(r)==upper)
+        .Where(r=>r.IsRun&&IsUpper(r)==upper)
         .Select(r=>r.直径).DefaultIfEmpty(0).Max();
     internal (double a,double b,double top,double bottom) Longitudinal(StairBar r){
         double c=保护层+r.直径/2,dy=c*Math.Sqrt(1+Slope*Slope);
@@ -80,14 +89,38 @@ public class StairSpec
         double z=upper?V-dy:dy,top=upper?c:t1-c,bottom=upper?c:t2-c;
         return (X0+(top-t1+z)/Slope,X1+(bottom-t2+z)/Slope,top,bottom);
     }
+    internal (double x,double y)[] RunAxis(StairBar r){
+        var p=Longitudinal(r);
+        double c=保护层+r.直径/2;
+        double start=r.长度方式=="纵筋折线"&&r.顶段>0?p.a-r.顶段:c;
+        double end=r.长度方式=="纵筋折线"&&r.底段>0?p.b+r.底段:L-c;
+        return new[]{(start,H-p.top),(p.a,H-p.top),(p.b,-p.bottom),(end,-p.bottom)};
+    }
+    internal (double x,double y)[] DetailAxis(StairBar r){
+        var d=NominalSegments(r);
+        switch(r.Shape){
+            case "直筋" when d.Length==1:return new[]{(0d,0d),(d[0],0d)};
+            case "回弯筋" when d.Length==3:
+                double radius=d[1]/Math.PI;
+                var axis=new List<(double,double)>{(d[0],radius)};
+                for(int i=0;i<=64;i++){
+                    double theta=Math.PI*i/64;
+                    axis.Add((-radius*Math.Sin(theta),radius*Math.Cos(theta)));
+                }
+                axis.Add((d[2],-radius));return axis.ToArray();
+            case "双端斜钩" when d.Length==4&&r.钩角>0:
+                double ang=r.钩角*Math.PI/180,c=Math.Cos(ang),v=Math.Sin(ang);
+                return new[]{(-d[0]*c,d[0]*v),(0d,0d),(d[1],0d),(d[1],-d[2]),(d[1]+d[3]*c,-d[2]-d[3]*v)};
+            default:return Array.Empty<(double,double)>();
+        }
+    }
     internal double Incline=>Math.Sqrt(Math.Pow(X1-X0,2)+Math.Pow(H-t1+t2,2));
     internal double[] NominalSegments(StairBar r){
         double c=保护层+r.直径/2;
         switch(r.长度方式){
             case "纵筋折线":
-                var p=Longitudinal(r);
-                double rise=H-p.top+p.bottom;
-                return new[]{p.a-c,Math.Sqrt((p.b-p.a)*(p.b-p.a)+rise*rise),L-c-p.b};
+                var axis=RunAxis(r);
+                return axis.Zip(axis.Skip(1),(a,b)=>Math.Sqrt(Math.Pow(b.x-a.x,2)+Math.Pow(b.y-a.y,2))).ToArray();
             case "顶宽直筋":return new[]{B+Left+Right-2*保护层};
             case "梯宽直筋":return new[]{B-2*保护层};
             case "顶部箍筋":
@@ -108,6 +141,7 @@ public class StairSpec
             double span;
             switch(r.根数方式){
                 case "按梯宽":span=B;break;
+                case "按顶宽":span=B+Left+Right;break;
                 case "按斜长双层":span=Incline;break;
                 default:return "根数方式无效";
             }
@@ -117,6 +151,8 @@ public class StairSpec
             if(!(count>=2&&count<=500))return "计算根数超出范围";
             r.根数=(int)count;
         }
+        if(r.销键端!="两端"&&r.销键端!="顶端"&&r.销键端!="底端")return "销键端无效";
+        if(r.层位!="上层"&&r.层位!="下层"&&r.层位!="自动")return "请选择有效的层位";
         if(!StairBar.Shapes.Contains(r.形状))return "请选择有效的钢筋形状";
         double c=保护层+r.直径/2;
         var segments=NominalSegments(r);
@@ -125,6 +161,8 @@ public class StairSpec
             case "手填":return "";
             case "纵筋折线":
                 var p=Longitudinal(r);
+                if(!(r.顶段>=0&&r.底段>=0&&r.顶段<=p.a-c+1e-6&&r.底段<=L-c-p.b+1e-6))
+                    return $"端段超出可用长度，顶段最多 {Math.Floor(p.a-c)}，底段最多 {Math.Floor(L-c-p.b)} mm，填 0 自动";
                 if(!(2*c<t&&2*c<t1&&2*c<t2&&p.a>=c&&p.b>p.a&&p.b<=L-c))return "纵筋折点越界，请核对保护层或改用分段";
                 break;
             case "梯宽直筋":
@@ -141,6 +179,8 @@ public class StairSpec
                     "矩形箍" or "双端斜钩"=>4,_=>0
                 };
                 if(required!=0&&segments.Length!=required)return r.Shape+"需要 "+required+" 个分段尺寸";
+                if(r.Shape=="回弯筋"&&segments[1]/Math.PI<=r.直径/2)return "回弯中心线半径不能小于或等于钢筋半径";
+                if(r.Shape=="双端斜钩"&&!(r.钩角>=0&&r.钩角<90))return "钩角请填 0 至小于 90 度，0 表示未指定";
                 if(r.Shape=="矩形箍"&&(segments[0]!=segments[2]||segments[1]!=segments[3]))return "矩形箍按宽+高+宽+高填写";
                 if(r.长度方式=="固定单长"){
                     double total=segments.Sum(),delta=total-r.单长;
@@ -191,7 +231,8 @@ public class StairSpec
         foreach(var r in s.Bars){
             if(r.长度方式=="固定单长"||r.长度方式=="梯宽直筋")continue;
             r.单长=0;
-            if(r.间距>0)r.根数方式=r.部位=="分布筋"?"按斜长双层":"按梯宽";
+            if(r.部位=="边缘加强")r.层位=r.编号=="12"?"上层":"下层";
+            if(r.间距>0)r.根数方式=r.部位=="分布筋"?"按斜长双层":r.部位=="顶部箍筋"?"按顶宽":"按梯宽";
             r.长度方式=r.部位 switch{
                 "上部纵筋" or "下部纵筋" or "边缘加强"=>"纵筋折线",
                 "分布筋" or "底部纵筋"=>"梯宽直筋",
@@ -255,7 +296,7 @@ public class StairSpec
         foreach(var r in Bars.Where(p=>p.部位.Contains("分布"))){
             if(free<r.直径*(r.根数>1?2:1))return r.编号+"号分布筋与纵筋排布空间不足，请复核板厚、保护层和直径";
         }
-        if(Bars.Count>60||Bars.GroupBy(p=>p.编号).Any(g=>g.Count()>1)||Bars.Any(p=>string.IsNullOrWhiteSpace(p.编号)||string.IsNullOrWhiteSpace(p.部位)||!(p.直径>0&&p.直径<500&&p.根数>0&&p.根数<=500&&p.单长>=0&&p.单长<1e6&&p.间距>=0&&p.间距<1e5&&p.左距>=0&&p.右距>=0&&p.左距+p.右距<(p.根数方式=="按斜长双层"?Incline:B))))return "检查钢筋编号、数量和尺寸";
+        if(Bars.Count>60||Bars.GroupBy(p=>p.编号).Any(g=>g.Count()>1)||Bars.Any(p=>string.IsNullOrWhiteSpace(p.编号)||string.IsNullOrWhiteSpace(p.部位)||!(p.直径>0&&p.直径<500&&p.根数>0&&p.根数<=500&&p.单长>=0&&p.单长<1e6&&p.间距>=0&&p.间距<1e5&&p.左距>=0&&p.右距>=0&&p.左距+p.右距<(p.根数方式=="按斜长双层"?Incline:p.根数方式=="按顶宽"?B+Left+Right:B))))return "检查钢筋编号、数量和尺寸";
         return "";
     }
 }

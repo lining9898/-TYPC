@@ -4,6 +4,54 @@ using System.Text.Json;
 int checks = 0;
 {
     var s=StairSpec.ForSchedule();
+    var main=s.Bars[0];
+    AssertRole("initial rebar",s.Check()=="",true);
+    var original=main.单长;
+    main.顶段=120;main.底段=270;
+    AssertRole("end overrides",s.Check()==""&&main.单长<original,true);
+    var axis=s.RunAxis(main);
+    AssertRole("top return matches schedule",Math.Abs(axis[1].x-axis[0].x-120)<.0001,true);
+    AssertRole("bottom return matches schedule",Math.Abs(axis[3].x-axis[2].x-270)<.0001,true);
+    AssertRole("run geometry matches length",Math.Abs(main.单长-s.NominalSegments(main).Sum())<=.051,true);
+    main.底段=9000;AssertRole("outside flight",s.Check().Contains("端段超出"),true);
+    main.顶段=main.底段=0;
+    AssertRole("automatic endpoint restoration",s.Check()==""&&main.单长==original,true);
+    foreach(bool split in new[]{false,true}){
+        s.分图=split;
+        var sheet=new StairSheet(s);
+        foreach(var title in new[]{"1-1 顶端剖面","2-2 梯板中部剖面","3-3 底端剖面"})
+            AssertRole("three reinforcement sections "+title,sheet.Marks.Count(m=>m.Text.EndsWith(title))==1,true);
+        AssertRole("all rows have leader",s.Bars.All(b=>sheet.Marks.Any(m=>m.Bar==b&&m.Layer=="楼梯_钢筋引线"&&m.Points.Length==3)),true);
+        AssertRole("matching schedule selection",s.Bars.All(b=>sheet.Marks.Any(m=>m.Bar==b&&m.Text==b.编号&&m.Layer=="构件_文字")),true);
+        AssertRole("cut indices",sheet.Marks.Count(m=>m.Layer=="楼梯_剖面索引"&&m.Text!="")==6,true);
+        AssertRole("middle distribution pair",sheet.Marks.Count(m=>m.Bar==s.Bars[2]&&m.Layer=="楼梯_剖面钢筋"&&m.Closed)==2,true);
+    }
+    var pin=s.Bars[7];
+    pin.销键端="底端";
+    AssertRole("pin at lower end only",new StairSheet(s,2).Marks.Count(m=>m.Bar==pin&&m.Layer=="楼梯_加强筋")==1,true);
+    pin.销键端="两端";
+    AssertRole("pin at both ends",new StairSheet(s,2).Marks.Count(m=>m.Bar==pin&&m.Layer=="楼梯_加强筋")==2,true);
+    var returnBar=s.Bars[7];returnBar.分段="300+94+300";
+    var hook=s.Bars[9];hook.分段="120+370+249+120";
+    AssertRole("no inferred angle",s.DetailAxis(hook).Length==0,true);
+    hook.钩角=37;
+    AssertRole("stated hook angle",s.Check()==""&&s.DetailAxis(hook).Length==5,true);
+    foreach(var r in new[]{returnBar,hook,s.Bars[10]}){
+        var path=s.DetailAxis(r);
+        double nominal=path.Zip(path.Skip(1),(a,b)=>Math.Sqrt(Math.Pow(a.x-b.x,2)+Math.Pow(a.y-b.y,2))).Sum();
+        AssertRole("centreline length "+r.编号,Math.Abs(nominal-r.单长)<.02,true);
+        AssertRole("closed local detail "+r.编号,new StairSheet(s).Marks.Any(m=>m.Bar==r&&m.Closed&&m.Layer=="楼梯_加强筋详图"),true);
+    }
+    hook.钩角=90;AssertRole("reject hook angle",s.Check().Contains("钩角"),true);
+    hook.钩角=37;s.显示编号=false;
+    AssertRole("hide leaders",!new StairSheet(s).Marks.Any(m=>m.Layer=="楼梯_钢筋引线"),true);
+    var ser=new System.Xml.Serialization.XmlSerializer(typeof(StairSpec));using var xml=new MemoryStream();
+    main.顶段=120;ser.Serialize(xml,s);xml.Position=0;
+    var copy=(StairSpec)ser.Deserialize(xml)!;
+    AssertRole("restore new fields",copy.Check()==""&&copy.Bars[0].顶段==120&&copy.Bars[9].钩角==37,true);
+}
+{
+    var s=StairSpec.ForSchedule();
     var pins=s.Locations().Where(i=>i.part.位置=="踏面").ToArray();
     var loops=s.Locations().Where(i=>i.part.位置=="右侧").ToArray();
     AssertRole("M20 pin defaults",pins.Length==4&&pins.All(i=>i.part.Model?.Kind=="DJ"&&i.part.规格=="M20"),true);
