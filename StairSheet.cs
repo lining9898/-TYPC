@@ -152,25 +152,13 @@ internal sealed partial class StairSheet
         if(bars){
             int k=0;
             var leaders=new List<(StairBar bar,double px,double py,bool above)>();
-            double lower=s.LongitudinalDepth(false),upperDepth=s.LongitudinalDepth(true);
-            double normalFactor=Math.Sqrt(1+s.Slope*s.Slope);
             foreach(var r in s.Bars){
                 int first=Marks.Count;
                 double c=s.保护层+r.直径/2;
                 bool upper=StairSpec.IsUpper(r);
                 string layer=r.部位=="上部纵筋"||r.部位=="下部纵筋"||r.部位=="分布筋"?"楼梯_"+r.部位:Bars;
                 if(r.部位.Contains("分布")){
-                    int n=r.Layout.PerLayer;
-                    for(int j=0;j<r.根数;j++){
-                        double f=r.Layout.At(j%n)/s.Incline;
-                        // Keep the station along the run. Convert perpendicular cover to vertical offset.
-                        double radius=r.直径/2;
-                        double depth=j<n?lower+radius:s.t-upperDepth-radius;
-                        double cy=s.H-s.t1-f*(s.H-s.t1+s.t2)+depth*normalFactor;
-                        // At the folds also clear the horizontal returns of the longitudinal bars.
-                        cy=Math.Min(s.H-upperDepth-radius,Math.Max(-s.t2+lower+radius,cy));
-                        BarSection(s.X0+f*(s.X1-s.X0),cy,r.直径,layer,3);
-                    }
+                    foreach(var p in s.DistributionPoints(r))BarSection(p.x,p.z,r.直径,layer,3);
                 }else if(r.部位.Contains("顶部")||r.部位.Contains("底部")){
                     double a=r.部位.Contains("顶部")?0:s.L-s.b2,b=a==0?s.H:0,w=a==0?s.b1:s.b2,t=a==0?s.t1:s.t2;
                     if(r.部位.Contains("箍")){
@@ -178,13 +166,7 @@ internal sealed partial class StairSheet
                             Box(a+inset,b-t+inset,w-2*inset,t-2*inset,layer,3);
                     }
                     else{
-                        double hoop=EndHoop(a==0);
-                        double inset=c+hoop;
-                        for(int j=0;j<r.根数;j++){
-                            bool topRow=j%2==0;
-                            double depth=Math.Max(s.LongitudinalDepth(topRow)+r.直径/2,inset);
-                            BarSection(a+r.Layout.At(j/2),b-(topRow?depth:t-depth),r.直径,layer,1);
-                        }
+                        foreach(var p in s.EndPoints(r))BarSection(p.x,p.z,r.直径,layer,1);
                     }
                 }else if(r.部位.Contains("吊点")||r.部位.Contains("销键")){
                     var anchors=r.部位.Contains("吊点")?s.Locations().Select(q=>q.x).Distinct():!s.销键孔?Array.Empty<double>():

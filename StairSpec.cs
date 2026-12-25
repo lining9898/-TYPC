@@ -130,6 +130,28 @@ public class StairSpec
             default:return Array.Empty<(double,double)>();
         }
     }
+    internal IEnumerable<(double x,double z)> DistributionPoints(StairBar r){
+        double lower=LongitudinalDepth(false),upper=LongitudinalDepth(true);
+        double normal=Math.Sqrt(1+Slope*Slope),radius=r.直径/2;
+        int n=r.Layout.PerLayer;
+        for(int j=0;j<r.根数;j++){
+            double f=r.Layout.At(j%n)/Incline;
+            double depth=j<n?lower+radius:t-upper-radius;
+            double z=H-t1-f*(H-t1+t2)+depth*normal;
+            // At folds also clear the horizontal returns of the longitudinal bars.
+            yield return (X0+f*(X1-X0),Math.Min(H-upper-radius,Math.Max(-t2+lower+radius,z)));
+        }
+    }
+    internal IEnumerable<(double x,double z)> EndPoints(StairBar r){
+        bool top=r.部位.Contains("顶部");
+        double a=top?0:L-b2,b=top?H:0,height=top?t1:t2;
+        double inset=保护层+r.直径/2+Bars.Where(q=>q.部位.Contains(top?"顶部":"底部")&&q.部位.Contains("箍"))
+            .Select(q=>q.直径).DefaultIfEmpty().Max();
+        double upper=Math.Max(LongitudinalDepth(true)+r.直径/2,inset);
+        double lower=Math.Max(LongitudinalDepth(false)+r.直径/2,inset);
+        for(int j=0;j<r.根数;j++)
+            yield return (a+r.Layout.At(j/2),b-(j%2==0?upper:height-lower));
+    }
     internal double Incline=>Math.Sqrt(Math.Pow(X1-X0,2)+Math.Pow(H-t1+t2,2));
     internal double[] NominalSegments(StairBar r){
         double c=保护层+r.直径/2;

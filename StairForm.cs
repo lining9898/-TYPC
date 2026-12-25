@@ -18,6 +18,7 @@ internal sealed class StairForm:Form
     readonly Canvas preview=new(){Dock=DockStyle.Fill,BackColor=Color.FromArgb(13,22,30)};
     readonly Label status=new(){Dock=DockStyle.Bottom,Height=50,Padding=new Padding(10,5,0,0)};
     readonly Button ok=new(){Text="生成详图",Width=100,Height=32,BackColor=Color.Teal,ForeColor=Color.White,FlatStyle=FlatStyle.Flat};
+    readonly StairViewer viewer;
     StairSheet? sheet;
     DataGridView? barGrid;
     Label? spacingHint;
@@ -58,7 +59,9 @@ internal sealed class StairForm:Form
         Btn("识别侧面轮廓",()=>DialogResult=DialogResult.Retry);
         Btn("导出模板",()=>FileOp(false));Btn("导入模板",()=>FileOp(true));
         Btn("恢复样图",()=>{Spec=StairSpec.Sample();Build();});
-        Controls.Add(preview);Controls.Add(tabs);Controls.Add(status);Controls.Add(foot);
+        viewer=new StairViewer(tabs,preview,RefreshSheet);
+        Controls.Add(preview);Controls.Add(viewer);Controls.Add(viewer.Layers);Controls.Add(viewer.Toolbar);
+        Controls.Add(tabs);Controls.Add(status);Controls.Add(foot);
         void Fit(){zoom=1;pan=PointF.Empty;preview.Invalidate();}
         preview.MouseWheel+=(_,e)=>{
             float next=Math.Max(1,Math.Min(16,zoom*(e.Delta>0?1.25f:.8f)));
@@ -204,12 +207,12 @@ internal sealed class StairForm:Form
                 g.CurrentCellChanged+=(_,_)=>{
                     if(loading||g.IsDisposed||g!=barGrid)return;
                     activeBar=g.CurrentRow?.DataBoundItem as StairBar;
-                    ShowSpacing();preview.Invalidate();
+                    ShowSpacing();viewer.Highlight(activeBar);preview.Invalidate();
                 };
                 g.CellClick+=(_,e)=>{
                     if(e.RowIndex<0)return;
                     activeBar=g.Rows[e.RowIndex].DataBoundItem as StairBar;
-                    ShowSpacing();preview.Invalidate();
+                    ShowSpacing();viewer.Highlight(activeBar);preview.Invalidate();
                 };
             }
             g.EnableHeadersVisualStyles=false;
@@ -330,7 +333,7 @@ internal sealed class StairForm:Form
             activeBar=bars.CurrentRow?.DataBoundItem as StairBar;
             RefreshSheet();
         };
-        clearBar.Click+=(_,_)=>{activeBar=null;bars.ClearSelection();ShowSpacing();preview.Invalidate();};
+        clearBar.Click+=(_,_)=>{activeBar=null;bars.ClearSelection();ShowSpacing();viewer.Highlight(activeBar);preview.Invalidate();};
         Columns();activeBar=null;
         spacingHint=new Label{Left=6,Top=pos,Width=598,Height=29,TextAlign=ContentAlignment.MiddleLeft,
             BackColor=Color.FromArgb(220,244,239),ForeColor=Color.FromArgb(9,84,76)};
@@ -341,7 +344,7 @@ internal sealed class StairForm:Form
         Heading("  分段求和示例 90+1140+90。手填单长含调整，0 表示待核。");
         Heading("  改尺寸后，固定单长保留，手填单长清零。固定规格可直接改单长。");
         var showTable=new CheckBox{Text="预览钢筋下料表及形状",Left=10,Top=pos,Width=300,Checked=previewSchedule};
-        showTable.CheckedChanged+=(_,_)=>{previewSchedule=showTable.Checked;zoom=1;pan=PointF.Empty;RefreshSheet();};
+        showTable.CheckedChanged+=(_,_)=>{previewSchedule=showTable.Checked;if(previewSchedule)viewer.ShowFlat();zoom=1;pan=PointF.Empty;RefreshSheet();};
         page.Controls.Add(showTable);
         var segments=new Button{Text="加强筋分段",Left=305,Top=pos,Width=150,Height=29};
         segments.Click+=(_,_)=>{
@@ -379,7 +382,7 @@ internal sealed class StairForm:Form
             UpdateTotals();
             if(dlg.ShowDialog(this)!=DialogResult.OK)return;
             for(int i=0;i<rows.Length;i++)rows[i].分段=input[i].Text.Trim();
-            showTable.Checked=true;RefreshSheet();
+            viewer.ShowFlat();showTable.Checked=true;RefreshSheet();
         };
         page.Controls.Add(segments);
         Page("出图设置");Heading("  图纸与布局    /    模型空间 1:1，默认使用 CAD 原生标注");
@@ -395,14 +398,15 @@ internal sealed class StairForm:Form
         ShowSpacing();barGrid?.Invalidate();
         sheet=null;
         if(error==""){
-            sheet=new StairSheet(Spec,tabs.SelectedIndex==2&&previewSchedule?4:tabs.SelectedIndex);
-            status.Text=$"{Spec.编号}    总长 {Spec.L:0.##}    中间步高 {Spec.Rise:0.###}    坡角 {Math.Atan(Spec.Slope)*180/Math.PI:0.0}°    毛体积 {Spec.Volume():0.000} m³    |    滚轮缩放，拖动平移，双击复位。非加工依据。";
+            if(!viewer.Enabled3D)sheet=new StairSheet(Spec,tabs.SelectedIndex==2&&previewSchedule?4:tabs.SelectedIndex);
+            status.Text=$"{Spec.编号}    总长 {Spec.L:0.##}    中间步高 {Spec.Rise:0.###}    坡角 {Math.Atan(Spec.Slope)*180/Math.PI:0.0}°    毛体积 {Spec.Volume():0.000} m³    |    {(viewer.Enabled3D?"三维仅供查看，生成详图仍为二维":"滚轮缩放，拖动平移，双击复位")}。非加工依据。";
             if(tabs.SelectedIndex==2){
                 int pending=Spec.Bars.Count(r=>r.单长<=0);
                 status.Text=pending>0?$"{pending} 项单长待核，暂不合计。特殊筋可填固定单长或选择分段求和。":
                     $"单件钢筋  {Spec.Bars.Sum(r=>r.根数)} 根    总长 {Spec.Bars.Sum(r=>r.总长米):0.####} m    重量 {Spec.Bars.Sum(r=>r.Kg(Spec.钢密度)):0.000} kg    请复核弯钩及弯曲调整。";
             }
         }else status.Text=error;
+        viewer.SetModel(viewer.Enabled3D&&error==""?Spec:null,tabs.SelectedIndex==2?activeBar:null);
         place.Enabled=ok.Enabled=error=="";status.ForeColor=ok.Enabled?Color.Teal:Color.Firebrick;preview.Invalidate();
     }
     void PaintSheet(Graphics g){

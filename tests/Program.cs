@@ -4,6 +4,43 @@ using System.Text.Json;
 int checks = 0;
 {
     var s=StairSpec.ForSchedule();
+    AssertRole("3D valid initial data",s.Check()=="",true);
+    var view=new StairScene(s);
+    AssertRole("3D landing width and profile",view.Width==s.B+s.tc&&view.Height==s.H+s.t2&&
+        s.Profile().All(p=>view.Faces.Any(f=>new[]{f.a,f.b,f.c}.Any(v=>v.X==p.x&&Math.Abs(v.Z-p.y)<.00001))),true);
+    AssertRole("3D missing local coordinates reported",view.Unplaced.SequenceEqual(new[]{"8","8a","9","10"})&&
+        view.BarCount==s.Bars.Where(r=>r.Regular).Sum(r=>r.根数),true);
+    AssertRole("3D mirrored inserts",view.PartCount==6&&view.External==0,true);
+    var pin=view.Lines.Where(l=>l.layer==StairLayer.Fittings&&l.diameter==20).ToArray();
+    AssertRole("3D pin depth and mirror",pin.Length==4&&pin[0].a.Y+pin[1].a.Y==s.B&&
+        pin[0].a.Z==s.Level(s.N-2)&&pin[0].a.Z-pin[0].b.Z==150,true);
+    var r=s.Bars[0];var dist=s.Bars[2];
+    AssertRole("3D longitudinal returns",view.Lines.Count(l=>l.bar==r)==3*r.根数,true);
+    var points=view.Lines.Where(l=>l.bar==dist).ToArray();
+    AssertRole("3D transversal axes",points.Length==dist.根数&&points.All(l=>l.b.Y-l.a.Y==s.B-2*s.保护层)&&
+        points.Select(l=>(l.a.X,l.a.Z)).SequenceEqual(s.DistributionPoints(dist)),true);
+    AssertRole("3D end positions",view.Lines.Where(l=>l.bar==s.Bars[3]).Select(l=>(l.a.X,l.a.Z)).SequenceEqual(s.EndPoints(s.Bars[3])),true);
+    AssertRole("3D hoops",view.Lines.Count(l=>l.bar==s.Bars[4])==4*s.Bars[4].根数,true);
+    r.布筋方式="固定间距";s.挑出方向="左侧";s.Parts[0].立面偏移=-25;
+    AssertRole("3D changed parameters",s.Check()=="",true);
+    var updated=new StairScene(s);
+    AssertRole("3D update quantity and actual positions",updated.Lines.Where(l=>l.bar==r).Select(l=>l.a.Y).Distinct()
+        .SequenceEqual(Enumerable.Range(0,9).Select(i=>40d+130*i)),true);
+    AssertRole("3D left projection and offset",updated.Faces.Min(f=>Math.Min(f.a.Y,f.b.Y))==-s.tc&&
+        updated.Lines.First(l=>l.layer==StairLayer.Fittings).a.Z==pin[0].a.Z-25,true);
+    s.Parts.Clear();s.Bars.Clear();s.销键孔=false;s.防滑槽=false;s.滴水线=false;
+    var bare=new StairScene(s);
+    AssertRole("3D empty cage",bare.Lines.All(l=>l.layer==StairLayer.Concrete&&l.diameter==0)&&bare.BarCount==0,true);
+    foreach(var model in EmbedModel.Catalog()){
+        s.Parts.Clear();s.Parts.Add(new StairPart{Model=model,名称=model.Name,规格=model.Size,位置="左侧",H1=30,镜像=true});
+        var built=new StairScene(s);
+        AssertRole("3D insert "+model.Kind,s.Check()==""&&built.PartCount==2&&built.Lines.Any(l=>l.layer==StairLayer.Fittings),true);
+    }
+    s.Parts[0].Model=null;
+    AssertRole("3D external insert location only",new StairScene(s).External==2,true);
+}
+{
+    var s=StairSpec.ForSchedule();
     var r=s.Bars[0];
     AssertRole("pitch controls quantity",s.Check()==""&&r.根数==10&&Math.Abs(r.Layout.Step-1130d/9)<1e-9,true);
     AssertRole("pitch displayed not used as rounded coordinates",r.实际间距=="125.56"&&Math.Abs(r.Layout.At(9)-1170)<1e-9,true);
