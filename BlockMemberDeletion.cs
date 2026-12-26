@@ -22,7 +22,7 @@ public sealed partial class BlockLayerRemoval
     {
         var id=path.Last();
         BlockTableRecord def;
-        try{def=Definition(tr,id);}
+        try{def=Definition(tr,id,deleteMember:true);}
         catch(InvalidOperationException){yield break;}
         if(!Editable(tr,(Entity)tr.GetObject(id,OpenMode.ForRead)))yield break;
         foreach(ObjectId member in def)
@@ -38,6 +38,18 @@ public sealed partial class BlockLayerRemoval
         }
     }
 
+    static LayerPick PickDeletionMember(Transaction tr,ObjectId space,ObjectId[] containers,ObjectId hit)
+    {
+        var path=ResolveSelectionPath(tr,space,containers,true);
+        if(path.Length==0||path.Any(id=>!Editable(tr,(Entity)tr.GetObject(id,OpenMode.ForRead))))
+            throw new InvalidOperationException("请选择可见且未锁定的父块及子块。");
+        var entity=BeamPolylineGeometry.ResolvePickedEntity(tr,(Entity)tr.GetObject(hit,OpenMode.ForRead));
+        var layer=MemberLayer(tr,Definition(tr,path.Last(),deleteMember:true),entity.ObjectId);
+        if(layer.IsNull||!Editable(tr,entity))
+            throw new InvalidOperationException("请点选可编辑的普通图元，保留属性和块参照。");
+        return new LayerPick{Path=path,Layer=layer,Ids=new[]{entity.ObjectId}};
+    }
+
     static string MemberKey(LayerPick p)=>BeamLayerPreview.PathKey(p.Path.Concat(p.Ids).ToArray());
 
     // Match the same nested occurrence, never every use of its child definition.
@@ -49,7 +61,7 @@ public sealed partial class BlockLayerRemoval
         var cache=new Dictionary<ObjectId,ObjectId[]>();
         foreach(var p in selected)
         {
-            var def=Definition(tr,p.Path[0]);
+            var def=Definition(tr,p.Path[0],deleteMember:true);
             if(!cache.TryGetValue(def.ObjectId,out var roots))
             {
                 roots=def.GetBlockReferenceIds(true,true).Cast<ObjectId>().Where(id=>
@@ -68,6 +80,33 @@ public sealed partial class BlockLayerRemoval
         return result;
     }
 
+    static void ErasePlannedMembers(Transaction tr,
+        List<(ObjectId Id,ObjectId Owner,ObjectId Layer)> plan,List<ObjectId> deleted)
+    {
+        var seen=new HashSet<ObjectId>();
+        foreach(var item in plan)
+        {
+            var id=item.Id;
+            if(!seen.Add(id))throw new InvalidOperationException("不同实例映射到同一图元，已取消。");
+            if(id.IsErased)continue;
+            try
+            {
+                var entity=(Entity)tr.GetObject(id,OpenMode.ForWrite);
+                if(entity.OwnerId!=item.Owner||entity.LayerId!=item.Layer||!Editable(tr,entity)||
+                   entity is BlockReference or AttributeDefinition or AttributeReference)
+                    throw new InvalidOperationException("目标图元已变化，已取消整批。");
+                entity.Erase();
+                deleted.Add(id);
+            }
+            catch(Autodesk.AutoCAD.Runtime.Exception ex) when(ex.ErrorStatus==ErrorStatus.WasErased&&id.IsErased)
+            {
+                // An earlier erase can remove a dependent object in the same transaction.
+            }
+        }
+        if(plan.Any(item=>!item.Id.IsErased))
+            throw new InvalidOperationException("仍有目标图元未删除，已取消整批。");
+    }
+
     [CommandMethod("DELBLK",CommandFlags.Modal|CommandFlags.NoBlockEditor|CommandFlags.Redraw)]
     public void DeleteMembers()
     {
@@ -82,6 +121,15 @@ public sealed partial class BlockLayerRemoval
                 new SelectionFilter(new[]{new TypedValue((int)DxfCode.Start,"INSERT")}));
             if(parents.Status!=PromptStatus.OK)return;
             var targets=new HashSet<ObjectId>(parents.Value.GetObjectIds());
+            using(var read=db.TransactionManager.StartOpenCloseTransaction())
+            {
+                foreach(var id in targets.ToArray())
+                {
+                    try{Definition(read,id,deleteMember:true);}
+                    catch(InvalidOperationException ex){targets.Remove(id);ed.WriteMessage("\n"+ex.Message);}
+                }
+            }
+            if(targets.Count==0)return;
             var groups=new List<List<LayerPick>>();
             var pending=new List<LayerPick>();
             bool sync=false;
@@ -154,13 +202,9 @@ public sealed partial class BlockLayerRemoval
                             using var tr=db.TransactionManager.StartOpenCloseTransaction();
                             try
                             {
-                                var path=ResolvePath(tr,db.CurrentSpaceId,containers);
-                                if(!targets.Contains(path[0]))continue;
-                                foreach(var id in path)Definition(tr,id);
-                                var entity=BeamPolylineGeometry.ResolvePickedEntity(tr,(Entity)tr.GetObject(hit.ObjectId,OpenMode.ForRead));
-                                var layer=PickLayer(tr,path.Last(),entity.ObjectId);
-                                if(layer.IsNull||!Editable(tr,entity))throw new InvalidOperationException("请点选可编辑的普通图元，保留属性和块参照。");
-                                added.Add(new LayerPick{Path=path,Layer=layer,Ids=new[]{entity.ObjectId}});
+                                var pick=PickDeletionMember(tr,db.CurrentSpaceId,containers,hit.ObjectId);
+                                if(!targets.Contains(pick.Path[0]))continue;
+                                added.Add(pick);
                             }
                             catch(InvalidOperationException ex){ed.WriteMessage("\n"+ex.Message);continue;}
                         }
@@ -180,9 +224,13 @@ public sealed partial class BlockLayerRemoval
             int count=pending.Select(p=>p.Path[0]).Distinct().Count();
             if(sync&&Forms.MessageBox.Show($"将同步删除当前空间 {count} 个父块中的 {pending.Count} 个图元，是否继续？",
                 "块内删图元",Forms.MessageBoxButtons.YesNo,Forms.MessageBoxIcon.Warning,Forms.MessageBoxDefaultButton.Button2)!=Forms.DialogResult.Yes)return;
-            EditMembers(db,pending,true);
-            ed.Regen();
-            ed.WriteMessage($"\n已从 {count} 个父块删除 {pending.Count} 个图元。U 可撤销整批。");
+            ed.WriteMessage($"\n正在处理 {count} 个父块中的 {pending.Count} 个图元…");
+            var deleted=EditMembers(db,pending,true);
+            int skipped=pending.Count-deleted.Length;
+            ed.WriteMessage($"\n已删除 {deleted.Length} 个图元。"+(skipped>0?$"另有 {skipped} 个已删除，已跳过。":"")+
+                (deleted.Length>0?"U 可撤销整批。":""));
+            try{ed.Regen();}
+            catch(Autodesk.AutoCAD.Runtime.Exception ex){ed.WriteMessage("\n删除已提交，显示刷新失败，请执行 REGEN。"+ex.Message);}
         }
         catch(System.Exception ex){ed.WriteMessage("\n块内删图元："+ex.Message);}
     }

@@ -19,7 +19,7 @@ internal static class TypcMenuChecks
         Test(TypcToolCatalog.Groups("通用工具").SequenceEqual(new[]{"图纸编号","批量打印","图块处理","文字处理","线型管理"}),"drafting has stable second-level groups");
         Test(TypcToolCatalog.SidebarAreas().SequenceEqual(new[]{"通用工具","图纸校审","计算工具","构件深化","AI 助手"}),"sidebar sections");
         Test(TypcToolCatalog.Search("计算工具").Length==0&&TypcToolCatalog.Search("构件深化").Single().Code=="YZLT","stair tool is discoverable");
-        Test(TypcToolCatalog.Groups("构件深化").Single()=="预制楼梯" && TypcToolCatalog.Search("YZLT").Single().Label=="测试中","stair tool remains in testing");
+        Test(TypcToolCatalog.Groups("构件深化").Single()=="预制楼梯" && TypcToolCatalog.Search("YZLT").Single().Label=="预制楼梯（测试中）","stair tool remains in testing");
         Test(TypcToolCatalog.Search("  ljjsdb ").Single().Label=="梁宽校审","case-insensitive search by command");
         Test(TypcToolCatalog.Search("线型").Length==3,"search finds related tools");
         Test(TypcToolCatalog.Search(" ").Length==0,"empty search does not flood results");

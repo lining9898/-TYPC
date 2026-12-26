@@ -46,7 +46,7 @@ internal sealed class StairForm:Form
     PointF pan;
     Point? drag;
     internal StairForm(StairSpec spec,bool editing=false){
-        Spec=spec;Text="TYPC    /    测试中     ·     直梯段    mm";Font=new Font("Microsoft YaHei UI",9);
+        Spec=spec;Text="TYPC    /    预制楼梯（测试中）     ·     直梯段    mm";Font=new Font("Microsoft YaHei UI",9);
         Size=new Size(1240,800);MinimumSize=new Size(970,580);StartPosition=FormStartPosition.CenterScreen;
         var foot=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=47,Padding=new Padding(4),FlowDirection=FlowDirection.RightToLeft};
         void Btn(string name,Action act){

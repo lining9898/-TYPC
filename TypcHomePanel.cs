@@ -283,8 +283,8 @@ internal sealed class TypcHomePanel : UserControl
     }
     private void ResizeCards()
     {
-        const int columns=2;
-        int rows=(_cards.Controls.Count+1)/columns;
+        int columns=_cards.Controls.Count==1 && _cards.Controls[0].Tag as string=="YZLT"?1:2;
+        int rows=(_cards.Controls.Count+columns-1)/columns;
         int width=_cards.Width;
         if(rows*49>_cards.ClientSize.Height)
             width-=SystemInformation.VerticalScrollBarWidth;

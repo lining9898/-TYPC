@@ -30,17 +30,24 @@ public sealed partial class BlockLayerRemoval
         return record.IsDynamicBlock || (record.IsAnonymous && br.IsDynamicBlock);
     }
 
-    static BlockTableRecord Definition(Transaction tr, ObjectId id, bool allowDynamic=false)
+    static BlockTableRecord Definition(Transaction tr, ObjectId id, bool allowDynamic=false, bool deleteMember=false)
     {
         var br = tr.GetObject(id, OpenMode.ForRead) as BlockReference;
         if (br == null) throw new InvalidOperationException("点选路径含非图块对象，请重新选择。");
         if (br is MInsertBlock) throw new InvalidOperationException("这是多重插入块（MINSERT），暂不支持。");
+        var def = (BlockTableRecord)tr.GetObject(br.BlockTableRecord, OpenMode.ForRead);
+        if (def.IsDependent || def.IsFromExternalReference || def.IsFromOverlayReference)
+            throw new InvalidOperationException($"“{def.Name}”属于外部参照，已跳过。未修改参照源文件。");
+        if (def.IsLayout)throw new InvalidOperationException("不处理布局块。");
         if (IsDynamic(tr,br) && !allowDynamic)
             throw new InvalidOperationException("动态块仅支持 BLDL 点选取层，确认后可转静态副本。");
-        var def = (BlockTableRecord)tr.GetObject(br.BlockTableRecord, OpenMode.ForRead);
-        if (def.IsLayout || def.IsDependent || def.IsFromExternalReference ||
-            def.IsFromOverlayReference || ((def.IsAnonymous || def.IsDynamicBlock) && !(allowDynamic && br.IsDynamicBlock)))
-            throw new InvalidOperationException("不处理外部参照或非动态匿名块。");
+        // Only ordinary INSERTs backed by static user or hatch-line definitions.
+        // Table/dimension-generated graphics must stay under their owner's control.
+        if (def.IsAnonymous && !(allowDynamic && br.IsDynamicBlock) &&
+            !(deleteMember && br.GetType()==typeof(BlockReference) &&
+              (def.Name.StartsWith("*U",StringComparison.OrdinalIgnoreCase)||
+               def.Name.StartsWith("*X",StringComparison.OrdinalIgnoreCase))))
+            throw new InvalidOperationException($"“{def.Name}”是未支持的匿名块，已跳过。");
         var layer = (LayerTableRecord)tr.GetObject(br.LayerId, OpenMode.ForRead);
         if (layer.IsLocked) throw new InvalidOperationException("所选块所在图层已锁定。");
         return def;
@@ -69,7 +76,11 @@ public sealed partial class BlockLayerRemoval
 
     internal static ObjectId PickLayer(Transaction tr, ObjectId block, ObjectId hit)
     {
-        var def = Definition(tr, block,true);
+        return MemberLayer(tr,Definition(tr,block,true),hit);
+    }
+
+    static ObjectId MemberLayer(Transaction tr,BlockTableRecord def,ObjectId hit)
+    {
         var entity = tr.GetObject(hit, OpenMode.ForRead) as Entity;
         if (entity == null || entity.OwnerId != def.ObjectId || entity is AttributeReference ||
             entity is AttributeDefinition || entity is BlockReference) return ObjectId.Null;
@@ -78,6 +89,9 @@ public sealed partial class BlockLayerRemoval
 
     // Resolve by ownership, independent of the order returned by GetContainers.
     internal static ObjectId[] ResolvePath(Transaction tr, ObjectId space, ObjectId[] containers)
+        =>ResolveSelectionPath(tr,space,containers,false);
+
+    static ObjectId[] ResolveSelectionPath(Transaction tr,ObjectId space,ObjectId[] containers,bool deleteMember)
     {
         var remaining = containers.ToList();
         var path = new List<ObjectId>();
@@ -89,7 +103,7 @@ public sealed partial class BlockLayerRemoval
             if (index < 0) throw new InvalidOperationException("无法确认嵌套路径，请选择当前空间中的普通静态块。");
             var id = remaining[index];
             remaining.RemoveAt(index);
-            owner = Definition(tr, id,true).ObjectId;
+            owner = Definition(tr,id,allowDynamic:!deleteMember,deleteMember:deleteMember).ObjectId;
             path.Add(id);
         }
         return path.ToArray();
@@ -320,22 +334,33 @@ public sealed partial class BlockLayerRemoval
         using var tr=db.TransactionManager.StartTransaction();
         var result=new List<ObjectId>();
         var paths=new HashSet<string>();
+        var validated=new HashSet<string>();
+        var live=new List<LayerPick>(picks.Count);
         // Validate every path before changing any shared definition.
         foreach(var pick in picks)
         {
-            if(pick.Path.Length==0||pick.Ids.Length!=1||
-                !ResolvePath(tr,db.CurrentSpaceId,pick.Path).SequenceEqual(pick.Path)||
-                (blocks?(pick.Path.Length!=1||ChildLayer(tr,pick.Path[0],pick.Ids[0])!=pick.Layer):
-                    PickLayer(tr,pick.Path.Last(),pick.Ids[0])!=pick.Layer)||
+            if(pick.Path.Length==0||pick.Ids.Length!=1)
+                throw new InvalidOperationException("目标路径无效，已取消。");
+            if(validated.Add(BeamLayerPreview.PathKey(pick.Path))&&
+                !ResolveSelectionPath(tr,db.CurrentSpaceId,pick.Path,deleteOnly).SequenceEqual(pick.Path))
+                throw new InvalidOperationException("嵌套路径发生变化，已取消。");
+            // A drawing reactor may already have removed a previewed leaf. Never
+            // substitute another member or ignore a changed/locked parent.
+            if(deleteOnly&&pick.Ids[0].IsErased)continue;
+            if((blocks?(pick.Path.Length!=1||ChildLayer(tr,pick.Path[0],pick.Ids[0])!=pick.Layer):
+                    MemberLayer(tr,Definition(tr,pick.Path.Last(),allowDynamic:!deleteOnly,deleteMember:deleteOnly),pick.Ids[0])!=pick.Layer)||
                 ((LayerTableRecord)tr.GetObject(pick.Layer,OpenMode.ForRead)).IsLocked)
                 throw new InvalidOperationException("图元已变化或所在层已锁定，已取消。");
             if(!paths.Add(BeamLayerPreview.PathKey(pick.Path.Concat(pick.Ids).ToArray())))
                 throw new InvalidOperationException("检测到重复图元，已取消。");
+            live.Add(pick);
         }
 
         // Each selected occurrence can have a different set of members to remove.
         var isolated=new Dictionary<ObjectId,IdMapping?>();
-        foreach(var group in picks.GroupBy(p=>BeamLayerPreview.PathKey(p.Path)))
+        var suffixes=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
+        var erasePlan=new List<(ObjectId Id,ObjectId Owner,ObjectId Layer)>();
+        foreach(var group in live.GroupBy(p=>BeamLayerPreview.PathKey(p.Path)))
         {
             IdMapping? mapping=null;
             var transform=Matrix3d.Identity;
@@ -350,12 +375,14 @@ public sealed partial class BlockLayerRemoval
                 mappingParent=id;
                 if(!isolated.TryGetValue(id,out mapping))
                 {
-                    var def=Definition(tr,id);
-                    if(def.GetBlockReferenceIds(true,true).Cast<ObjectId>().Any(other=>other!=id))
-                        mapping=Isolate(db,tr,id,def);
+                    var def=Definition(tr,id,deleteMember:deleteOnly);
+                    // Isolate even a single anonymous occurrence. Never edit the system record.
+                    if(def.IsAnonymous||def.GetBlockReferenceIds(true,true).Cast<ObjectId>().Any(other=>other!=id))
+                        mapping=Isolate(db,tr,id,def,suffixes);
                     isolated.Add(id,mapping);
                 }
                 var br=(BlockReference)tr.GetObject(id,OpenMode.ForWrite);
+                if(deleteOnly){br.RecordGraphicsModified(true);continue;}
                 transform=transform*br.BlockTransform;
                 if(br.LayerId!=db.LayerZero)inheritedLayer=br.LayerId;
                 if(!br.Color.IsByBlock)color=br.Color;
@@ -363,18 +390,20 @@ public sealed partial class BlockLayerRemoval
                 if(br.LineWeight!=LineWeight.ByBlock)weight=br.LineWeight;
                 br.RecordGraphicsModified(true);
             }
-            var sources=group.Select(p=>mapping==null?p.Ids[0]:mapping[p.Ids[0]].Value).ToArray();
             if(deleteOnly)
             {
-                foreach(var id in sources)
+                var owner=Definition(tr,mappingParent).ObjectId;
+                foreach(var pick in group)
                 {
-                    var entity=(Entity)tr.GetObject(id,OpenMode.ForWrite);
-                    if(entity.OwnerId!=Definition(tr,mappingParent).ObjectId||!Editable(tr,entity))
-                        throw new InvalidOperationException("目标图元已变化，已取消整批。");
-                    entity.Erase();
+                    var source=pick.Ids[0];
+                    if(mapping!=null&&(!mapping.Contains(source)||!mapping[source].IsCloned))
+                        throw new InvalidOperationException("未能定位独立副本中的图元，已取消。");
+                    var target=mapping==null?source:mapping[source].Value;
+                    erasePlan.Add((target,owner,pick.Layer));
                 }
                 continue;
             }
+            var sources=group.Select(p=>mapping==null?p.Ids[0]:mapping[p.Ids[0]].Value).ToArray();
             var clones=new IdMapping();
             db.DeepCloneObjects(new ObjectIdCollection(sources),db.CurrentSpaceId,clones,false);
             foreach(var id in sources)
@@ -403,6 +432,9 @@ public sealed partial class BlockLayerRemoval
             }
             foreach(var id in sources)tr.GetObject(id,OpenMode.ForWrite).Erase();
         }
+        // Complete all DeepCloneObjects calls while the source definitions are
+        // intact. A later nested occurrence must never clone a half-erased block.
+        if(deleteOnly)ErasePlannedMembers(tr,erasePlan,result);
         tr.Commit();
         return result.ToArray();
     }
@@ -707,14 +739,17 @@ public sealed partial class BlockLayerRemoval
         catch (System.Exception ex) { ed.WriteMessage("\n块内删图层：" + ex.Message); }
     }
 
-    static IdMapping Isolate(Database db, Transaction tr, ObjectId selected, BlockTableRecord source)
+    static IdMapping Isolate(Database db, Transaction tr, ObjectId selected, BlockTableRecord source,Dictionary<string,int>? suffixes=null)
     {
             var ids = source.Cast<ObjectId>().ToArray();
             var table = (BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForWrite);
             int suffix=0;
             string name;
-            var prefix = source.Name.Substring(0,Math.Min(220,source.Name.Length));
+            var prefix = source.IsAnonymous?"TYPC_"+source.Name.TrimStart('*'):
+                source.Name.Substring(0,Math.Min(220,source.Name.Length));
+            if(suffixes!=null)suffixes.TryGetValue(prefix,out suffix);
             do { name=prefix+"_BLDL_"+(++suffix); } while (table.Has(name));
+            if(suffixes!=null)suffixes[prefix]=suffix;
             var target = new BlockTableRecord {Name=name,Origin=source.Origin,Units=source.Units,
                 Explodable=source.Explodable,BlockScaling=source.BlockScaling,Comments=source.Comments};
             table.Add(target);
