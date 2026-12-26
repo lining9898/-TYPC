@@ -37,12 +37,12 @@ internal sealed class StairViewer:Control
         mode.Click+=(_,_)=>{
             Enabled3D=!Enabled3D;
             if(!Enabled3D)tabs.Visible=true;
-            foreach(Control c in Toolbar.Controls)if(c!=mode)c.Visible=c==tip?!Enabled3D:Enabled3D;
+            foreach(Control c in Toolbar.Controls)if(c!=mode&&c.Tag as string!="review")c.Visible=c==tip?!Enabled3D:Enabled3D;
             mode.Text=Enabled3D?"二维预览":"三维预览";
             flat.Visible=!Enabled3D;Layers.Visible=Visible=Enabled3D;
             refresh();
         };
-        string[] names={"混凝土","纵筋","分布筋","端部筋","埋件"};
+        string[] names={"混凝土","纵筋","分布筋","端部筋","埋件","局部筋"};
         for(int i=0;i<names.Length;i++){
             int index=i;
             var check=new CheckBox{Checked=true,Text=names[i],AutoSize=true,Margin=new Padding(4,5,6,3),

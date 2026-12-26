@@ -10,8 +10,8 @@ internal readonly struct StairPoint
     internal readonly double X,Y,Z;
     internal StairPoint(double x,double y,double z){X=x;Y=y;Z=z;}
 }
-internal enum StairLayer { Concrete, Run, Cross, Ends, Fittings }
-internal sealed class StairScene
+internal enum StairLayer { Concrete, Run, Cross, Ends, Fittings, Local }
+internal sealed partial class StairScene
 {
     internal readonly List<(StairPoint a,StairPoint b,StairPoint c,int rgb)> Faces=new();
     internal readonly List<(StairPoint a,StairPoint b,double diameter,StairLayer layer,StairBar? bar,int rgb)> Lines=new();
@@ -38,86 +38,17 @@ internal sealed class StairScene
         Faces.Add((a,b,c,rgb));Faces.Add((a,c,d,rgb));
     }
     void EdgeLine(StairPoint a,StairPoint b,int rgb=Edge)=>Lines.Add((a,b,0,StairLayer.Concrete,null,rgb));
-    void Body(StairSpec s){
-        double w=s.B;
-        double Base(double x)=>x<=s.X0?s.H-s.t1:x>=s.X1?-s.t2:
-            s.H-s.t1-(x-s.X0)*(s.H-s.t1+s.t2)/(s.X1-s.X0);
-        void Strip(double x,double end,double z,double y0,double y1,double za,double zb){
-            StairPoint a=new(x,y0,z),b=new(end,y0,z),c=new(end,y1,z),d=new(x,y1,z);
-            StairPoint e=new(x,y0,za),f=new(end,y0,zb),g=new(end,y1,zb),h=new(x,y1,za);
-            Quad(a,b,c,d,0xD6E3E9);Quad(e,f,g,h,0x8297A6);
-            Quad(a,b,f,e,0x96AFC1);Quad(d,c,g,h,0x96AFC1);
-            EdgeLine(a,b);EdgeLine(d,c);EdgeLine(e,f);EdgeLine(g,h);
-        }
-        void Riser(double x,double y,double v,double low,double high){
-            StairPoint a=new(x,y,low),b=new(x,v,low),c=new(x,v,high),d=new(x,y,high);
-            Quad(a,b,c,d,0xAEC2CE);EdgeLine(a,b);EdgeLine(b,c);EdgeLine(c,d);EdgeLine(d,a);
-        }
-        Riser(0,0,w,s.H-s.t1,s.H);Riser(s.L,0,w,-s.t2,0);
-        // Split the side faces at both underside folds, including non-standard landings.
-        for(int i=0;i<=s.N;i++){
-            double x=i==0?0:s.b1+(i-1)*s.b,end=i==s.N?s.L:s.b1+i*s.b,z=s.Level(i);
-            foreach(double p in new[]{s.X0,s.X1,end}){
-                if(p>x&&p<=end){Strip(x,p,z,0,w,Base(x),Base(p));x=p;}
-            }
-            if(i==s.N)break;
-            Riser(end,0,w,s.Level(i+1),z);
-            if(s.防滑槽)for(int k=0;k<s.槽数;k++){
-                double u=end-s.槽边距-k*s.槽距;
-                Lines.Add((new(u,20,z),new(u,w-20,z),s.槽宽,StairLayer.Concrete,null,0x768EA0));
-            }
-        }
-        if(s.Left+s.Right>0){
-            double y0=s.Left>0?-s.Left:w,y1=s.Left>0?0:w+s.Right;
-            Strip(0,s.b1,s.H,y0,y1,s.H-s.t1,s.H-s.t1);
-            Riser(0,y0,y1,s.H-s.t1,s.H);Riser(s.b1,y0,y1,s.H-s.t1,s.H);
-        }
-        if(s.滴水线){
-            double x=0,y=s.滴水边距+s.滴水宽/2;
-            foreach(double u in new[]{s.X0,s.X1,s.L}){
-                Lines.Add((new(x,y,Base(x)),new(u,y,Base(u)),s.滴水宽,StairLayer.Concrete,null,Edge));x=u;
-            }
-        }
-        // Hole mouths are surface symbols, not Boolean cuts.
-        if(s.销键孔)foreach(bool top in new[]{true,false}){
-            double x=top?s.J1:s.L-s.J2,z=top?s.H:0;
-            foreach(double y in top?new[]{s.E1-s.Left,w+s.Right-s.E2}:new[]{s.E3,w-s.E4}){
-                foreach(bool up in new[]{true,false}){
-                    double d=top?(up?s.D1:s.D2):(up?s.D3:s.D4);
-                    double level=up?z:z-(top?s.t1:s.t2);
-                    Lines.Add((new(x,y,level),new(x,y,level),d,StairLayer.Concrete,null,0x233849));
-                }
-            }
-        }
-    }
     void Reinforcement(StairSpec s,StairBar r){
-        double radius=r.直径/2,c=s.保护层+radius;
-        void Rod(StairPoint a,StairPoint b,StairLayer group)=>Lines.Add((a,b,r.直径,group,r,0));
-        if(r.IsRun&&r.Regular){
-            var axis=s.RunAxis(r);
-            for(int i=0;i<r.根数;i++){
-                double y=r.Layout.At(i);
-                for(int k=1;k<axis.Length;k++)
-                    Rod(new(axis[k-1].x,y,axis[k-1].y),new(axis[k].x,y,axis[k].y),StairLayer.Run);
-            }
-        }else if(r.部位.Contains("分布")&&r.Regular){
-            foreach(var p in s.DistributionPoints(r))
-                Rod(new(p.x,s.保护层,p.z),new(p.x,s.B-s.保护层,p.z),StairLayer.Cross);
-        }else if(r.Group=="端部"&&r.Regular){
-            bool top=r.部位.Contains("顶部");
-            double a=top?0:s.L-s.b2,b=top?s.b1:s.L,z=top?s.H:0,t=top?s.t1:s.t2;
-            if(r.部位.Contains("箍")){
-                for(int i=0;i<r.根数;i++){
-                    double y=r.Layout.At(i)-(top?s.Left:0);
-                    StairPoint p=new(a+c,y,z-c),q=new(b-c,y,z-c),v=new(b-c,y,z-t+c),u=new(a+c,y,z-t+c);
-                    Rod(p,q,StairLayer.Ends);Rod(q,v,StairLayer.Ends);Rod(v,u,StairLayer.Ends);Rod(u,p,StairLayer.Ends);
-                }
-            }else{
-                foreach(var p in s.EndPoints(r))
-                    Rod(new(p.x,s.保护层-(top?s.Left:0),p.z),new(p.x,s.B-s.保护层+(top?s.Right:0),p.z),StairLayer.Ends);
-            }
-        }else{Unplaced.Add(r.编号);return;}
-        BarCount+=r.根数;
+        var group=!r.Regular?StairLayer.Local:r.IsRun?StairLayer.Run:r.部位.Contains("分布")?StairLayer.Cross:StairLayer.Ends;
+        int count=0;
+        foreach(var axis in s.BarAxes(r)){
+            if(axis.Length<2)continue;
+            count++;
+            for(int i=1;i<axis.Length;i++)
+                Lines.Add((axis[i-1],axis[i],r.直径,group,r,0));
+        }
+        if(count!=r.根数)Unplaced.Add(r.编号);
+        BarCount+=count;
     }
     void Fitting(EmbedModel? m,StairPoint at,int side){
         StairPoint P(double u,double v,double h)=>side==0?new(at.X+u,at.Y+v,at.Z+h):new(at.X+u,at.Y+side*h,at.Z+v);

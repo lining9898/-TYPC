@@ -66,14 +66,14 @@ public sealed class StairCommands
         var sheet=new StairSheet(s);
         var chains=sheet.Chains().ToList();
         var db=doc.Database;
-        if(!s.优先天正||s.标注比例>0){
+        if(!s.UseTianzheng){
             if(s.优先天正)ed.WriteMessage("\n已指定独立标注比例，本次使用 CAD 原生标注。");
             NativeDimensions(db,sheet,origin);
             ed.WriteMessage("\n"+s.编号+" 已绘制，使用 CAD 原生尺寸 1∶"+s.DimensionScale+"。钢筋与埋件为待复核示意。");
             return;
         }
         int count=0;
-        bool fallback=false;
+        string fallback="";
         var created=new List<ObjectId>();
         var appended=new List<ObjectId>();
         void Added(object sender,ObjectEventArgs args){
@@ -91,18 +91,21 @@ public sealed class StairCommands
                 foreach(var p in chain)cmd.Add((origin+new Vector3d(p.X,p.Y,0)).TransformBy(ed.CurrentUserCoordinateSystem.Inverse()));
                 cmd.Add("");
                 int start=created.Count;
-                ed.Command(cmd.ToArray());
+                try{ed.Command(cmd.ToArray());}
+                catch(Autodesk.AutoCAD.Runtime.Exception ex) when(ex.ErrorStatus!=ErrorStatus.UserBreak){
+                    fallback="天正逐点标注未完成（"+ex.ErrorStatus+"）";break;
+                }
                 var live=created.Skip(start).Where(id=>id.IsValid&&!id.IsErased).Distinct().ToArray();
-                if(live.Length!=1){fallback=true;break;}
+                if(live.Length!=1){fallback="天正尺寸返回数量异常";break;}
                 count++;
             }
-            if(fallback)tr.Abort();else{Draw(db,tr,sheet,origin);tr.Commit();}
+            if(fallback!="")tr.Abort();else{Draw(db,tr,sheet,origin);tr.Commit();}
         }finally{db.ObjectAppended-=Added;App.SetSystemVariable("OSMODE",os);}
-        if(fallback){
+        if(fallback!=""){
             if(appended.Concat(created).Any(id=>id.IsValid&&!id.IsErased))
                 throw new InvalidOperationException("检测到天正尺寸残留，请检查图面后取消勾选优先天正标注再生成。");
             NativeDimensions(db,sheet,origin);
-            ed.WriteMessage("\n天正尺寸返回数量异常，已回退并使用 CAD 原生尺寸绘制 "+s.编号+"。");
+            ed.WriteMessage("\n"+fallback+"，已回退并使用 CAD 原生尺寸绘制 "+s.编号+"。");
             return;
         }
         ed.WriteMessage("\n"+s.编号+" 已绘制，天正尺寸链 "+count+" 排。钢筋与埋件为待复核示意。");

@@ -95,7 +95,7 @@ internal sealed partial class StairSheet
             double a=top?s.J1:l-s.J2;
             foreach(double b in top?new[]{s.E1-s.Left,w+s.Right-s.E2}:new[]{s.E3,w-s.E4}){
                 Circle(a,b,(top?s.D2:s.D4)/2);
-                if(!bottom)Circle(a,b,(top?s.D1:s.D3)/2);
+                if(!bottom&&(top?s.S1:s.S2)>0&&(top?s.D1!=s.D2:s.D3!=s.D4))Circle(a,b,(top?s.D1:s.D3)/2);
                 Line(a-h,b,a+h,b,4,Parts);Line(a,b-h,a,b+h,4,Parts);
             }
         }
@@ -157,11 +157,20 @@ internal sealed partial class StairSheet
                 double c=s.保护层+r.直径/2;
                 bool upper=StairSpec.IsUpper(r);
                 string layer=r.部位=="上部纵筋"||r.部位=="下部纵筋"||r.部位=="分布筋"?"楼梯_"+r.部位:Bars;
-                if(r.部位.Contains("分布")){
+                if(r.局部定位!="未定位"){
+                    var axes=s.LocalAxes(r);
+                    foreach(var axis in axes.GroupBy(v=>(v[0].X,v[0].Z)).Select(g=>g.First())){
+                        if(r.局部定位=="吊点横筋")BarSection(axis[0].X,axis[0].Z,r.直径,Bars,6);
+                        else if(r.局部定位=="销键回弯")
+                            BarOutline(Bars,6,r.直径,(axis.Min(p=>p.X),axis[0].Z),(axis.Max(p=>p.X),axis[0].Z));
+                        else BarOutline(Bars,6,r.直径,axis.Select(p=>(p.X,p.Z)).ToArray());
+                    }
+                }else if(r.部位.Contains("分布")){
                     foreach(var p in s.DistributionPoints(r))BarSection(p.x,p.z,r.直径,layer,3);
                 }else if(r.部位.Contains("顶部")||r.部位.Contains("底部")){
                     double a=r.部位.Contains("顶部")?0:s.L-s.b2,b=a==0?s.H:0,w=a==0?s.b1:s.b2,t=a==0?s.t1:s.t2;
-                    if(r.部位.Contains("箍")){
+                    if(r.长度方式=="双钩箍筋")BarOutline(layer,3,r.直径,s.HoopAxis(r));
+                    else if(r.部位.Contains("箍")){
                         foreach(double inset in new[]{s.保护层,s.保护层+r.直径})
                             Box(a+inset,b-t+inset,w-2*inset,t-2*inset,layer,3);
                     }
@@ -198,9 +207,12 @@ internal sealed partial class StairSheet
         view++;x=ox;y=oy;double w=s.B+(top?s.Left+s.Right:0),t=top?s.t1:s.t2;
         Box(0,0,w,t);Dim(0,t,w,t,2*dh);Dim(w,0,w,t,2*dh);
         if(s.销键孔){
-            double a=(top?s.D1:s.D3)/2,b=(top?s.D2:s.D4)/2,d=top?s.S1:s.S2;
+            double b=(top?s.D2:s.D4)/2,d=top?s.S1:s.S2,a=d>0?(top?s.D1:s.D3)/2:b;
             foreach(double p in top?new[]{s.E1,w-s.E2}:new[]{s.E3,w-s.E4})
-                foreach(int i in new[]{-1,1})Path(Parts,4,false,(p+i*a,t),(p+i*a,t-d),(p+i*b,t-d),(p+i*b,0));
+                foreach(int i in new[]{-1,1}){
+                    if(a==b)Line(p+i*b,t,p+i*b,0,4,Parts);
+                    else Path(Parts,4,false,(p+i*a,t),(p+i*a,t-d),(p+i*b,t-d),(p+i*b,0));
+                }
         }
         Title(top?"顶端模板":"底端模板");
     }
@@ -264,10 +276,54 @@ internal sealed partial class StairSheet
             Row("总长 m",ok?s.Bars.Sum(r=>r.总长米).ToString("0.####"):"待核","钢筋合计 kg",ok?s.Bars.Sum(r=>r.Kg(s.钢密度)).ToString("0.000"):"待补加工数据");
             Row("砼毛重加钢筋 t（未计附件）",ok?((s.Volume()*s.砼密度+s.Bars.Sum(r=>r.Kg(s.钢密度)))/1000).ToString("0.000"):"待核");
         }
-        double next=shift-row;
-        if(s.钢筋表&&s.加强筋详图)next=ReinforcementDetails(next);
-        if(s.埋件详图)Details(next);
+        var notes=s.Review().ToArray();
+        if(notes.Length>0){
+            Row("待复核 "+notes.Length+" 项    "+string.Join("  ",notes.Select(t=>t.Split('（','，','。')[0]).Take(3)));
+            foreach(var note in notes.Where(n=>n.Contains("对照 ")).Take(3))Row(note);
+        }
         Row(s.说明);Row("示意图，非加工依据。毛量未扣孔槽，钢筋弯钩、弯曲调整及吊点须复核。");
+        double next=shift-row;
+        void Place(Func<double,double> draw){
+            int first=Marks.Count,inserts=Inserts.Count;
+            double after=draw(next);
+            if(first==Marks.Count)return;
+            if(!FitDetailGroup(first,inserts,w,ht,shift))next=after;
+        }
+        if(s.钢筋表&&s.加强筋详图){Place(PositionDetails);Place(ReinforcementDetails);}
+        if(s.埋件详图)Place(p=>{Details(p);return p;});
+    }
+    // Pack complete detail groups into free rectangles, preserving all relative
+    // coordinates and native/Tianzheng dimension chains. Oversize groups keep
+    // their independent row below the frame.
+    bool FitDetailGroup(int first,int inserts,double width,double height,double bottom){
+        (double l,double r,double b,double t) Bounds(StairMark m){
+            double pad=m.Layer=="PUB_DIM"?1.6*dh:m.Radius;
+            return (m.Points.Min(p=>p.X)-pad,m.Points.Max(p=>p.X)+pad+m.Text.Length*m.Height,
+                m.Points.Min(p=>p.Y)-pad,m.Points.Max(p=>p.Y)+pad+1.2*m.Height);
+        }
+        var box=Marks.Skip(first).Select(Bounds).ToArray();
+        double left=box.Min(b=>b.l),low=box.Min(b=>b.b),w=box.Max(b=>b.r)-left,t=box.Max(b=>b.t)-low;
+        double limit=width-3*h-w,ceiling=bottom+height-3*h;
+        if(limit<3*h||t>height-10*h)return false;
+        var used=Marks.Take(first).Where(m=>m.Layer!="构件_图框").Select(Bounds)
+            .Where(b=>b.t>=bottom&&b.b<=ceiling).OrderBy(b=>b.b).ToArray();
+        double bestX=0,bestY=double.PositiveInfinity;
+        // A small fixed set of columns keeps placement bounded on dense drawings.
+        for(int col=0;col<=24;col++){
+            double px=3*h+(limit-3*h)*col/24,py=bottom+7*h;
+            foreach(var b in used){
+                if(b.b>=py+t+1.5*h)break;
+                if(b.r+1.5*h>px&&b.l<px+w+1.5*h)py=Math.Max(py,b.t+1.5*h);
+            }
+            if(py<bestY&&py+t<=ceiling){bestX=px;bestY=py;}
+        }
+        if(double.IsInfinity(bestY))return false;
+        P Move(P p)=>new((float)(p.X+bestX-left),(float)(p.Y+bestY-low));
+        for(int i=first;i<Marks.Count;i++)Marks[i].Points=Marks[i].Points.Select(Move).ToArray();
+        for(int i=inserts;i<Inserts.Count;i++){
+            var item=Inserts[i];item.at=Move(item.at);Inserts[i]=item;
+        }
+        return true;
     }
     static string Millimetres(double mm)=>Math.Round(mm,MidpointRounding.AwayFromZero).ToString("0");
     void Schedule(){
@@ -290,11 +346,15 @@ internal sealed partial class StairSheet
             Grid(5,r.编号,r.部位,r.Grade,"Φ"+r.直径,r.根数.ToString(),r.实际间距,"",
                 r.单长>0?Millimetres(r.单长):"待核",r.单长>0?r.总长米.ToString("0.####"):"待核",
                 r.单长>0?r.Kg(s.钢密度).ToString("0.000"):"待核");
+            if(r.Layout.FirstGap.HasValue){
+                void EndPitch(double scale,string text)=>Label(23.1*h,-scale*h,text,4,Math.Min(.68,3.9/text.Length));
+                EndPitch(1.25,"首"+r.首跨);EndPitch(4.45,"尾"+r.尾跨);
+            }
             Sketch(r);Tag(first,r);
             y-=5*h;
         }
         Box(0,-2*h,70*h,2*h,Table,8);
-        Label(.4*h,-1.35*h,"形状不按比例。段长和单长分别取整至毫米，单长含调整。总长、重量按取整前单长计算。",7,.8);
+        Label(.4*h,-1.35*h,"形状不按比例。段长、单长显示整数 mm。总长和重量按计算或输入单长汇总。首、尾为两端实际间距。",7,.8);
         y-=2*h;
     }
     void Sketch(StairBar r){
@@ -307,6 +367,15 @@ internal sealed partial class StairSheet
         }
         void D(int n,double a,double b){
             if(n<dims.Length)Text(a,b,Millimetres(dims[n]));
+        }
+        if(r.长度方式=="双钩箍筋"){
+            var path=s.HoopAxis(r);double minX=path.Min(p=>p.x),minZ=path.Min(p=>p.y);
+            double k=Math.Min(11/(path.Max(p=>p.x)-minX),2.35/(path.Max(p=>p.y)-minZ));
+            Stroke(false,path.Select(p=>(5+(p.x-minX)*k,1.35+(p.y-minZ)*k)).ToArray());
+            D(0,6.5,.32);D(1,1,2.1);Text(13.8,2.2,"钩 "+Millimetres(r.弯脚长),6);Text(13.8,.6,"R"+Millimetres(r.折弯半径));return;
+        }
+        if(r.长度方式=="纵筋折线"&&r.纵筋端型=="仅顶折弯"){
+            Stroke(false,(3,3.4),(10,3.4),(18,1.1));D(0,5,3.65);D(1,12,.55);return;
         }
         switch(r.Shape){
             case "直筋":

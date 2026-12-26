@@ -9,8 +9,8 @@ namespace CadDrawingNumber;
 // transparent concrete does not tint exposed steel or accumulate overlapping faces.
 internal sealed class StairRaster : IDisposable
 {
-    internal static readonly int[] Colors={0xBDCFDB,0xFFBA56,0x44DBCF,0x7DAFFF,0xFF7793};
-    internal readonly bool[] Visible={true,true,true,true,true};
+    internal static readonly int[] Colors={0xBDCFDB,0xFFBA56,0x44DBCF,0x7DAFFF,0xFF7793,0xCE99FF};
+    internal readonly bool[] Visible={true,true,true,true,true,true};
     internal double Yaw=.55,Pitch=.47,Zoom=1,PanX,PanY;
     internal int Opacity=42;
     int w,h;

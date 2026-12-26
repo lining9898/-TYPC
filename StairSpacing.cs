@@ -10,9 +10,14 @@ internal sealed class StairSpacing
     internal int Layers=1;
     internal double Span,Start,Step,End,Extra;
     internal int PerLayer;
-    internal double At(int i)=>Start+i*Step;
-    internal string Actual=>PerLayer>1?Step.ToString("0.##"):"—";
-    internal string Chain=>PerLayer<=1?"单根":$"{Start:0.##} + {PerLayer-1}×{Actual} + {End:0.##}";
+    internal double? FirstGap,LastGap;
+    internal double At(int i)=>!FirstGap.HasValue||i==0?Start+i*Step:
+        Start+FirstGap.Value+(i==PerLayer-1?(i-2)*Step+LastGap!.Value:(i-1)*Step);
+    internal string Actual=>PerLayer<=1?"—":PerLayer==3&&FirstGap.HasValue?
+        (Math.Abs(FirstGap.Value-LastGap!.Value)<1e-6?FirstGap.Value.ToString("0.##"):"变距"):Step.ToString("0.##");
+    internal string Chain=>PerLayer<=1?"单根":FirstGap.HasValue?
+        PerLayer==3?$"{Start:0.##} + {FirstGap:0.##} + {LastGap:0.##} + {End:0.##}":
+        $"{Start:0.##} + {FirstGap:0.##} + {PerLayer-3}×{Actual} + {LastGap:0.##} + {End:0.##}":$"{Start:0.##} + {PerLayer-1}×{Actual} + {End:0.##}";
 
     internal static string Calculate(StairSpec s,StairBar r){
         r.Layout=new StairSpacing();
@@ -25,10 +30,8 @@ internal sealed class StairSpacing
         if(r.部位.Contains("分布")){
             plan.Range="斜长双层";plan.Span=s.Incline;plan.Layers=2;
         }else if(r.AutoMargin){
-            plan.Range=top?"顶端双排":"底端双排";plan.Span=top?s.b1:s.b2;plan.Layers=2;
-            double hoop=s.Bars.Where(q=>q.部位!=null&&q.部位.Contains(top?"顶部":"底部")&&q.部位.Contains("箍"))
-                .Select(q=>q.直径).DefaultIfEmpty(0).Max();
-            left=right=s.保护层+hoop+r.直径/2;
+            plan.Range=top?"顶端双排":"底端双排";plan.Span=s.EndSpan(top);plan.Layers=2;
+            left=right=s.EndMargin(r);
         }else{
             bool full=top&&r.部位.Contains("箍");
             plan.Range=full?"顶宽":"梯宽";plan.Span=full?s.B+s.Left+s.Right:s.B;
@@ -54,7 +57,7 @@ internal sealed class StairSpacing
             if(Math.Abs(ratio-Math.Round(ratio))<1e-10)ratio=Math.Round(ratio);
             double intervals;
             if(r.布筋方式=="固定间距")intervals=Math.Floor(ratio);
-            else if(r.布筋方式=="按间距均分")intervals=Math.Ceiling(ratio);
+            else if(r.布筋方式 is "按间距均分" or "两端调距" or "首跨调距")intervals=Math.Ceiling(ratio);
             else return "请选择布筋方式";
             int layers=legacy?(r.根数方式=="按斜长双层"?2:1):plan.Layers;
             if((intervals+1)*layers>500)return "计算根数超过 500，请检查间距";
@@ -64,6 +67,13 @@ internal sealed class StairSpacing
         bool fixedPitch=r.布筋方式=="固定间距";
         plan.Start=plan.PerLayer==1&&!fixedPitch?left+run/2:left;
         plan.Step=plan.PerLayer==1?0:fixedPitch?r.间距:run/(plan.PerLayer-1);
+        if(plan.PerLayer>=3&&r.布筋方式 is "两端调距" or "首跨调距"){
+            plan.Step=r.间距;
+            double ends=run-(plan.PerLayer-3)*plan.Step;
+            plan.FirstGap=r.布筋方式=="两端调距"?ends/2:ends-plan.Step;
+            plan.LastGap=ends-plan.FirstGap;
+            if(plan.FirstGap<r.直径-1e-6)return "首跨不足一个直径，请调整间距或边距";
+        }
         plan.End=plan.Span-plan.At(plan.PerLayer-1);
         plan.Extra=fixedPitch?Math.Max(0,plan.End-right):0;
         r.Layout=plan;

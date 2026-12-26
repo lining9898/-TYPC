@@ -3,6 +3,70 @@ using System.Text.Json;
 
 int checks = 0;
 {
+    var s=StairSpec.Tb1();
+    string issue=s.Check();
+    AssertRole("TB-1 valid: "+issue,issue=="",true);
+    var b=s.Bars;
+    AssertRole("TB-1 Tianzheng and integer schedule",s.UseTianzheng&&s.单长取整&&b.All(r=>r.单长==Math.Round(r.单长)),true);
+    AssertRole("TB-1 12 marks, counts",b.Select(r=>r.根数).SequenceEqual(new[]{12,7,28,8,9,6,9,8,8,2,2,2}),true);
+    int[] target={3297,3029,1257,1210,1156,1130,1072,713,783,1130,3268,3254};
+    for(int i=0;i<target.Length;i++){
+        var r=b[i];
+        AssertRole($"TB-1 mark {i+1} computed {r.单长}",Math.Round(r.单长,MidpointRounding.AwayFromZero)==target[i],true);
+        AssertRole("TB-1 placements "+r.编号,s.BarAxes(r).Count()==r.根数,true);
+    }
+    AssertRole("TB-1 main bar returns",s.RunAxis(b[0]).Length==3&&s.RunAxis(b[1]).Length==2&&
+        s.RunAxis(b[10]).Length==4&&s.RunAxis(b[11]).Length==3,true);
+    AssertRole("TB-1 edge depth",s.RunSection(b[10],2,0)==85&&s.RunSection(b[11],2,0)==45,true);
+    AssertRole("TB-1 upper lower stagger",b[0].Layout.At(1)==137.5&&b[0].Layout.At(11)==1135&&
+        b[1].Layout.At(1)==187.5&&b[1].Layout.At(5)==987.5&&b[1].Layout.At(6)==1135,true);
+    AssertRole("TB-1 hoop spacing",b[4].Layout.FirstGap==115&&b[6].Layout.LastGap==90,true);
+    AssertRole("TB-1 distribution",Math.Abs(b[2].Layout.At(1)-316.138)<.001&&Math.Abs(s.BendLength(b[2])-1256.832)<.001,true);
+    AssertRole("TB-1 ends",b[3].Layout.Step==104&&b[5].Layout.Step==135,true);
+    var sheet=new StairSheet(s,2);var scene=new StairScene(s);
+    AssertRole("TB-1 projections",sheet.Marks.Count(m=>m.Bar==b[2]&&m.Layer=="楼梯_剖面钢筋"&&m.Points.Length>80)==2,true);
+    AssertRole("TB-1 local rods",scene.BarCount==101&&scene.Unplaced.Count==0&&s.LocalAxes(b[8]).Select(a=>a[0].Y).Distinct().OrderBy(p=>p).SequenceEqual(new double[]{250,350,820,920}),true);
+    AssertRole("TB-1 pin correction",s.LocalAxes(b[7]).Any(a=>a[0].Z==-133),true);
+    AssertRole("TB-1 unaltered reference",b[2].对照单长==1251&&s.Review().Any(m=>m.Contains("1251"))&&s.Review().Any(m=>m.Contains("1.948")),true);
+    AssertRole("TB-1 bore walls",scene.Faces.Count(f=>f.rgb==0x455D70)==4*48*2,true);
+    AssertRole("TB-1 groove at depth",scene.Faces.Any(f=>f.rgb==0x768EA0&&f.a.Z==s.H-s.槽深),true);
+    AssertRole("TB-1 drip recess",scene.Faces.Any(f=>f.rgb==0x768EA0&&f.a.Z==-s.t2+s.滴水深),true);
+    bool Covers(double x,double y,StairPoint a,StairPoint b,StairPoint c){
+        double Side(StairPoint p,StairPoint q)=>(q.X-p.X)*(y-p.Y)-(q.Y-p.Y)*(x-p.X);
+        var v=new[]{Side(a,b),Side(b,c),Side(c,a)};
+        return v.Sum()!=0&&(v.Min()>=0||v.Max()<=0);
+    }
+    AssertRole("TB-1 pin through opening",!scene.Faces.Any(f=>(f.rgb==0xD6E3E9||f.rgb==0x8297A6)&&Covers(s.J1,s.E1-s.Left,f.a,f.b,f.c)),true);
+    var fullTb1=new StairSheet(s);
+    AssertRole("TB-1 frame includes details",fullTb1.Marks.SelectMany(m=>m.Points).All(p=>p.Y>=0)&&fullTb1.Inserts.All(i=>i.at.Y>0),true);
+    AssertRole("TB-1 CAD inserts aligned",fullTb1.Inserts.All(i=>fullTb1.Marks.Any(m=>m.PreviewOnly&&Math.Abs(m.Points[0].X-i.at.X-i.geometry[0].Points[0].X)<.01&&
+        Math.Abs(m.Points[0].Y-i.at.Y-(i.flip?-1:1)*i.geometry[0].Points[0].Y)<.01)),true);
+    AssertRole("TB-1 placement outlines",fullTb1.Marks.Where(m=>m.Layer=="楼梯_加强筋定位"&&m.Closed)
+        .GroupBy(m=>m.Bar).Select(g=>g.Count()).SequenceEqual(new[]{4,8,2}),true);
+    AssertRole("TB-1 end pitches on schedule",fullTb1.Marks.Any(m=>m.Text=="首97.5")&&fullTb1.Marks.Any(m=>m.Text=="尾115"),true);
+    AssertRole("TB-1 schedule review",fullTb1.Marks.Any(m=>m.Text.Contains("对照 1251"))&&fullTb1.Marks.Any(m=>m.Text.Contains("对照 1.948")),true);
+    AssertRole("TB-1 station",s.RunWarnings().Any(m=>m.Contains("距顶端约")),true);
+    AssertRole("TB-1 coordinates valid",fullTb1.Marks.SelectMany(m=>m.Points).All(p=>float.IsFinite(p.X)&&float.IsFinite(p.Y)),true);
+    var ser=new System.Xml.Serialization.XmlSerializer(typeof(StairSpec));
+    using var buf=new MemoryStream();ser.Serialize(buf,s);buf.Position=0;
+    var clone=(StairSpec)ser.Deserialize(buf)!;
+    AssertRole("TB-1 XML",clone.Check()==""&&clone.UseTianzheng&&clone.单长取整&&clone.Bars[0].Layout.FirstGap==97.5&&new StairScene(clone).BarCount==101,true);
+    clone.优先天正=false;
+    using var nativeBuf=new MemoryStream();ser.Serialize(nativeBuf,clone);nativeBuf.Position=0;
+    AssertRole("explicit native retained",!((StairSpec)ser.Deserialize(nativeBuf)!).UseTianzheng,true);
+    b[2].上层错距=51;AssertRole("distribution station bounds",s.Check()!="",true);
+    b[2].上层错距=0;b[8].分段="115+352+216+120";AssertRole("outer segments verify",s.Check().Contains("783"),true);
+    b[8].分段="115+352+216+115";b[9].根数=3;AssertRole("anchor count mismatch",s.Check().Contains("定位"),true);
+    b[9].根数=2;b[11].斜段内移=1;
+    AssertRole("edge warning",s.Check()==""&&s.RunWarnings().Any(m=>m.Contains("1、12")),true);
+    var even=StairSpec.ForSchedule();even.Bars[0].布筋方式="两端调距";even.Bars[0].间距=113;
+    AssertRole("edge mode exact pitch",even.Check()==""&&even.Bars[0].Layout.At(10)==1170,true);
+    even.Bars[0].间距=700;
+    AssertRole("two intervals actual pitch",even.Check()==""&&even.Bars[0].实际间距=="565"&&!even.Bars[0].Layout.Chain.Contains("0×"),true);
+    AssertRole("edge mode short run",even.Check()==""&&even.Bars[0].Layout.At(1)==605,true);
+}
+
+{
     var s=StairSpec.ForSchedule();
     AssertRole("3D valid initial data",s.Check()=="",true);
     var view=new StairScene(s);
@@ -240,7 +304,8 @@ int checks = 0;
 }
 {
     var s=StairSpec.ForSchedule();
-    AssertRole("native dimensions default",!s.优先天正,true);
+    AssertRole("Tianzheng default",s.UseTianzheng&&StairSpec.Sample().UseTianzheng,true);
+    s.标注比例=40;AssertRole("independent scale native",!s.UseTianzheng,true);s.标注比例=0;
     AssertRole("new bars HRB400",s.Bars.All(b=>b.等级=="HRB400")&&new StairBar().等级=="HRB400",true);
     s.Bars[0].等级="HRB500E";s.Bars[1].等级="待核";
     var sheet=new StairSheet(s);
