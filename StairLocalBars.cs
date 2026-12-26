@@ -99,6 +99,12 @@ public partial class StairSpec
         string error=LocalLengthCheck(r);
         return error!=""?error:LocalPlacement(r,out _);
     }
+    internal int AnchoredCount(StairBar r){
+        if(r.Regular||r.局部定位=="未定位")return 0;
+        var temp=r.LocalCopy();temp.根数=1;
+        LocalPlacement(temp,out var paths);
+        return paths.Count;
+    }
     string LocalPlacement(StairBar r,out List<StairPoint[]> paths){
         paths=new List<StairPoint[]>();
         if(r.根数<1||r.根数>500)return "请检查局部筋根数";

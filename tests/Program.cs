@@ -3,6 +3,73 @@ using System.Text.Json;
 
 int checks = 0;
 {
+    var flight=StairSpec.NewFlight();
+    AssertRole("new stair valid",flight.Check()=="",true);
+    var model=new StairScene(flight);
+    AssertRole("all default bars have geometry",model.BarCount==102&&model.BarCount==flight.Bars.Sum(r=>r.根数)&&model.Unplaced.Count==0,true);
+    AssertRole("anchored counts",flight.Bars.Where(r=>!r.Regular).Select(r=>flight.AnchoredCount(r)).SequenceEqual(new[]{4,4,8,2}),true);
+    AssertRole("new lengths preserve schedule",flight.Bars.Skip(7).Take(4).Select(r=>r.单长).SequenceEqual(new[]{694d,710,859,1165}),true);
+    AssertRole("legacy unplaced kept",StairSpec.ForSchedule().Bars.Count(r=>!r.Regular&&r.局部定位=="未定位")==4,true);
+    var hit=StairClashes.Check(flight,model).First(h=>h.First=="1 号筋"&&h.Second=="顶左销键孔");
+    AssertRole("hole conflict uses actual station",hit.Depth>0&&hit.At.X==flight.J1&&hit.Bar==flight.Bars[0],true);
+    AssertRole("highlight only implicated bars",model.Members.Count(r=>hit.Contains(r.start))==1,true);
+    var p=new StairPoint(0,0,0);var q=new StairPoint(10,0,0);
+    AssertRole("axes skew",StairClashes.Closest(p,q,new(5,-5,3),new(5,5,3),out var at)==3&&at.X==5&&at.Z==1.5,true);
+    AssertRole("axes parallel",StairClashes.Closest(p,q,new(5,2,0),new(12,2,0),out _)==2,true);
+    AssertRole("finite segment end",StairClashes.Closest(p,q,new(13,4,0),new(13,4,0),out _)==5,true);
+    AssertRole("crossing segments",StairClashes.Closest(p,q,new(5,-1,0),new(5,1,0),out _)==0,true);
+    foreach(var sample in new[]{flight,StairSpec.Tb1()}){
+        AssertRole("full model check",sample.Check()=="",true);
+        foreach(bool split in new[]{false,true})foreach(int scale in new[]{15,20,25,40}){
+            sample.分图=split;sample.比例=scale;
+            var sheet=new StairSheet(sample);
+            var edges=sheet.Marks.Where(m=>m.Layer=="构件_图框").SelectMany(m=>m.Points).ToArray();
+            AssertRole("frame extents "+sample.编号+" "+split+" "+scale,
+                sheet.Marks.SelectMany(m=>m.Points).All(z=>z.X>=-.01&&z.X<=edges.Max(t=>t.X)+.01&&z.Y>=edges.Min(t=>t.Y)-.01&&z.Y<=edges.Max(t=>t.Y)+.01),true);
+            var bubbles=sheet.Marks.Where(m=>m.Layer=="楼梯_钢筋引线"&&m.Radius>sample.字高*scale*.8).ToArray();
+            AssertRole("leader bubbles separated "+scale,bubbles.Length==2*sample.Bars.Count&&bubbles.SelectMany((a,i)=>bubbles.Skip(i+1).Select(b=>
+                Math.Pow(a.Points[0].X-b.Points[0].X,2)+Math.Pow(a.Points[0].Y-b.Points[0].Y,2)>Math.Pow(a.Radius+b.Radius,2))).All(clear=>clear),true);
+        }
+    }
+    flight.Parts[0].镜像=false;
+    AssertRole("anchor mismatch caught",flight.Check().Contains("定位需要")&&flight.AnchoredCount(flight.Bars[9])==6,true);
+}
+{
+    var s=StairSpec.ForSchedule();
+    AssertRole("note defaults",s.Check()==""&&s.布置说明&&StairNotes.Lines(s).Count()==4,true);
+    AssertRole("all unplaced numbers visible",new StairSheet(s).Marks.Any(m=>m.Text.Contains("8、8a、9、10 号筋")),true);
+    var template=s.说明;
+    s.混凝土="C40";s.保护层=25;
+    string Render(string text)=>StairNotes.Resolve(s,text,s.说明钢筋简写);
+    AssertRole("notes resolve current data",Render(template).Contains("C40")&&Render(template).Contains("25 mm")&&s.说明==template,true);
+    AssertRole("legacy letters and literal names",Render("等级为Q，保护层Cmm，Q235 C30 CAD PC C轴 f12")=="等级为C40，保护层25mm，Q235 C30 CAD PC C轴 f12",true);
+    s.说明钢筋简写=true;
+    AssertRole("steel shorthand",Render("f12和D8，M1 HRB400")=="HRB400 Φ12和HRB335 Φ8，M1 HRB400",true);
+    s.说明="{编号} {混凝土} {保护层} {板厚} {踏步数} {梯宽} {梯高} {踏宽}";
+    AssertRole("note variables",Render(s.说明)=="ST-31-25 C40 25 130 9 1205 1550 260",true);
+    s.布置说明=false;
+    AssertRole("notes off",!new StairSheet(s).Marks.Any(m=>m.Layer==StairNotes.Layer),true);
+    var ser=new System.Xml.Serialization.XmlSerializer(typeof(StairSpec));
+    using var buf=new MemoryStream();ser.Serialize(buf,s);buf.Position=0;
+    var copy=(StairSpec)ser.Deserialize(buf)!;
+    AssertRole("note XML",!copy.布置说明&&copy.说明钢筋简写&&copy.说明==s.说明,true);
+    using var legacy=new StringReader("<StairSpec><说明>原项目说明</说明></StairSpec>");
+    var old=(StairSpec)ser.Deserialize(legacy)!;
+    AssertRole("old notes",old.布置说明&&StairNotes.Lines(old).Single().text=="原项目说明",true);
+    s.布置说明=true;s.说明="1、"+new string('长',125)+"\n\n3、详见节点";
+    var lines=StairNotes.Lines(s).ToArray();
+    AssertRole("wrap with hanging indent",lines.Length==5&&lines[1].indent==2&&lines[3].text==""&&lines[4].indent==0,true);
+    s.说明=string.Join("\r\n",Enumerable.Repeat("按项目详图复核。",110));
+    foreach(bool split in new[]{false,true}){
+        s.分图=split;
+        var sheet=new StairSheet(s);
+        var border=sheet.Marks.Where(m=>m.Layer=="构件_图框").SelectMany(m=>m.Points);
+        var panel=sheet.Marks.Where(m=>m.Layer==StairNotes.Layer).ToList();
+        AssertRole("note panel stays inside frame",panel.Count(m=>m.Text!="")==111&&panel.SelectMany(m=>m.Points)
+            .All(p=>p.Y>border.Min(z=>z.Y)&&p.Y<(split?0:border.Max(z=>z.Y))),true);
+    }
+}
+{
     var s=StairSpec.Tb1();
     string issue=s.Check();
     AssertRole("TB-1 valid: "+issue,issue=="",true);
@@ -43,7 +110,7 @@ int checks = 0;
         Math.Abs(m.Points[0].Y-i.at.Y-(i.flip?-1:1)*i.geometry[0].Points[0].Y)<.01)),true);
     AssertRole("TB-1 placement outlines",fullTb1.Marks.Where(m=>m.Layer=="楼梯_加强筋定位"&&m.Closed)
         .GroupBy(m=>m.Bar).Select(g=>g.Count()).SequenceEqual(new[]{4,8,2}),true);
-    AssertRole("TB-1 end pitches on schedule",fullTb1.Marks.Any(m=>m.Text=="首97.5")&&fullTb1.Marks.Any(m=>m.Text=="尾115"),true);
+    AssertRole("TB-1 end pitches on schedule",fullTb1.Marks.Any(m=>m.Text=="首98")&&fullTb1.Marks.Any(m=>m.Text=="尾115"),true);
     AssertRole("TB-1 schedule review",fullTb1.Marks.Any(m=>m.Text.Contains("对照 1251"))&&fullTb1.Marks.Any(m=>m.Text.Contains("对照 1.948")),true);
     AssertRole("TB-1 station",s.RunWarnings().Any(m=>m.Contains("距顶端约")),true);
     AssertRole("TB-1 coordinates valid",fullTb1.Marks.SelectMany(m=>m.Points).All(p=>float.IsFinite(p.X)&&float.IsFinite(p.Y)),true);
@@ -304,6 +371,22 @@ int checks = 0;
 }
 {
     var s=StairSpec.ForSchedule();
+    var compact=new StairSheet(s,0);
+    AssertRole("grouped stair runs by default",!s.逐级标注&&compact.Marks.Any(m=>m.Text.Contains("8×260 = 2080")),true);
+    AssertRole("rounded stair rise without false product",compact.Marks.Any(m=>m.Text.Contains("1550 均分9级"))&&
+        !compact.Marks.Any(m=>m.Text.Contains("172.2")||m.Text.Contains("9×172 =")),true);
+    AssertRole("integer drawing pitch preserves stations",s.Bars[0].Callout.EndsWith("@126")&&
+        s.Bars[0].Layout.DrawingChain=="40 + 1130均分9跨 + 35"&&Math.Abs(s.Bars[0].Layout.At(9)-1170)<1e-7,true);
+    AssertRole("integer schedule spacing",new StairSheet(s,4).Marks.Any(m=>m.Bar==s.Bars[0]&&m.Text=="126"),true);
+    s.逐级标注=true;
+    var expanded=new StairSheet(s,0);
+    AssertRole("individual stair pitches",expanded.Marks.Count(m=>m.Layer=="PUB_DIM")>compact.Marks.Count(m=>m.Layer=="PUB_DIM"),true);
+    s.逐级标注=false;
+    var unequal=StairSpec.ForSchedule();
+    unequal.hs=160;unequal.hw=180;unequal.H=1530;
+    var split=new StairSheet(unequal,0);
+    AssertRole("different end rises stay separate",split.Marks.Any(m=>m.Text.Contains("7×170 = 1190"))&&
+        split.Marks.Count(m=>m.Layer=="PUB_DIM")==compact.Marks.Count(m=>m.Layer=="PUB_DIM")+2,true);
     AssertRole("Tianzheng default",s.UseTianzheng&&StairSpec.Sample().UseTianzheng,true);
     s.标注比例=40;AssertRole("independent scale native",!s.UseTianzheng,true);s.标注比例=0;
     AssertRole("new bars HRB400",s.Bars.All(b=>b.等级=="HRB400")&&new StairBar().等级=="HRB400",true);

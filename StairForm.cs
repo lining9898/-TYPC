@@ -11,6 +11,7 @@ namespace CadDrawingNumber;
 internal sealed class StairForm:Form
 {
     internal StairSpec Spec;
+    readonly bool editing,linked;
     readonly TabControl tabs=new(){Dock=DockStyle.Left,Width=510};
     sealed class Canvas:PictureBox{
         internal Canvas(){SetStyle(ControlStyles.Selectable,true);TabStop=true;}
@@ -45,7 +46,8 @@ internal sealed class StairForm:Form
     float zoom=1;
     PointF pan;
     Point? drag;
-    internal StairForm(StairSpec spec,bool editing=false){
+    internal StairForm(StairSpec spec,bool editing=false,bool linked=false){
+        this.editing=editing;this.linked=linked;
         Spec=spec;Text="TYPC    /    预制楼梯（测试中）     ·     直梯段    mm";Font=new Font("Microsoft YaHei UI",9);
         Size=new Size(1240,800);MinimumSize=new Size(970,580);StartPosition=FormStartPosition.CenterScreen;
         var foot=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=47,Padding=new Padding(4),FlowDirection=FlowDirection.RightToLeft};
@@ -54,15 +56,28 @@ internal sealed class StairForm:Form
         }
         Btn("取消",()=>DialogResult=DialogResult.Cancel);foot.Controls.Add(ok);
         ok.Click+=(_,_)=>{if(ValidateChildren()&&ok.Enabled&&CheckSymbols())DialogResult=DialogResult.OK;};
-        place.Text=editing?"更新梯段":"布置梯段";
+        place.Text=linked?"同步更新":editing?"更新梯段":"布置梯段";
         place.Click+=(_,_)=>{if(ValidateChildren()&&place.Enabled&&CheckSymbols())DialogResult=DialogResult.Ignore;};
         foot.Controls.Add(place);
         Btn("选取已布置梯段",()=>DialogResult=DialogResult.Yes);
         Btn("识别侧面轮廓",()=>DialogResult=DialogResult.Retry);
         Btn("导出模板",()=>FileOp(false));Btn("导入模板",()=>FileOp(true));
-        Btn("恢复样图",()=>{Spec=StairSpec.Sample();Build();});
+        Btn("恢复样图",()=>{Spec=StairSpec.NewFlight();Build();});
         viewer=new StairViewer(tabs,preview,RefreshSheet);
         viewer.Toolbar.Controls.Add(review);
+        var scan=new Button{Text="空间校核",Tag="review",AutoSize=true,Height=28,FlatStyle=FlatStyle.Flat,ForeColor=Color.Teal,BackColor=Color.White};
+        viewer.Toolbar.Controls.Add(scan);
+        scan.Click+=(_,_)=>{
+            if(barGrid?.EndEdit()==false)return;
+            RefreshSheet();
+            if(error!=""){MessageBox.Show(this,error,"请先修正参数");return;}
+            try{
+                var scene=new StairScene(Spec);
+                var hits=StairClashes.Check(Spec,scene);
+                using var inspector=new StairInspection(scene,hits);
+                if(inspector.ShowDialog(this)==DialogResult.OK&&inspector.Selected!=null)viewer.Locate(inspector.Selected);
+            }catch(InvalidOperationException ex){MessageBox.Show(this,ex.Message,"空间校核");}
+        };
         review.Click+=(_,_)=>{
             MessageBox.Show(this,error!=""?error:reviewNotes.Length==0?"当前未发现已检查的排布和对照问题。仍需人工复核。":
                 string.Join("\n\n",reviewNotes),"配筋与对照复核",MessageBoxButtons.OK,MessageBoxIcon.Information);
@@ -296,6 +311,13 @@ internal sealed class StairForm:Form
         page.Controls.Add(example);
         page.Controls.Add(new Label{Left=182,Top=pos+5,Width=290,Text="含弯折、局部筋定位及原图单长对照"});
         pos+=35;
+        var batch=new Button{Left=6,Top=pos,Width=125,Height=29,Text="批量出图…"};
+        var link=new Button{Left=140,Top=pos,Width=150,Height=29,Text=linked?"解除详图关联":"关联详图…",Enabled=editing};
+        batch.Click+=(_,_)=>DialogResult=DialogResult.Abort;
+        link.Click+=(_,_)=>{if(linked||ValidateChildren()&&ok.Enabled)DialogResult=DialogResult.No;};
+        page.Controls.AddRange(new Control[]{batch,link,new Label{Left=298,Top=pos+5,Width=165,Text="两项均用 CAD 原生尺寸"}});
+        pos+=34;
+        Heading(linked?"  同步更新会重建关联详图块，请将人工补注放在块外。":"  先选取已布置梯段，再关联详图。批量出图读取已保存的梯段。");
         Heading("  01    梯段与踏步    /    下端 → 上端");Fields("编号 H/梯段高度H N/踏步个数N b/踏步宽b hs/首步高hs hw/尾步高hw B/梯段宽B t/斜板厚t b1/顶端宽b1 t1/顶端厚t1 b2/底端宽b2 t2/底端厚t2 挑出方向 tc/挑出宽tc 标高/底端标高");
         Heading("  02    销键孔    /    上口、下口、深度、端距、两侧边距");Fields("销键孔 D1/顶端上口D1 D2/顶端下口D2 S1/上口深S1 J1/端距J1 E1/左距E1 E2/右距E2 D3/底端上口D3 D4/底端下口D4 S2/上口深S2 J2/端距J2 E3/左距E3 E4/右距E4");
         Heading("  03    踏面与底面");Fields("防滑槽 槽数 槽宽 槽深 槽边距 槽距 滴水线 滴水边距 滴水宽 滴水深");
@@ -424,8 +446,32 @@ internal sealed class StairForm:Form
             viewer.ShowFlat();showTable.Checked=true;RefreshSheet();
         };
         page.Controls.Add(segments);
+        var recount=new Button{Text="按锚点更新根数",Left=460,Top=pos,Width=145,Height=29};
+        recount.Click+=(_,_)=>{
+            if(!bars.EndEdit())return;
+            var changes=Spec.Bars.Select(r=>(bar:r,n:Spec.AnchoredCount(r))).Where(p=>p.n>0&&p.n!=p.bar.根数).ToArray();
+            if(changes.Length==0){status.Text="没有可更新的根数。无对应锚点时请检查销键孔、吊钉和局部定位。";return;}
+            var summary=string.Join("\n",changes.Select(p=>$"{p.bar.编号} 号    {p.bar.根数} → {p.n} 根"));
+            if(MessageBox.Show(this,summary,"按现有锚点修改局部筋根数",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
+            foreach(var change in changes)change.bar.根数=change.n;
+            bars.Refresh();RefreshSheet();
+        };
+        page.Controls.Add(recount);
         Page("出图设置");dimensionHeading=Heading("");
-        Fields("图名 图号 对照砼重/对照砼重(t) 比例/详图比例1∶ 标注比例/标注比例1∶ 字高/纸面字高 行距/纸面行距 列距/纸面列距 图框 分图/模板配筋分图 钢筋表 附件表 信息表 显示编号 说明 优先天正/优先天正标注 加强筋详图 单长取整/计算单长取整");
+        Fields("图名 图号 对照砼重/对照砼重(t) 比例/详图比例1∶ 标注比例/标注比例1∶ 字高/纸面字高 行距/纸面行距 列距/纸面列距 图框 分图/模板配筋分图 钢筋表 附件表 信息表 显示编号 优先天正/优先天正标注 加强筋详图 单长取整/计算单长取整 逐级标注/逐级标注踏步");
+        var showNotes=new CheckBox{Text="布置说明",Left=12,Top=pos+4,AutoSize=true,Checked=Spec.布置说明};
+        var editNotes=new Button{Text="文本编辑…",Left=125,Top=pos,Width=105,Height=28};
+        page.Controls.Add(showNotes);page.Controls.Add(editNotes);
+        page.Controls.Add(new Label{Left=240,Top=pos+5,Width=218,Text="支持参数替换和 TXT 导入导出"});
+        pos+=35;
+        showNotes.CheckedChanged+=(_,_)=>{Spec.布置说明=showNotes.Checked;RefreshSheet();};
+        editNotes.Click+=(_,_)=>{
+            using var editor=new StairNoteEditor(Spec);
+            if(editor.ShowDialog(this)!=DialogResult.OK)return;
+            Spec.说明=editor.Template;Spec.说明钢筋简写=editor.Steel;
+            RefreshSheet();
+        };
+        Heading("  尺寸按整毫米显示，默认合并等间距踏步。");
         Heading("  独立标注比例填 1～200，使用 CAD 原生标注。取消勾选且填 0 跟随详图。");
         Heading("  默认优先天正逐点标注，标注比例填 0 使用天正当前比例。");
         Heading("  导出模板保存全部参数、钢筋和埋件，可用于下一梯段。");
@@ -458,7 +504,7 @@ internal sealed class StairForm:Form
         if(sheet==null)return;
         g.TranslateTransform(pan.X,pan.Y);g.ScaleTransform(zoom,zoom);
         var points=sheet.Marks.SelectMany(m=>m.Points).ToArray();
-        float minX=points.Min(p=>p.X),maxY=points.Max(p=>p.Y);
+        float minX=points.Min(p=>p.X)-2*(float)sheet.DimensionText*(float)sheet.DimensionScale,maxY=points.Max(p=>p.Y);
         float w=points.Max(p=>p.X)-minX+10*(float)(Spec.字高*Spec.比例),d=maxY-points.Min(p=>p.Y);
         float k=Math.Min((preview.Width-44)/w,(preview.Height-48)/d);
         if(k<=0)return;
@@ -468,24 +514,37 @@ internal sealed class StairForm:Form
         foreach(var m in sheet.Marks.OrderBy(m=>focus!=null&&m.Bar==focus)){
             var p=m.Points.Select(Map).ToArray();var a=p[0];
             bool selected=focus!=null&&m.Bar==focus;
-            using var pen=new Pen(selected?Color.FromArgb(255,192,62):focus!=null&&m.Bar!=null?Color.FromArgb(87,112,128):m.Color switch{1=>Color.Salmon,2=>Color.Gold,3=>Color.LightGreen,4=>Color.Cyan,6=>Color.Violet,8=>Color.SlateGray,_=>Color.WhiteSmoke},selected&&m.Text==""?1.8f:1f);
+            using var pen=new Pen(selected?Color.FromArgb(255,192,62):focus!=null&&m.Bar!=null?Color.FromArgb(87,112,128):m.Color switch{1=>Color.Salmon,2=>Color.Gold,3=>Color.LightGreen,4=>Color.Cyan,6=>Color.Violet,8=>Color.SlateGray,_=>Color.WhiteSmoke},(selected&&m.Text==""?1.8f:1f)/zoom);
             if(m.Text!=""){
                 using var font=new Font(Font.FontFamily,Math.Max(1,(float)m.Height*k*1.2f),GraphicsUnit.Pixel);
-                g.DrawString(m.Text,font,pen.Brush,a.X,a.Y-font.Height);
-            }else if(m.Radius>0){float r=Math.Max(1,(float)m.Radius*k);g.DrawEllipse(pen,a.X-r,a.Y-r,2*r,2*r);}
+                if(m.Centered){
+                    var saved=g.Save();
+                    var size=g.MeasureString(m.Text,font);
+                    g.TranslateTransform(a.X,a.Y);
+                    g.ScaleTransform(Math.Min(1,k*(float)m.MaxWidth/size.Width),1);
+                    g.DrawString(m.Text,font,pen.Brush,-size.Width/2,-size.Height/2);
+                    g.Restore(saved);
+                }else g.DrawString(m.Text,font,pen.Brush,a.X,a.Y-font.Height);
+            }else if(m.Radius>0){float r=Math.Max(1/zoom,(float)m.Radius*k);g.DrawEllipse(pen,a.X-r,a.Y-r,2*r,2*r);}
             else if(m.Layer=="PUB_DIM"){
                 bool v=a.X==p[1].X;var q=v?new PointF(p[2].X,a.Y):new PointF(a.X,p[2].Y);
-                g.DrawLines(pen,new[]{a,q,p[2],p[1]});
+                using var ext=new Pen(Color.FromArgb(125,pen.Color),1/zoom);
+                g.DrawLine(ext,a,q);g.DrawLine(ext,p[1],p[2]);g.DrawLine(pen,q,p[2]);
+                float tick=k*(float)Spec.DimensionScale*.8f;
+                if(tick*zoom>=1)foreach(var pt in new[]{q,p[2]})
+                    g.DrawLine(pen,pt.X-tick,pt.Y+tick,pt.X+tick,pt.Y-tick);
 
                 float span=Math.Abs(p[2].X-q.X+p[2].Y-q.Y);
-                string value=(span/k).ToString("0.##");
+                string value=StairSheet.Millimetres(Math.Abs(v?m.Points[1].Y-m.Points[0].Y:m.Points[1].X-m.Points[0].X));
                 using var dimFont=new Font(Font.FontFamily,Math.Max(1,k*(float)m.Height),GraphicsUnit.Pixel);
                 var sz=g.MeasureString(value,dimFont);
-                if(sz.Width>span-1)continue;
+                float fit=Math.Min(1,(span-1/zoom)/sz.Width);
+                if(fit<.48f)continue;
                 var saved=g.Save();
                 g.TranslateTransform((q.X+p[2].X)/2,(q.Y+p[2].Y)/2);
                 if(v)g.RotateTransform(-90);
-                g.DrawString(value,dimFont,pen.Brush,-sz.Width/2,-sz.Height);
+                g.ScaleTransform(fit,1);
+                g.DrawString(value,dimFont,Brushes.WhiteSmoke,-sz.Width/2,-sz.Height-tick*.35f);
                 g.Restore(saved);
             }else if(m.Closed)g.DrawPolygon(pen,p);else g.DrawLines(pen,p);
         }

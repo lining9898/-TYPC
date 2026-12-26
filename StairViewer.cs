@@ -17,6 +17,13 @@ internal sealed class StairViewer:Control
     internal readonly FlowLayoutPanel Layers=new(){Dock=DockStyle.Bottom,AutoSize=true,BackColor=Color.FromArgb(20,39,56),Padding=new Padding(7,5,5,5),Visible=false};
     internal bool Enabled3D {get;private set;}
     readonly Button mode;
+    StairClashes.Hit? hit;
+    internal void Locate(StairClashes.Hit issue){
+        if(!Enabled3D)mode.PerformClick();
+        hit=issue;camera.Issue=issue;
+        camera.Zoom=4;camera.PanX=camera.PanY=0;
+        Highlight(issue.Bar);
+    }
     internal void ShowFlat(){if(Enabled3D)mode.PerformClick();}
     internal StairViewer(TabControl tabs,Control flat,Action refresh){
         Dock=DockStyle.Fill;Visible=false;BackColor=Layers.BackColor;
@@ -78,9 +85,11 @@ internal sealed class StairViewer:Control
     }
     void Moving(){settle.Stop();settle.Start();Invalidate();}
     void View(double yaw,double pitch){
+        hit=null;camera.Issue=null;
         camera.Yaw=yaw;camera.Pitch=pitch;camera.Zoom=1;camera.PanX=camera.PanY=0;Invalidate();
     }
     internal void SetModel(StairSpec? s,StairBar? bar){
+        if(hit!=null)View(.55,.47);
         scene=s==null?null:new StairScene(s);Highlight(bar);
     }
     internal void Highlight(StairBar? bar){focus=bar!=null&&scene?.Unplaced.Contains(bar.编号)!=true?bar:null;unplaced=bar!=null&&focus==null?bar.编号:null;Invalidate();}
@@ -104,13 +113,19 @@ internal sealed class StairViewer:Control
         using(var top=new SolidBrush(Color.FromArgb(20,39,56)))g.FillRectangle(top,0,0,Width,margin);
         g.InterpolationMode=InterpolationMode.Bilinear;g.PixelOffsetMode=PixelOffsetMode.Half;
         g.DrawImage(bmp,new Rectangle(0,margin,Width,height),0,0,bmp.Width,bmp.Height,GraphicsUnit.Pixel);
+        if(hit!=null){
+            float x=(float)(Width*.5+camera.PanX),y=(float)(Height*.5+camera.PanY);
+            using var pen=new Pen(Color.FromArgb(255,88,65),2);
+            g.DrawEllipse(pen,x-15,y-15,30,30);
+            g.DrawLine(pen,x-22,y,x+22,y);g.DrawLine(pen,x,y-22,x,y+22);
+        }
         if(margin==0)return;
         Note(scene.Title,4,Color.WhiteSmoke);
-        string selected=unplaced!=null?$"    {unplaced} 号未定位":focus==null?"":$"    选中 {focus.编号} 号 · {focus.部位}";
+        string selected=hit!=null?"    空间校核 · 黄色高亮相交位置的构件":unplaced!=null?$"    {unplaced} 号未定位":focus==null?"":$"    选中 {focus.编号} 号 · {focus.部位}";
         Note($"三维已建模    钢筋 {scene.BarCount} 根    埋件 {scene.PartCount} 处"+selected,26,Color.FromArgb(114,221,217));
         string missing=scene.Unplaced.Count==0?"":"    未定位钢筋 "+string.Join("、",scene.Unplaced)+" 号";
         if(scene.External>0)missing+="    外部埋件仅标中心";
-        Note("孔槽及埋件示意"+missing,Height-47,Color.FromArgb(243,198,123));
+        Note(hit==null?"孔槽及埋件示意"+missing:hit.ToString(),Height-47,Color.FromArgb(243,198,123));
         Note("左键旋转    右键平移    滚轮缩放    双击复位",Height-24,Color.LightSteelBlue);
         if(Width<390)return;
         g.SmoothingMode=SmoothingMode.AntiAlias;

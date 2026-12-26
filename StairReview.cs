@@ -20,7 +20,7 @@ public partial class StairSpec
         s.编号="TB-1";s.图号="SPC3-PLAN 03";s.H=1475.1;s.hs=s.hw=163.9;s.B=1170;
         s.挑出方向="左侧";s.E1=360;s.E2=s.E3=s.E4=280;s.D3=50;s.S2=0;
         s.对照砼重=1.948;s.单长取整=true;
-        s.说明="TB-1 对照样例，吊装件为示意。钢筋等级、局部定位、理论单长及砼重请按项目复核。";
+        s.说明+="\r\n5、TB-1 对照样例，吊装件为示意。钢筋等级、局部定位、理论单长及砼重请按项目复核。";
         s.Bars.RemoveAt(8); // This drawing has a single pin-bar mark, with two bars per hole.
         int[] counts={12,7,28,8,9,6,9,8,8,2,2,2};
         int[] lengths={3297,3029,1251,1210,1156,1130,1072,713,783,1130,3268,3254};

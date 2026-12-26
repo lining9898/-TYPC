@@ -18,7 +18,7 @@ internal sealed partial class StairSheet
     void Bubble(double a,double b,string number){
         double size=Math.Min(.89,1.65/number.Length);
         Circle(a,b,.88*h,Leader,2);
-        Label(a-.29*number.Length*size*h,b-.36*size*h,number,2,size);
+        Center(a,b,number,1.38*h,2,size);
     }
     void LeaderTarget(List<(StairBar bar,double px,double py,bool above)> targets,StairBar r,int first){
         bool above=StairSpec.IsUpper(r);
@@ -30,40 +30,84 @@ internal sealed partial class StairSheet
             b=axis[0].y*(1-f)+axis[1].y*f;
         }else{
             int count=Marks.Count-first;
-            int pick=r.部位.Contains("分布")?count/5:(r.部位.Contains("吊点")&&r.Shape=="直筋"||r.编号=="8a")?count-1:0;
+            int pick=r.部位.Contains("分布")?count/5:(r.部位.Contains("吊点")&&r.Shape=="直筋"||r.销键端=="底端")?count-1:0;
+            if(r.部位=="底部纵筋"&&count>=3)pick=2*(count/4);
             var mark=Marks[first+pick];
             var p=mark.Points[0];
+            if(r.部位.Contains("销键")){
+                bool top=p.X-x<s.b1;
+                p=mark.Points.OrderByDescending(pt=>pt.Y).ThenBy(pt=>top?-pt.X:pt.X).First();
+            }else if(r.局部定位=="吊点弯筋"){
+                double right=mark.Points.Max(pt=>pt.X);
+                p=mark.Points.OrderBy(pt=>Math.Abs(pt.X-right+r.局部半径)).ThenByDescending(pt=>pt.Y).First();
+            }
             a=p.X-x;b=p.Y-y;
             above=r.部位.Contains("吊点")||r.部位.Contains("销键")||r.部位.Contains("纵筋");
             if(r.部位.Contains("箍"))a+=.65*(mark.Points[1].X-p.X);
         }
         targets.Add((r,a,b,above));
     }
+    // Score both the leader route and its bubble. Work in model units so the
+    // clearance follows the paper text height when the scale changes.
     void Leaders(List<(StairBar bar,double px,double py,bool above)> targets){
-        foreach(var group in targets.GroupBy(t=>t.above)){
-            var list=group.OrderBy(t=>t.px).ToArray();
-            double last=double.NegativeInfinity;
-            for(int i=0;i<list.Length;i++){
-                var item=list[i];
-                double a=Math.Max(last+2.45*h,Math.Min(item.px,s.L-(list.Length-i-1)*2.45*h));
-                last=a;
-                double b=item.above?Math.Min(s.H+4*h+2*dh,item.py+9*h):Math.Max(-s.t2-5*h,item.py-6*h);
-                if(item.above&&item.px<s.b1)b=s.H+4*h+2*dh;
-                if(!item.above&&item.px>s.L-s.b2)b=-s.t2-5*h;
-                double dir=item.above?1:-1;
-                int first=Marks.Count;
-                Path(Leader,2,false,(item.px,item.py),(a,b-dir*1.7*h),(a,b-dir*.88*h));
-                Circle(item.px,item.py,.075*h,Leader,2);
-                Bubble(a,b,item.bar.编号);
-                Tag(first,item.bar);
+        var obstacles=new List<(StairPoint point,double radius)>();
+        var runs=new List<(StairPoint start,StairPoint end)>();
+        for(int i=1;i<=3;i++){
+            var (cx,bottom,top)=CutLevels(i);
+            foreach(int sign in new[]{1,-1}){
+                double cy=(sign>0?top:bottom)+sign*1.6*h;
+                obstacles.Add((new StairPoint(cx+.95*h,cy,0),.83*h));
+                obstacles.Add((new StairPoint(cx,cy-sign*.5*h,0),.55*h));
             }
         }
+        foreach(var item in targets.OrderBy(t=>t.px)){
+            int dir=item.above?1:-1;
+            var anchor=new StairPoint(item.px,item.py,0);
+            double best=double.MaxValue,a=item.px,b=item.py;
+            for(int k=0;k<=16;k++){
+                double shift=(k%2==0?1:-1)*((k+1)/2)*.83*h,tx=item.px+shift;
+                if(tx<-.8*h||tx>s.L+.8*h)continue;
+                double xEdge=tx-dir*h;
+                double upper=xEdge<s.b1?s.H:xEdge>=s.L-s.b2?0:s.Level(1+(int)((xEdge-s.b1)/s.b));
+                double lower=s.H-s.t1-(Math.Max(s.X0,Math.Min(s.X1,xEdge))-s.X0)*s.Slope;
+                double baseY=dir>0?Math.Max(item.py+5*h,upper+3.6*h):Math.Min(item.py-5*h,lower-3.6*h);
+                for(int row=0;row<4;row++){
+                    double ty=baseY+dir*row*2.3*h;
+                    double score=Math.Abs(shift)/h+.4*Math.Abs(ty-item.py)/h;
+                    if(ty>s.H+5.5*h||ty< -s.t2-5.5*h)score+=20;
+                    if(score>=best)continue;
+                    var bubble=new StairPoint(tx,ty,0);
+                    var elbow=new StairPoint(tx,ty-dir*1.7*h,0);
+                    foreach(var obstacle in obstacles){
+                        double dx=tx-obstacle.point.X,dy=ty-obstacle.point.Y,reach=obstacle.radius+1.25*h;
+                        if(dx*dx+dy*dy<reach*reach)score+=10000;
+                        if(StairClashes.Closest(anchor,elbow,obstacle.point,obstacle.point,out _)<obstacle.radius+.18*h||
+                            StairClashes.Closest(elbow,bubble,obstacle.point,obstacle.point,out _)<obstacle.radius+.18*h)score+=1000;
+                    }
+                    foreach(var run in runs){
+                        if(StairClashes.Closest(bubble,bubble,run.start,run.end,out _)<1.15*h)score+=1000;
+                        if(StairClashes.Closest(anchor,elbow,run.start,run.end,out _)<.15*h)score+=50;
+                    }
+                    if(score<best){a=tx;b=ty;best=score;}
+                }
+            }
+            obstacles.Add((new StairPoint(a,b,0),.88*h));
+            var bend=new StairPoint(a,b-dir*1.7*h,0);
+            runs.Add((anchor,bend));runs.Add((bend,new StairPoint(a,b,0)));
+            int first=Marks.Count;
+            Path(Leader,2,false,(item.px,item.py),(a,bend.Y),(a,b-dir*.88*h));
+            Circle(item.px,item.py,.075*h,Leader,2);
+            Bubble(a,b,item.bar.编号);
+            Tag(first,item.bar);
+        }
+    }
+    (double x,double bottom,double top) CutLevels(int i){
+        double a=Cut(i),b=i==1?s.H-s.t1:i==3?-s.t2:s.H-s.t1-(a-s.X0)*s.Slope;
+        return (a,b,i==1?s.H:i==3?0:b+s.V+s.Rise);
     }
     void CutMarks(){
         for(int i=1;i<=3;i++){
-            double a=Cut(i);
-            double b=i==1?s.H-s.t1:i==3?-s.t2:s.H-s.t1-(a-s.X0)*s.Slope;
-            double top=i==1?s.H:i==3?0:b+s.V+s.Rise;
+            var (a,b,top)=CutLevels(i);
             foreach(int sign in new[]{-1,1}){
                 double v=(sign<0?b:top)+sign*1.6*h;
                 Path(Index,4,false,(a,v-sign*h),(a,v),(a+.65*h,v));
@@ -81,13 +125,14 @@ internal sealed partial class StairSheet
         if(bars.Length==0)return start;
         var saved=(x,y);
         double gap=Math.Max(h,dh),width=Math.Max(s.L+10*gap,55*h);
+        int cols=Math.Max(1,Math.Min(4,(int)((SheetWidth-8*h)/width)));
         double height=s.B+s.Left+s.Right+12*gap;
         var pins=s.Locations().Where(p=>p.part.位置=="踏面"&&p.part.Model?.Kind is "DJ" or "DD" or "M1")
             .Select(p=>(p.x,p.y)).Distinct().ToArray();
         for(int i=0;i<bars.Length;i++){
             var r=bars[i];var paths=s.LocalAxes(r);
             if(paths.Length==0)continue;
-            view++;x=i%3*width+4*gap;y=start-(1+i/3)*height+6*gap+s.Left;
+            view++;x=i%cols*width+4*gap;y=start-(1+i/cols)*height+6*gap+s.Left;
             Path(Body,8,true,(0,-s.Left),(s.b1,-s.Left),(s.b1,0),(s.L,0),(s.L,s.B),
                 (s.b1,s.B),(s.b1,s.B+s.Right),(0,s.B+s.Right));
             for(int j=0;j<s.N;j++)Line(s.b1+j*s.b,0,s.b1+j*s.b,s.B,8);
@@ -122,12 +167,12 @@ internal sealed partial class StairSheet
                 for(int j=1;j<pts.Length;j++)Dim(a,pts[j-1],a,pts[j],(left?-2:2)*gap);
             }
             Label(0,s.B+s.Right+2*h,$"{r.编号} 号  {r.局部定位}定位图    {r.Grade} Φ{r.直径}   共 {r.根数} 根",2);
-            string info=hole?$"销键孔中心定位   {r.销键端}   {(r.层位=="自动"?"上下层投影重合":r.层位)}   边距 {(r.局部边距>0?r.局部边距:45):0.##}":
-                $"吊点中心定位   纵偏 {r.局部纵偏:0.##}    "+(r.局部定位=="吊点弯筋"?$"两侧各 {(r.局部边距>0?r.局部边距:50):0.##}":$"踏面下距 {r.局部边距:0.##}");
+            string info=hole?$"销键孔中心定位   {r.销键端}   {(r.层位=="自动"?"上下层投影重合":r.层位)}   边距 {Millimetres(r.局部边距>0?r.局部边距:45)}":
+                $"吊点中心定位   纵偏 {Millimetres(r.局部纵偏)}    "+(r.局部定位=="吊点弯筋"?$"两侧各 {Millimetres(r.局部边距>0?r.局部边距:50)}":$"踏面下距 {Millimetres(r.局部边距)}");
             Label(0,-s.Left-4*gap,info+" mm    待复核",4,.83);
         }
         (x,y)=saved;
-        return start-height*((bars.Length+2)/3)-2*h;
+        return start-height*((bars.Length+cols-1)/cols)-2*h;
     }
     double ReinforcementDetails(double start){
         var saved=(x,y);
@@ -146,7 +191,7 @@ internal sealed partial class StairSheet
             BarOutline("楼梯_加强筋详图",3,r.直径,axis.Select(p=>(p.x+dx,p.y+dy)).ToArray());
             string dims=string.Join(" + ",s.NominalSegments(r).Select(Millimetres));
             if(r.Shape=="回弯筋")dims+="  （中段为弧长）";
-            if(r.局部定位=="吊点弯筋")dims+="  外包 · R"+r.局部半径+"  端扣 "+r.局部端扣;
+            if(r.局部定位=="吊点弯筋")dims+="  外包 · R"+Millimetres(r.局部半径)+"  端扣 "+Millimetres(r.局部端扣);
             else if(r.Shape=="双端斜钩")dims+="  钩角 "+r.钩角+"°";
             Label(h,h,dims+"    mm",4,.8);Tag(first,r);
         }
@@ -159,7 +204,7 @@ internal sealed partial class StairSheet
             bool mid=i==2;
             double w=s.B+(i==1?s.Left+s.Right:0),t=i==1?s.t1:i==2?s.t:s.t2;
             Box(0,0,w,t);
-            Dim(0,t,w,t,3*dh);Dim(w,0,w,t,2*dh);
+            Dim(0,t,w,t,Math.Max(Near,3.8*h));Dim(w,0,w,t,Near);
             string end=i==1?"顶部":"底部";
 
             foreach(var r in s.Bars){
@@ -201,9 +246,9 @@ internal sealed partial class StairSheet
                 q.部位.Contains(end)&&q.部位.Contains("箍")).Where(q=>q.根数>1).ToArray();
             for(int j=0;j<Math.Min(rows.Length,2);j++){
                 var row=rows[j];
-                Label(0,j==0?-1.55*h:t+1.1*h,row.编号+" 号  "+row.Layout.Chain,4,Math.Min(.78,w/h/(row.Layout.Chain.Length+5)*1.4));
+                Center(w/2,j==0?-1.65*h:t+1.5*h,row.编号+" 号  "+row.Layout.DrawingChain,w,4,.8);
             }
-            Title(i+"-"+i+(i==1?" 顶端剖面":i==2?" 梯板中部剖面":" 底端剖面"));
+            Caption(w,-4.2*h,i+"-"+i+(i==1?" 顶端剖面":i==2?" 梯板中部剖面":" 底端剖面"));
             ox+=w+SectionGap;
         }
     }

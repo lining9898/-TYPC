@@ -16,6 +16,9 @@ internal sealed partial class StairScene
     internal readonly List<(StairPoint a,StairPoint b,StairPoint c,int rgb)> Faces=new();
     internal readonly List<(StairPoint a,StairPoint b,double diameter,StairLayer layer,StairBar? bar,int rgb)> Lines=new();
     internal readonly List<string> Unplaced=new();
+    // Each range belongs to one physical bar or fitting. Adjacent segments
+    // of a bend must never be reported as clashing with one another.
+    internal readonly List<(int start,int end,string name,StairBar? bar)> Members=new();
     internal readonly string Title;
     internal readonly StairPoint Centre;
     internal readonly double Length,Width,Height;
@@ -24,13 +27,15 @@ internal sealed partial class StairScene
     internal StairScene(StairSpec s){
         Length=s.L;Width=s.B+s.Left+s.Right;Height=s.H+s.t2;
         Centre=new(s.L/2,(s.B-s.Left+s.Right)/2,(s.H-s.t2)/2);
-        Title=$"{s.编号}    {s.N} 级    梯长 {s.L:0.##}    梯宽 {s.B:0.##}    高差 {s.H:0.##} mm";
+        Title=$"{s.编号}    {s.N} 级    梯长 {s.L:0.##}    梯宽 {s.B:0.##}    高差 {StairSheet.Millimetres(s.H)} mm";
         Body(s);
         foreach(var r in s.Bars)Reinforcement(s,r);
         foreach(var item in s.Locations()){
             var p=item.part;
             double z=s.Level(s.N-p.踏步)+p.立面偏移-(p.位置=="踏面"?0:p.H1);
+            int first=Lines.Count;
             Fitting(p.Model,new(item.x,item.y,z),p.位置=="踏面"?0:item.y==0?-1:1);
+            if(p.Model!=null)Members.Add((first,Lines.Count,"埋件 "+p.代号+" #"+(PartCount+1),null));
             PartCount++;
         }
     }
@@ -44,6 +49,7 @@ internal sealed partial class StairScene
         foreach(var axis in s.BarAxes(r)){
             if(axis.Length<2)continue;
             count++;
+            Members.Add((Lines.Count,Lines.Count+axis.Length-1,r.编号+" 号筋",r));
             for(int i=1;i<axis.Length;i++)
                 Lines.Add((axis[i-1],axis[i],r.直径,group,r,0));
         }

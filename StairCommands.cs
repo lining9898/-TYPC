@@ -12,15 +12,23 @@ using System.IO;
 namespace CadDrawingNumber;
 public sealed class StairCommands
 {
+    [CommandMethod("YZLTPL",CommandFlags.Modal)]
+    public void Batch(){
+        try{StairBatch.Run();}
+        catch(System.Exception ex){App.DocumentManager.MdiActiveDocument.Editor.WriteMessage("\n批量出图未完成："+ex.Message);}
+    }
     [CommandMethod("YZLT",CommandFlags.Modal)]
     public void Run(){
         var doc=App.DocumentManager.MdiActiveDocument;
         var ed=doc.Editor;
-        var s=StairSpec.ForSchedule();
+        var s=StairSpec.NewFlight();
         var selected=ObjectId.Null;
         try{
             while(true){
-                using var f=new StairForm(s,!selected.IsNull);
+                bool linked;
+                using(var read=doc.Database.TransactionManager.StartOpenCloseTransaction())
+                    linked=!StairDetails.Linked(read,selected).IsNull;
+                using var f=new StairForm(s,!selected.IsNull,linked);
                 var result=Autodesk.AutoCAD.ApplicationServices.Application.ShowModalDialog(f);
                 s=f.Spec;
                 if(result==DialogResult.Yes){
@@ -33,6 +41,21 @@ public sealed class StairCommands
                         }catch(System.Exception e){App.ShowAlertDialog(e.Message);}
                     }
                     continue;
+                }
+                if(result==DialogResult.Abort){
+                    Batch();
+                    continue;
+                }
+                if(result==DialogResult.No&&!selected.IsNull){
+                    if(linked){
+                        StairDetails.Detach(doc.Database,selected);
+                        ed.WriteMessage("\n已解除关联，梯段和原详图均已保留。");continue;
+                    }
+                    var at=ed.GetPoint("\n指定关联图框左下角，将保存当前梯段参数，后续同步更新重建详图块：");
+                    if(at.Status!=PromptStatus.OK)continue;
+                    StairDetails.Create(doc.Database,selected,s,at.Value.TransformBy(ed.CurrentUserCoordinateSystem));
+                    ed.WriteMessage("\n已保存梯段并关联 CAD 原生详图。通过 YZLT 选取该梯段并同步更新。");
+                    return;
                 }
                 if(result==DialogResult.Ignore){
                     StairPlacement.Place(s,selected);
@@ -97,6 +120,10 @@ public sealed class StairCommands
                 }
                 var live=created.Skip(start).Where(id=>id.IsValid&&!id.IsErased).Distinct().ToArray();
                 if(live.Length!=1){fallback="天正尺寸返回数量异常";break;}
+                // Inspect a transient copy only. Never change the user's dimension style.
+                if(!IntegerLabels((Entity)tr.GetObject(live[0],OpenMode.ForRead),chain.Length-2)){
+                    fallback="天正尺寸未能确认按整毫米显示";break;
+                }
                 count++;
             }
             if(fallback!="")tr.Abort();else{Draw(db,tr,sheet,origin);tr.Commit();}
@@ -110,10 +137,32 @@ public sealed class StairCommands
         }
         ed.WriteMessage("\n"+s.编号+" 已绘制，天正尺寸链 "+count+" 排。钢筋与埋件为待复核示意。");
     }
+    static bool IntegerLabels(Entity dimension,int segments){
+        using var pieces=new DBObjectCollection();
+        try{
+            dimension.Explode(pieces);
+            int count=0;
+            foreach(DBObject item in pieces){
+                string value=item is DBText text?text.TextString:item is MText mt?mt.Text:"";
+                if(string.IsNullOrWhiteSpace(value))continue;
+                if(!value.Trim().All(char.IsDigit))return false;
+                count++;
+            }
+            return count==segments;
+        }catch(Autodesk.AutoCAD.Runtime.Exception ex) when(ex.ErrorStatus!=ErrorStatus.UserBreak){
+            return false;
+        }finally{
+            foreach(DBObject item in pieces)item.Dispose();
+        }
+    }
     static void NativeDimensions(Database db,StairSheet sheet,Point3d origin){
         using var tr=db.TransactionManager.StartTransaction();
-        Draw(db,tr,sheet,origin);
         var space=(BlockTableRecord)tr.GetObject(db.CurrentSpaceId,OpenMode.ForWrite);
+        DrawNative(db,tr,sheet,origin,space);
+        tr.Commit();
+    }
+    internal static void DrawNative(Database db,Transaction tr,StairSheet sheet,Point3d origin,BlockTableRecord space){
+        Draw(db,tr,sheet,origin,space);
         var layers=(LayerTable)tr.GetObject(db.LayerTableId,OpenMode.ForRead);
         const string name="PUB_DIM";
         if(!layers.Has(name)){
@@ -129,9 +178,13 @@ public sealed class StairCommands
             dim.LayerId=layers[name];
             dim.Dimscale=sheet.DimensionScale;
             dim.Dimtxt=sheet.DimensionText;
+            dim.Dimlunit=2; // decimal millimetres, with no style-specific rounding increment
+            dim.Dimlfac=1;
+            dim.Dimalt=false;
+            dim.Dimrnd=0;
+            dim.Dimdec=0;
             space.AppendEntity(dim);tr.AddNewlyCreatedDBObject(dim,true);
         }
-        tr.Commit();
     }
     internal static void Draw(Database db,Transaction tr,StairSheet sheet,Point3d origin,BlockTableRecord? target=null){
         var space=target??(BlockTableRecord)tr.GetObject(db.CurrentSpaceId,OpenMode.ForWrite);
@@ -162,6 +215,19 @@ public sealed class StairCommands
             }
             ent.LayerId=lt[m.Layer];ent.ColorIndex=m.Color;
             space.AppendEntity(ent);tr.AddNewlyCreatedDBObject(ent,true);
+            if(m.MaxWidth>0&&ent is DBText text){
+                if(m.Centered){
+                    text.Justify=AttachmentPoint.MiddleCenter;
+                    text.AlignmentPoint=a;
+                    text.AdjustAlignment(db);
+                }
+                var ext=text.GeometricExtents;
+                double width=ext.MaxPoint.X-ext.MinPoint.X;
+                if(width>m.MaxWidth){
+                    text.WidthFactor=Math.Max(.01,text.WidthFactor*m.MaxWidth/width);
+                    text.AdjustAlignment(db);
+                }
+            }
         }
         if(sheet.Inserts.Count==0)return;
         const string layer="构件_预埋件";

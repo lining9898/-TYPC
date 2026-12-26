@@ -19,6 +19,7 @@ internal sealed class StairRaster : IDisposable
     Bitmap? frame;
     double ca,sa,cp,sp,k,x0,y0,aa;
     StairPoint centre;
+    internal StairClashes.Hit? Issue;
     internal StairPoint Direction(double x,double y,double z){
         double v=sa*x-ca*y;
         return new(ca*x+sa*y,v*sp-z*cp,v*cp+z*sp);
@@ -40,7 +41,7 @@ internal sealed class StairRaster : IDisposable
             pixels=new int[size];body=new int[size];depth=new float[size];shell=new float[size];
         }
         ca=Math.Cos(Yaw);sa=Math.Sin(Yaw);cp=Math.Cos(Pitch);sp=Math.Sin(Pitch);
-        centre=model.Centre;
+        centre=Issue?.At??model.Centre;
         double span=Math.Abs(ca)*model.Length+Math.Abs(sa)*model.Width;
         double rise=(Math.Abs(sa)*model.Length+Math.Abs(ca)*model.Width)*Math.Abs(sp)+Math.Abs(cp)*model.Height;
         k=.90*Zoom*Math.Min(w/Math.Max(1,span),h/Math.Max(1,rise));
@@ -51,12 +52,13 @@ internal sealed class StairRaster : IDisposable
         }
         if(Visible[0]&&Opacity!=0)
             foreach(var f in model.Faces)Triangle(Project(f.a),Project(f.b),Project(f.c),f.rgb);
-        foreach(var rod in model.Lines){
+        for(int i=0;i<model.Lines.Count;i++){
+            var rod=model.Lines[i];
             int group=(int)rod.layer;
             if(!Visible[group]||group==0&&Opacity==0)continue;
-            bool focus=selected!=null&&rod.bar==selected;
+            bool focus=Issue?.Contains(i)??(selected!=null&&rod.bar==selected);
             int rgb=group==0?rod.rgb:focus?0xFFF587:Colors[group];
-            if(selected!=null&&!focus&&rod.bar!=null)rgb=Mix(rgb,0x345268,175);
+            if((selected!=null||Issue!=null)&&!focus&&rod.bar!=null)rgb=Mix(rgb,0x345268,175);
             Line(Project(rod.a),Project(rod.b),Math.Max(rod.diameter*k*.5,aa*(focus?1.65:group==0?.58:.96)),rgb,group==0);
         }
         int opacity=Opacity*256/100;

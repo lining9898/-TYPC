@@ -77,6 +77,7 @@ internal static class StairPlacement
         }
         record.Data=data;
         var id=block.ObjectId;
+        if(!selected.IsNull)StairDetails.Sync(db,tr,id,spec);
         tr.Commit();
         return id;
     }
@@ -95,7 +96,9 @@ internal static class StairPlacement
             angle=Math.Atan2(dir.Y,dir.X);
             origin=start.Value.TransformBy(ed.CurrentUserCoordinateSystem);
         }
-        Save(doc.Database,spec,origin,angle,selected);
+        var id=Save(doc.Database,spec,origin,angle,selected);
+        using var read=doc.Database.TransactionManager.StartOpenCloseTransaction();
+        if(!StairDetails.Linked(read,id).IsNull)ed.WriteMessage("\n关联详图已在原位更新。");
         ed.WriteMessage("\n梯段 "+spec.编号+" 已保存。YZLT → 选取已布置梯段可修改或生成详图。");
     }
 }

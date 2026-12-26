@@ -59,7 +59,7 @@ public partial class StairBar
     public double 总长米=>单长*根数/1000;
     internal static readonly string[] Models={"待核","HPB300","HRB335","HRB400","HRB400E","HRB500","HRB500E","HRB600","HRBF400","HRBF400E","HRBF500","HRBF500E","CRB550","CRB600H"};
     internal string Grade=>string.IsNullOrWhiteSpace(等级)?"待核":等级.Trim();
-    internal string Callout=>Grade+"  "+根数+"Φ"+直径+(Layout.PerLayer>1?"@"+实际间距:"");
+    internal string Callout=>Grade+"  "+根数+"Φ"+直径+(Layout.PerLayer>1?"@"+Layout.DrawingPitch:"");
     internal double Kg(double density)=> Math.PI*直径*直径/4*单长*根数*density/1e9;
 }
 public class StairPart
@@ -79,7 +79,8 @@ public class StairPart
 }
 public partial class StairSpec
 {
-    public string 编号="ST-31-25", 图号="SPC5-01", 混凝土="C30", 图名="预制楼梯构件详图", 说明="节点及加工尺寸按设计复核";
+    public string 编号="ST-31-25", 图号="SPC5-01", 混凝土="C30", 图名="预制楼梯构件详图", 说明=StairNotes.Default;
+    public bool 布置说明=true,说明钢筋简写;
     public double H=1549.8,B=1205,b=260,t=130,b1=400,b2=400,t1=180,t2=180,hs=172.2,hw=172.2,标高=0;
     public int N=9;
     public string 挑出方向="右侧";
@@ -90,6 +91,7 @@ public partial class StairSpec
     public bool 埋件详图=true,优先天正=true,单长取整;
     internal bool UseTianzheng=>优先天正&&标注比例==0;
     public double 标注比例=0;
+    public bool 逐级标注;
     internal double DimensionScale=>标注比例==0?比例:标注比例;
     public int 槽数=2;
     public BindingList<StairBar> Bars=new();
@@ -226,6 +228,24 @@ public partial class StairSpec
             yield return (p,x,y);
             if(p.镜像 && y!=B/2)yield return (p,x,B-y);
         }
+    }
+    // Explicit example geometry only. Never infer a fabrication shape from a total
+    // length when opening an existing XML file or a placed block.
+    internal static StairSpec NewFlight(){
+        var s=ForSchedule();
+        var top=s.Bars.Single(r=>r.编号=="8");
+        var bottom=s.Bars.Single(r=>r.编号=="8a");
+        top.销键端="顶端";bottom.销键端="底端";
+        top.局部定位=bottom.局部定位="销键回弯";
+        top.局部边距=bottom.局部边距=45;
+        top.分段="284+126+284";bottom.分段="284+142+284";
+        var hook=s.Bars.Single(r=>r.编号=="9");
+        hook.局部定位="吊点弯筋";hook.局部边距=50;
+        hook.分段="120+370+264.1681+120";
+        var cross=s.Bars.Single(r=>r.编号=="10");
+        cross.局部定位="吊点横筋";cross.局部纵偏=80;cross.局部边距=40;
+        s.说明+="\r\n5、销键及吊点加强筋按示例定位，分段与偏距须按项目节点复核。";
+        return s;
     }
     internal static StairSpec ForSchedule(){
         var s=Sample();
