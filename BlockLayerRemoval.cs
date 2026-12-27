@@ -145,6 +145,36 @@ public sealed partial class BlockLayerRemoval
         protected override bool WorldDraw(Autodesk.AutoCAD.GraphicsInterface.WorldDraw draw) => true;
     }
 
+    // Only direct references in the current space can be added to the selection.
+    // For dynamic blocks look up all representations of the same authoring definition.
+    internal static HashSet<ObjectId> SameNameParents(Transaction tr,Database db,HashSet<ObjectId> selected)
+    {
+        var result=new HashSet<ObjectId>();
+        var seen=new HashSet<ObjectId>();
+        foreach(var id in selected)
+        {
+            var block=(BlockReference)tr.GetObject(id,OpenMode.ForRead);
+            var key=IsDynamic(tr,block)?block.DynamicBlockTableRecord:block.BlockTableRecord;
+            if(key.IsNull||!seen.Add(key))continue;
+            var source=(BlockTableRecord)tr.GetObject(key,OpenMode.ForRead);
+            var defs=new List<ObjectId>{key};
+            if(source.IsDynamicBlock)defs.AddRange(source.GetAnonymousBlockIds().Cast<ObjectId>());
+            foreach(var defId in defs)
+            {
+                var def=(BlockTableRecord)tr.GetObject(defId,OpenMode.ForRead);
+                foreach(ObjectId candidate in def.GetBlockReferenceIds(true,true))
+                {
+                    if(candidate.IsErased||tr.GetObject(candidate,OpenMode.ForRead) is not BlockReference br||
+                       br.OwnerId!=db.CurrentSpaceId||br.GetType()!=typeof(BlockReference)||!Editable(tr,br))continue;
+                    if((IsDynamic(tr,br)?br.DynamicBlockTableRecord:br.BlockTableRecord)!=key)continue;
+                    result.Add(candidate);
+                }
+            }
+        }
+        result.UnionWith(selected);
+        return result;
+    }
+
     static void SelectInside(bool extract,bool blocks=false)
     {
         var doc = App.DocumentManager.MdiActiveDocument;
@@ -166,20 +196,68 @@ public sealed partial class BlockLayerRemoval
             }
             finally { if(adjust)App.SetSystemVariable("PICKADD",pickAdd); }
             if (selection.Status != PromptStatus.OK) return;
-            var targets = new HashSet<ObjectId>(selection.Value.GetObjectIds());
-            if (targets.Count == 0) return;
+            var manual=new HashSet<ObjectId>(selection.Value.GetObjectIds());
+            var expanded=manual;
+            bool allParents=false;
+            if(!extract)
+            {
+                using(var tr=db.TransactionManager.StartOpenCloseTransaction())
+                {
+                    foreach(var id in manual.ToArray())
+                    {
+                        try{
+                            Definition(tr,id,allowDynamic:true);
+                            var block=(BlockReference)tr.GetObject(id,OpenMode.ForRead);
+                            if(block.OwnerId!=db.CurrentSpaceId||!Editable(tr,block))
+                                throw new InvalidOperationException("已跳过不可见或不在当前空间的父块。");
+                        }
+                        catch(InvalidOperationException ex){manual.Remove(id);ed.WriteMessage("\n"+ex.Message);}
+                    }
+                    expanded=SameNameParents(tr,db,manual);
+                }
+                if(expanded.Count>manual.Count)
+                {
+                    var options=new PromptKeywordOptions(
+                        $"\n手选 {manual.Count} 个，扩选后共 {expanded.Count} 个。是否选择当前空间内所有同名父块？[是(Y)/否(N)] <否>：")
+                        {AllowNone=true,AppendKeywordsToMessage=false};
+                    options.Keywords.Add("Y","Y","是(Y)");
+                    options.Keywords.Add("N","N","否(N)");
+                    var answer=ed.GetKeywords(options);
+                    if(answer.Status!=PromptStatus.OK&&answer.Status!=PromptStatus.None)return;
+                    allParents=answer.Status==PromptStatus.OK&&answer.StringResult=="Y";
+                }
+            }
+            var targets=allParents?expanded:manual;
+            if(targets.Count==0)return;
             var groups = new List<List<LayerPick>>();
             string member=blocks?"一级子块":"图元";
             if(blocks)ed.WriteMessage("\n点选子块内部图元，整体移出所选父块下的第一级子块，保留内部嵌套。");
             else if(extract)ed.WriteMessage($"\n已选 {targets.Count} 个父块。点选需要移到块外的图元，按原位置生成独立对象，仅修改点中的实例。");
             else ed.WriteMessage($"\n已选 {targets.Count} 个块。点选取层，范围包含已选父块及全部可编辑子块，不限块名。保留属性和子块参照。");
+            bool canExpand=expanded.Count>manual.Count;
             using (var preview = new BeamLayerPreview(db,ed))
             {
+                void RefreshPreview()
+                {
+                    var desired=new Dictionary<string,ObjectId[]>();
+                    if(allParents&&groups.Count==0)
+                        foreach(var id in targets)desired.Add(id.Handle.ToString(),new[]{id});
+                    foreach(var group in groups.SelectMany(g=>g))
+                        foreach(var id in group.Ids){
+                            var full=group.Path.Concat(new[]{id}).ToArray();
+                            desired.Add(BeamLayerPreview.PathKey(full),full);
+                        }
+                    if(preview.SyncPaths(desired)!=desired.Count)
+                        throw new InvalidOperationException("部分图元无法高亮，已取消本次操作。");
+                }
+                if(allParents)RefreshPreview();
                 while (true)
                 {
+                    string scope=allParents?"全部同名":"仅手选";
+                    string toggle=canExpand?"/切换同名父块(S)":"";
                     var prompt = new JigPromptPointOptions(extract
                         ? $"\n已选 {groups.Count} 个{member}。点选增加，Shift 框选取消 [撤回(U)] <空格或回车移出>："
-                        : $"\n已选 {groups.Count} 层，共 {groups.SelectMany(g=>g).Sum(x=>x.Ids.Length)} 个图元。点选取层，Shift 框选取消整层 [撤回(U)/图层列表(L)] <空格或回车确认删除>：")
+                        : $"\n{scope} {targets.Count} 个父块 · 已选 {groups.Count} 层，共 {groups.SelectMany(g=>g).Sum(x=>x.Ids.Length)} 个图元。点选取层，Shift 框选取消整层 [撤回(U)/图层列表(L){toggle}] <空格或回车确认删除>：")
                     {
                         Cursor=CursorType.EntitySelect,
                         AppendKeywordsToMessage=false,
@@ -188,6 +266,7 @@ public sealed partial class BlockLayerRemoval
                     };
                     prompt.Keywords.Add("U","U","撤回(U)");
                     if(!extract)prompt.Keywords.Add("L","L","图层列表(L)");
+                    if(canExpand)prompt.Keywords.Add("S","S","切换同名父块(S)");
                     var jig=new PickBoxJig(prompt);
                     PromptPointResult input;
                     bool subtract;
@@ -206,10 +285,20 @@ public sealed partial class BlockLayerRemoval
                     if (input.Status==PromptStatus.None) break;
                     if (input.Status==PromptStatus.Keyword)
                     {
+                        if(canExpand&&input.StringResult=="S")
+                        {
+                            allParents=!allParents;
+                            targets=allParents?expanded:manual;
+                            using(var read=db.TransactionManager.StartOpenCloseTransaction())
+                                groups=groups.Select(g=>ScanLayer(read,targets,g[0].Layer)).Where(g=>g.Count>0).ToList();
+                            ed.WriteMessage($"\n已切换为{(allParents?"全部同名":"仅手选")}，范围内有 {targets.Count} 个父块。");
+                            RefreshPreview();
+                            continue;
+                        }
                         if (input.StringResult=="L")
                         {
                             if(groups.Count>0) { ed.WriteMessage("\n请先用 U 撤回已选图层，再使用列表模式。");continue; }
-                            if(targets.Count!=1) { ed.WriteMessage("\n列表模式请只选一个目标块。");continue; }
+                            if(targets.Count!=1) { ed.WriteMessage("\n列表模式仅支持一个父块，请先切回手选并只选择一个块。");continue; }
                             ShowList(db,ed,new[]{targets.Single()});
                             return;
                         }
@@ -285,14 +374,7 @@ public sealed partial class BlockLayerRemoval
                         catch(InvalidOperationException e){ed.WriteMessage("\n"+e.Message);continue;}
                     }
                     else return;
-                    var desired=new Dictionary<string,ObjectId[]>();
-                    foreach(var group in groups.SelectMany(g=>g))
-                        foreach(var id in group.Ids){
-                            var full=group.Path.Concat(new[]{id}).ToArray();
-                            desired.Add(BeamLayerPreview.PathKey(full),full);
-                        }
-                    if(preview.SyncPaths(desired)!=desired.Count)
-                        throw new InvalidOperationException("部分图元无法高亮，已取消本次操作。");
+                    RefreshPreview();
                 }
             }
             if(groups.Count==0)return;
@@ -309,7 +391,7 @@ public sealed partial class BlockLayerRemoval
             int dynamicCount;
             using(var inspect=db.TransactionManager.StartOpenCloseTransaction())
                 dynamicCount=DynamicPaths(inspect,pending).Count;
-            if(dynamicCount==0)RemoveBatch(db,pending);
+            if(dynamicCount==0)RemoveScope(db,pending,allParents);
             else
             {
                 var confirm=new PromptKeywordOptions(
@@ -322,7 +404,7 @@ public sealed partial class BlockLayerRemoval
                 RemoveWithConversion(db,pending);
             }
             ed.Regen();
-            ed.WriteMessage($"\n已清理 {groups.Count} 层，共删除 {groups.SelectMany(g=>g).Sum(x=>x.Ids.Length)} 个图元。U 可撤销整批。");
+            ed.WriteMessage($"\n已清理 {pending.Select(p=>p.Path[0]).Distinct().Count()} 个父块中的 {groups.Count} 层，共删除 {groups.SelectMany(g=>g).Sum(x=>x.Ids.Length)} 个图元。U 可撤销整批。");
         }
         catch(System.Exception ex){ed.WriteMessage((blocks?"\n图块减块：":extract?"\n图元减块：":"\n块内删图层：")+ex.Message);}
     }
@@ -635,7 +717,9 @@ public sealed partial class BlockLayerRemoval
         tr.Commit();
     }
 
-    internal static void RemoveBatch(Database db,List<LayerPick> picks)
+    internal static void RemoveBatch(Database db,List<LayerPick> picks)=>RemoveScope(db,picks,false);
+
+    static void RemoveScope(Database db,List<LayerPick> picks,bool allParents)
     {
         using var tr=db.TransactionManager.StartTransaction();
         foreach(var p in picks)
@@ -651,6 +735,10 @@ public sealed partial class BlockLayerRemoval
         // All selected occurrences of a nested definition share the edited copy.
         // Keeping them linked also lets subsequent BLDL runs match them again.
         var nested=new Dictionary<ObjectId,(ObjectId Definition,IdMapping? Mapping)>();
+        // All-name mode applied the same layer set to every selected parent.
+        // Keep these linked, but never include an unselected reference in the edit.
+        var parents=new Dictionary<ObjectId,(ObjectId Definition,IdMapping? Mapping)>();
+        var selectedRoots=new HashSet<ObjectId>(picks.Select(p=>p.Path[0]));
         var erased=new HashSet<ObjectId>();
         foreach(var p in picks)
         {
@@ -661,7 +749,8 @@ public sealed partial class BlockLayerRemoval
                 var id=map==null?original:map[original].Value;
                 if(maps.TryGetValue(id,out map))continue;
                 var def=Definition(tr,id);
-                if(depth>0 && nested.TryGetValue(def.ObjectId,out var shared))
+                var cache=depth>0?nested:parents;
+                if((depth>0||allParents)&&cache.TryGetValue(def.ObjectId,out var shared))
                 {
                     var br=(BlockReference)tr.GetObject(id,OpenMode.ForWrite);
                     if(br.BlockTableRecord!=shared.Definition)br.BlockTableRecord=shared.Definition;
@@ -669,9 +758,10 @@ public sealed partial class BlockLayerRemoval
                 }
                 else
                 {
-                    if(def.GetBlockReferenceIds(true,true).Cast<ObjectId>().Any(other=>other!=id))
+                    if(def.GetBlockReferenceIds(true,true).Cast<ObjectId>().Any(other=>
+                        other!=id&&(depth>0||!allParents||!selectedRoots.Contains(other))))
                         map=Isolate(db,tr,id,def);
-                    if(depth>0)nested.Add(def.ObjectId,(Definition(tr,id).ObjectId,map));
+                    if(depth>0||allParents)cache.Add(def.ObjectId,(Definition(tr,id).ObjectId,map));
                 }
                 maps.Add(id,map);
                 ((BlockReference)tr.GetObject(id,OpenMode.ForWrite)).RecordGraphicsModified(true);
