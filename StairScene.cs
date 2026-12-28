@@ -32,7 +32,7 @@ internal sealed partial class StairScene
         foreach(var r in s.Bars)Reinforcement(s,r);
         foreach(var item in s.Locations()){
             var p=item.part;
-            double z=s.Level(s.N-p.踏步)+p.立面偏移-(p.位置=="踏面"?0:p.H1);
+            double z=s.PartElevation(p,item.x);
             int first=Lines.Count;
             Fitting(p.Model,new(item.x,item.y,z),p.位置=="踏面"?0:item.y==0?-1:1);
             if(p.Model!=null)Members.Add((first,Lines.Count,"埋件 "+p.代号+" #"+(PartCount+1),null));

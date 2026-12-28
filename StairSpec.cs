@@ -56,11 +56,17 @@ public partial class StairBar
     public string 实际间距=>Layout.Actual;
     public string 排布范围=>Regular?Layout.Range:"局部加强";
     public string 末端余量=>布筋方式=="固定间距"&&Layout.PerLayer>0?Layout.Extra.ToString("0.##"):"—";
-    public double 总长米=>单长*根数/1000;
+    public double 总长米=>料表单长*根数/1000;
     internal static readonly string[] Models={"待核","HPB300","HRB335","HRB400","HRB400E","HRB500","HRB500E","HRB600","HRBF400","HRBF400E","HRBF500","HRBF500E","CRB550","CRB600H"};
     internal string Grade=>string.IsNullOrWhiteSpace(等级)?"待核":等级.Trim();
-    internal string Callout=>Grade+"  "+根数+"Φ"+直径+(Layout.PerLayer>1?"@"+Layout.DrawingPitch:"");
-    internal double Kg(double density)=> Math.PI*直径*直径/4*单长*根数*density/1e9;
+    internal string Callout{
+        get{
+            string grade=Grade is "HRB400" or "HRB400E"?"":Grade+"  ";
+            string pitch=Regular&&!EdgeRun&&间距>0&&Layout.PerLayer>1?"@"+StairSheet.Millimetres(间距):"";
+            return grade+根数+"Φ"+直径+pitch;
+        }
+    }
+    internal double Kg(double density)=> Math.PI*直径*直径/4*料表单长*根数*density/1e9;
 }
 public class StairPart
 {
@@ -73,6 +79,8 @@ public class StairPart
     public int 踏步 {get;set;}=1;
     public double L1 {get;set;}=130;
     public double H1 {get;set;}=300;
+    public double 距斜板底 {get;set;}=75;
+    internal bool SideHook=>位置!="踏面"&&(Model?.Hook??(名称?.Contains("吊环")==true||名称?.Contains("吊钩")==true));
     public bool 居中 {get;set;}=true;
     public bool 镜像 {get;set;}
     public double 立面偏移 {get;set;}
@@ -87,8 +95,8 @@ public partial class StairSpec
     public double tc=80,D1=50,D2=50,D3=60,D4=50,S1=0,S2=40,J1=100,J2=100,E1=300,E2=380,E3=300,E4=300;
     public bool 销键孔=true,防滑槽=true,滴水线=true,图框=true,钢筋表=true,附件表=true,信息表=true,显示编号=true,分图=false;
     public double 槽距=30,槽边距=30,槽宽=15,槽深=6,滴水边距=30,滴水宽=10,滴水深=10,保护层=20,砼密度=2500,钢密度=7850,比例=20,字高=3,行距=10,列距=10;
-    public bool 加强筋详图=true;
-    public bool 埋件详图=true,优先天正=true,单长取整;
+    public bool 加强筋详图;
+    public bool 埋件详图,优先天正,单长取整;
     internal bool UseTianzheng=>优先天正&&标注比例==0;
     public double 标注比例=0;
     public bool 逐级标注;
@@ -149,7 +157,8 @@ public partial class StairSpec
         string spacingError=StairSpacing.Calculate(this,r);
         if(spacingError!="")return spacingError;
         string stationError=DistributionIssue(r);if(stationError!="")return stationError;
-        return CalculateLength(r);
+        string lengthError=CalculateLength(r);
+        return lengthError!=""||!r.UsesCenterlineFormula?lengthError:r.CenterlineCut().error;
     }
     internal string CalculateLength(StairBar r){
         if(r.销键端!="两端"&&r.销键端!="顶端"&&r.销键端!="底端")return "销键端无效";
@@ -205,6 +214,14 @@ public partial class StairSpec
     internal double Left=>挑出方向=="左侧"?tc:0;
     internal double Right=>挑出方向=="右侧"?tc:0;
     internal double Level(int i)=>i==0?H:i==N?0:H-hw-(i-1)*Rise;
+    internal double PartElevation(StairPart part,double x){
+        if(part.SideHook){
+            // Preserve the plan station. A normal distance d corresponds to d / cos(slope) vertically.
+            double soffit=H-t1-(x-X0)*Slope;
+            return soffit+part.距斜板底*Math.Sqrt(1+Slope*Slope)+part.立面偏移;
+        }
+        return Level(N-part.踏步)+part.立面偏移-(part.位置=="踏面"?0:part.H1);
+    }
     internal IEnumerable<(double x,double y)> Profile(){
         yield return (0,H);
         for(int i=1;i<=N;i++){
@@ -303,7 +320,12 @@ public partial class StairSpec
             if(Parts.Any(p=>p!=part&&p.代号==part.代号&&(p.Model?.Kind!=model.Kind||p.规格!=part.规格||!p.Model.Values.SequenceEqual(model.Values))))
                 return "同代号埋件型号或尺寸不同，请修改代号";
         }
-        if(Parts.Count>60||Parts.Any(p=>!(Math.Abs(p.立面偏移)<10000)||p.踏步<1||p.踏步>=N||!(p.居中||p.L1>=0&&p.L1<=b)||!(p.H1>=0&&p.H1<= (p.位置=="踏面"?B:Level(N-p.踏步)+t2))||!new[]{"踏面","左侧","右侧"}.Contains(p.位置)||string.IsNullOrWhiteSpace(p.代号)))return "检查埋件位置、踏步和偏距";
+        if(Parts.Count>60||Parts.Any(p=>!(Math.Abs(p.立面偏移)<10000)||p.踏步<1||p.踏步>=N||!(p.居中||p.L1>=0&&p.L1<=b)||!new[]{"踏面","左侧","右侧"}.Contains(p.位置)||string.IsNullOrWhiteSpace(p.代号)))return "检查埋件位置、踏步和偏距";
+        foreach(var p in Parts){
+            if(p.SideHook){
+                if(!(p.距斜板底>0&&p.距斜板底<=t))return p.代号+" 吊环距斜板底应大于 0 且不超过板厚";
+            }else if(!(p.H1>=0&&p.H1<=(p.位置=="踏面"?B:Level(N-p.踏步)+t2)))return p.代号+" 请检查埋件横距或侧面下距";
+        }
         if(Bars.Any(r=>string.IsNullOrWhiteSpace(r.部位)))return "请填写钢筋部位";
         foreach(var r in Bars){
             if(!(r.直径>0&&r.直径<500&&r.对照单长>=0&&r.对照单长<1e6))return r.编号+"号筋 请检查直径和对照单长";

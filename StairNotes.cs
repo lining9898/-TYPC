@@ -11,7 +11,7 @@ internal static class StairNotes
         "2、本梯段混凝土强度等级为 Q。\r\n"+
         "3、除另有注明外，钢筋保护层厚度为 C mm。\r\n"+
         "4、钢筋表所列长度为理论值，批量生产前应翻样核实下料长度。";
-    internal const string Layer="楼梯_详图说明";
+    internal const string Layer="预制楼梯_详图说明";
     static readonly Regex Tokens=new(@"\{(编号|混凝土|保护层|板厚|踏步数|梯宽|梯高|踏宽)\}|(?<![A-Za-z0-9_])(?:Q(?![A-Za-z0-9_-])|C(?=mm(?![A-Za-z0-9_])|\s|[，。、；,.;）)]|$)|[dDfFastv](?=[0-9]|[^A-Za-z0-9_]|$))");
     internal static string Resolve(StairSpec s,string template,bool steel){
         return Tokens.Replace(template,m=>{

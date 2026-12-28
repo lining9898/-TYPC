@@ -7,7 +7,7 @@ namespace CadDrawingNumber;
 public partial class StairBar
 {
     public double 对照单长 {get;set;}
-    public string 单长差值=>对照单长<=0?"—":(单长-对照单长).ToString("+0.#;-0.#;0");
+    public string 单长差值=>对照单长<=0?"—":(料表单长-对照单长).ToString("+0.#;-0.#;0");
     public string 首跨=>Layout.FirstGap?.ToString("0.##")??"—";
     public string 尾跨=>Layout.LastGap?.ToString("0.##")??"—";
 }
@@ -73,8 +73,8 @@ public partial class StairSpec
             yield return "销键孔临近槽口或斜板折点，三维仅示意该孔孔口，请复核节点。";
         foreach(var entry in RunWarnings())yield return entry;
         foreach(var r in Bars){
-            if(r.对照单长>0&&Math.Abs(r.单长-r.对照单长)>=.5)
-                yield return $"{r.编号} 号单长 {r.单长:0.#}，对照 {r.对照单长:0.#}，差 {r.单长差值} mm。";
+            if(r.对照单长>0&&Math.Abs(r.料表单长-r.对照单长)>=.5)
+                yield return $"{r.编号} 号单长 {r.料表单长:0.#}，对照 {r.对照单长:0.#}，差 {r.单长差值} mm。";
             if(r.Shape=="U形"&&r.部位.Contains("分布")&&r.根数>=2&&Math.Abs(r.上层错距)<r.直径)
                 yield return $"{r.编号} 号上下弯脚可能重叠，请在「弯折与定位」核对上层错距。";
             if(!r.Regular&&r.局部定位=="未定位")

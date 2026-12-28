@@ -49,9 +49,9 @@ internal static class StairBatch
             var s=group.Spec;StairDetails.RequireSymbols(s);
             var sheet=new StairSheet(s);
             double h=s.字高*s.比例;
-            sheet.Marks.Add(new StairMark{Layer="楼梯_批量统计",Height=h,Color=2,
+            sheet.Marks.Add(new StairMark{Layer="预制楼梯_批量统计",Height=h,Color=2,
                 Text=$"本批  {group.Count} 件"+(group.Conflict?"    同编号参数不同，请核对":""),
-                Points=new[]{new PointF((float)(sheet.SheetWidth-38*h),(float)(3*h))}});
+                Points=new[]{new PointF((float)(3*h),(float)(3*h))}});
             // An uncommitted anonymous block has no reliable GeometricExtents in CAD 2016.
             // Include out-of-frame details, inserts, dimensions and hanging labels.
             double xMin=0,xMax=sheet.SheetWidth,yMin=sheet.SheetBottom,yMax=sheet.SheetHeight;

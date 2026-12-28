@@ -134,7 +134,7 @@ public partial class StairSpec
             if(r.部位?.Contains("吊点")!=true)return "吊点定位仅用于吊点加强筋";
             var pins=Locations().Where(p=>p.part.位置=="踏面"&&
                 (p.part.Model?.Kind is "DJ" or "DD" or "M1")).Select(p=>
-                (p.x,p.y,z:Level(N-p.part.踏步)+p.part.立面偏移)).Distinct().ToArray();
+                (p.x,p.y,z:PartElevation(p.part,p.x))).Distinct().ToArray();
             if(pins.Length==0)return "找不到踏面吊钉或吊装预埋件";
             if(r.局部定位=="吊点横筋"){
                 // One transverse bar per station, even with mirrored pins.

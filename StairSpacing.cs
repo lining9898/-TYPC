@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using static CadDrawingNumber.StairSheet;
 
 namespace CadDrawingNumber;
 
@@ -20,21 +19,6 @@ internal sealed class StairSpacing
     internal string Chain=>PerLayer<=1?"单根":FirstGap.HasValue?
         PerLayer==3?$"{Start:0.##} + {FirstGap:0.##} + {LastGap:0.##} + {End:0.##}":
         $"{Start:0.##} + {FirstGap:0.##} + {PerLayer-3}×{Actual} + {LastGap:0.##} + {End:0.##}":$"{Start:0.##} + {PerLayer-1}×{Actual} + {End:0.##}";
-
-    // Drawing labels only. Keep all stations and the editor's actual pitch at full precision.
-    internal string DrawingPitch=>FormatPitch(Millimetres);
-    internal string DrawingChain{
-        get{
-            if(PerLayer<=1)return "单根";
-            string Pitch(int n)=>Math.Abs(Step-Math.Round(Step))<1e-7
-                ?$"{n}×{Millimetres(Step)}":$"{Millimetres(n*Step)}均分{n}跨";
-            string Edge(double span)=>(Math.Abs(span-Math.Round(span))<1e-7?"":"约")+Millimetres(span);
-            string middle=FirstGap.HasValue
-                ?Edge(FirstGap.Value)+" + "+(PerLayer==3?"":Pitch(PerLayer-3)+" + ")+Edge(LastGap!.Value)
-                :Pitch(PerLayer-1);
-            return $"{Edge(Start)} + {middle} + {Edge(End)}";
-        }
-    }
 
     internal static string Calculate(StairSpec s,StairBar r){
         r.Layout=new StairSpacing();

@@ -65,7 +65,7 @@ public partial class StairSpec
             yield return (a+r.Layout.At(j/2),b-(j%2==0?upper:height-lower));
     }
 
-    // Dimensions shown on the steel schedule are outside dimensions, not cut lengths.
+    // Outside dimensions used to construct and check bent bars.
     internal double[] BendDimensions(StairBar r){
         if(r.长度方式=="弯折分布筋")return new[]{r.弯脚长,B-2*保护层,r.弯脚长};
         if(r.长度方式!="双钩箍筋")return NominalSegments(r);
@@ -83,8 +83,12 @@ public partial class StairSpec
             path.To(x0,z0);path.To(x1,z0);path.To(x1,z1);path.To(x0,z1);path.To(x0,z0);
             return path;
         }
-        // 135-degree returns and three 90-degree corners, tangent to the four sides.
-        double rad=r.折弯半径,a=x1-rad,b=z1-rad,tail=r.弯脚长/Math.Sqrt(2),d=rad/Math.Sqrt(2);
+        return HookedHoop(x0,z0,x1,z1,r.折弯半径,r.弯脚长);
+    }
+    // 135-degree returns and three 90-degree corners, tangent to the four sides.
+    static BendPath HookedHoop(double x0,double z0,double x1,double z1,double rad,double hook){
+        var path=new BendPath();
+        double a=x1-rad,b=z1-rad,tail=hook/Math.Sqrt(2),d=rad/Math.Sqrt(2);
         path.To(a+d-tail,b-d-tail);
         path.Arc(a,b,rad,-45,135);
         path.Arc(x0+rad,b,rad,90,90);
@@ -93,6 +97,19 @@ public partial class StairSpec
         path.Arc(a,b,rad,0,135);
         path.To(a-d-tail,b+d-tail);
         return path;
+    }
+    // Schematic proportions in the schedule keep both hook tails legible at paper scale.
+    internal static (double x,double y)[] HoopSketch(bool sideOpening){
+        if(!sideOpening)return HookedHoop(4,1,17,4,.5,1.85).Points.ToArray();
+        var path=new BendPath();
+        double d=.5/Math.Sqrt(2),tail=1.25/Math.Sqrt(2);
+        path.To(4.5-d+tail,3.5-d-tail);
+        path.Arc(4.5,3.5,.5,225,-135);
+        path.Arc(16.5,3.5,.5,90,-90);
+        path.Arc(16.5,1.5,.5,0,-90);
+        path.Arc(4.5,1.5,.5,-90,-135);
+        path.To(4.5-d+tail,1.5+d+tail);
+        return path.Points.ToArray();
     }
     internal (double x,double y)[] HoopAxis(StairBar r)=>HoopPath(r).Points.ToArray();
     static bool BentCross(StairBar r)=>r.长度方式=="弯折分布筋"||r.Shape=="U形";

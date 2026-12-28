@@ -6,7 +6,7 @@ namespace CadDrawingNumber;
 
 internal sealed partial class StairSheet
 {
-    const string Leader="楼梯_钢筋引线",SectionBars="楼梯_剖面钢筋",Index="楼梯_剖面索引";
+    const string Leader="预制楼梯_钢筋引线",SectionBars="预制楼梯_剖面钢筋",Index="预制楼梯_剖面索引";
     double SectionGap=>Math.Max(9*h,6*layoutDim+3*h);
     double SectionWidth=>3*s.B+s.Left+s.Right+3*SectionGap;
     double SectionHeight=>Math.Max(s.t,Math.Max(s.t1,s.t2))+16*h+7*layoutDim;
@@ -120,12 +120,12 @@ internal sealed partial class StairSheet
 
     // Project the same paths as the 3D preview. Each independent plan shows
     // one mark. Coincident upper/lower pin bars share a single outline.
-    double PositionDetails(double start){
+    double PositionDetails(double start,double availableWidth){
         var bars=s.Bars.Where(r=>!r.Regular&&r.局部定位!="未定位").ToArray();
         if(bars.Length==0)return start;
         var saved=(x,y);
         double gap=Math.Max(h,dh),width=Math.Max(s.L+10*gap,55*h);
-        int cols=Math.Max(1,Math.Min(4,(int)((SheetWidth-8*h)/width)));
+        int cols=Math.Max(1,Math.Min(4,(int)(availableWidth/width)));
         double height=s.B+s.Left+s.Right+12*gap;
         var pins=s.Locations().Where(p=>p.part.位置=="踏面"&&p.part.Model?.Kind is "DJ" or "DD" or "M1")
             .Select(p=>(p.x,p.y)).Distinct().ToArray();
@@ -152,8 +152,8 @@ internal sealed partial class StairSheet
             int first=Marks.Count;
             foreach(var a in paths.GroupBy(p=>(p[0].X,p[0].Y)).Select(g=>g.First())){
                 if(r.局部定位=="吊点弯筋")
-                    BarOutline("楼梯_加强筋定位",3,r.直径,(a.Min(p=>p.X),a[0].Y),(a.Max(p=>p.X),a[0].Y));
-                else BarOutline("楼梯_加强筋定位",3,r.直径,a.Select(p=>(p.X,p.Y)).ToArray());
+                    BarOutline("预制楼梯_加强筋定位",3,r.直径,(a.Min(p=>p.X),a[0].Y),(a.Max(p=>p.X),a[0].Y));
+                else BarOutline("预制楼梯_加强筋定位",3,r.直径,a.Select(p=>(p.X,p.Y)).ToArray());
             }
             Tag(first,r);
             var xs=anchors.Select(p=>p.x).Concat(new[]{0d,s.L}).Distinct().OrderBy(v=>v).ToArray();
@@ -185,10 +185,10 @@ internal sealed partial class StairSheet
             var (r,axis)=details[i];int first=Marks.Count;
             x=i%4*width;y=start-height*(i/4+1);
             Box(0,0,width,height,Table,8);
-            Label(h,height-2*h,r.编号+" 号  "+r.部位+"   "+r.Grade+" Φ"+r.直径+"   L="+Millimetres(r.单长),2,.9);
+            Label(h,height-2*h,r.编号+" 号  "+r.部位+"   "+r.Grade+" Φ"+r.直径+"   L="+Millimetres(r.料表单长),2,.9);
             double dx=(width-axis.Min(p=>p.x)-axis.Max(p=>p.x))/2;
             double dy=(height-axis.Min(p=>p.y)-axis.Max(p=>p.y))/2;
-            BarOutline("楼梯_加强筋详图",3,r.直径,axis.Select(p=>(p.x+dx,p.y+dy)).ToArray());
+            BarOutline("预制楼梯_加强筋详图",3,r.直径,axis.Select(p=>(p.x+dx,p.y+dy)).ToArray());
             string dims=string.Join(" + ",s.NominalSegments(r).Select(Millimetres));
             if(r.Shape=="回弯筋")dims+="  （中段为弧长）";
             if(r.局部定位=="吊点弯筋")dims+="  外包 · R"+Millimetres(r.局部半径)+"  端扣 "+Millimetres(r.局部端扣);
@@ -198,13 +198,36 @@ internal sealed partial class StairSheet
         (x,y)=saved;
         return start-height*((details.Length+3)/4)-2*h;
     }
+    void BarSpacingDimensions(StairBar row,double level,double offset){
+        var layout=row.Layout;
+        int last=layout.PerLayer-1;
+        if(last<1)return;
+        void Measure(double a,double b,int intervals=1){
+            if(b-a<1e-6)return;
+            string label="";
+            if(intervals>1){
+                label=Math.Abs(layout.Step-Math.Round(layout.Step))<1e-7
+                    ?Millimetres(layout.Step)+"×"+intervals
+                    :"<>均分"+intervals+"跨";
+            }
+            int edge=a==0?-1:Math.Abs(b-layout.Span)<1e-6?1:0;
+            Dim(a,level,b,level,offset,row,label,edge);
+        }
+        Measure(0,layout.At(0));
+        if(layout.FirstGap.HasValue){
+            Measure(layout.At(0),layout.At(1));
+            Measure(layout.At(1),layout.At(last-1),last-2);
+            Measure(layout.At(last-1),layout.At(last));
+        }else Measure(layout.At(0),layout.At(last),last);
+        Measure(layout.At(last),layout.Span);
+    }
     void Sections(double ox,double oy){
         for(int i=1;i<=3;i++){
             x=ox;y=oy;view++;
             bool mid=i==2;
             double w=s.B+(i==1?s.Left+s.Right:0),t=i==1?s.t1:i==2?s.t:s.t2;
             Box(0,0,w,t);
-            Dim(0,t,w,t,Math.Max(Near,3.8*h));Dim(w,0,w,t,Near);
+            Dim(w,0,w,t,Near);
             string end=i==1?"顶部":"底部";
 
             foreach(var r in s.Bars){
@@ -242,13 +265,15 @@ internal sealed partial class StairSheet
                 }
                 Tag(first,r);
             }
-            var rows=s.Bars.Where(q=>mid?q.部位=="下部纵筋"||q.部位=="上部纵筋":
-                q.部位.Contains(end)&&q.部位.Contains("箍")).Where(q=>q.根数>1).ToArray();
-            for(int j=0;j<Math.Min(rows.Length,2);j++){
-                var row=rows[j];
-                Center(w/2,j==0?-1.65*h:t+1.5*h,row.编号+" 号  "+row.Layout.DrawingChain,w,4,.8);
-            }
-            Caption(w,-4.2*h,i+"-"+i+(i==1?" 顶端剖面":i==2?" 梯板中部剖面":" 底端剖面"));
+            var rows=s.Bars.Where(q=>q.Layout.PerLayer>1&&
+                (mid?q.部位=="下部纵筋"||q.部位=="上部纵筋":q.部位.Contains(end)&&q.部位.Contains("箍"))).ToList();
+            var upperRow=mid?rows.FirstOrDefault(StairSpec.IsUpper):rows.FirstOrDefault();
+            var lowerRow=mid?rows.FirstOrDefault(q=>!StairSpec.IsUpper(q)):null;
+            if(upperRow!=null)BarSpacingDimensions(upperRow,t,Near);
+            if(lowerRow!=null)BarSpacingDimensions(lowerRow,0,-Near);
+            Dim(0,t,w,t,upperRow==null?Near:Far);
+            double titleDrop=lowerRow==null?2.6*h:Near+2.6*h;
+            Caption(w,-titleDrop,i+"-"+i+(sheetLayout?"":i==1?" 顶端剖面":i==2?" 梯板中部剖面":" 底端剖面"));
             ox+=w+SectionGap;
         }
     }

@@ -8,6 +8,7 @@
   <ItemGroup>
     <Compile Include="..\EmbedModel.cs" />
     <Compile Include="..\StairSpacing.cs" />
+    <Compile Include="..\StairCenterlineCut.cs" />
     <Compile Include="..\StairRuns.cs" />
     <Compile Include="..\StairBends.cs" />
     <Compile Include="..\StairLocalBars.cs" />

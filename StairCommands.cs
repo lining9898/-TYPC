@@ -126,7 +126,13 @@ public sealed class StairCommands
                 }
                 count++;
             }
-            if(fallback!="")tr.Abort();else{Draw(db,tr,sheet,origin);tr.Commit();}
+            if(fallback!="")tr.Abort();
+            else{
+                var space=(BlockTableRecord)tr.GetObject(db.CurrentSpaceId,OpenMode.ForWrite);
+                Draw(db,tr,sheet,origin,space);
+                DrawDimensions(db,tr,sheet,origin,space,true);
+                tr.Commit();
+            }
         }finally{db.ObjectAppended-=Added;App.SetSystemVariable("OSMODE",os);}
         if(fallback!=""){
             if(appended.Concat(created).Any(id=>id.IsValid&&!id.IsErased))
@@ -163,6 +169,9 @@ public sealed class StairCommands
     }
     internal static void DrawNative(Database db,Transaction tr,StairSheet sheet,Point3d origin,BlockTableRecord space){
         Draw(db,tr,sheet,origin,space);
+        DrawDimensions(db,tr,sheet,origin,space,false);
+    }
+    static void DrawDimensions(Database db,Transaction tr,StairSheet sheet,Point3d origin,BlockTableRecord space,bool rebarOnly){
         var layers=(LayerTable)tr.GetObject(db.LayerTableId,OpenMode.ForRead);
         const string name="PUB_DIM";
         if(!layers.Has(name)){
@@ -170,14 +179,32 @@ public sealed class StairCommands
             var layer=new LayerTableRecord{Name=name};
             layers.Add(layer);tr.AddNewlyCreatedDBObject(layer,true);
         }
-        foreach(var m in sheet.Marks.Where(q=>q.Layer==name)){
+        ObjectId tick=StairDimensionTick(db,tr);
+        foreach(var m in sheet.Marks.Where(q=>q.Layer==name&&(!rebarOnly||q.Bar!=null))){
             Point3d Point(int i)=>origin+new Vector3d(m.Points[i].X,m.Points[i].Y,0);
             var a=Point(0);var b=Point(1);
             if(a.IsEqualTo(b))continue;
-            var dim=new RotatedDimension(a.X==b.X?Math.PI/2:0,a,b,Point(2),"",db.Dimstyle);
+            var dim=new RotatedDimension(a.X==b.X?Math.PI/2:0,a,b,Point(2),m.DimensionOverride,db.Dimstyle);
             dim.LayerId=layers[name];
             dim.Dimscale=sheet.DimensionScale;
             dim.Dimtxt=sheet.DimensionText;
+            dim.Dimblk=tick;
+            dim.Dimsah=false;
+            dim.Dimasz=1;
+            dim.Dimexo=2.5;
+            dim.Dimexe=1;
+            dim.Dimgap=1;
+            dim.Dimtad=1;
+            dim.Dimjust=0;
+            dim.Dimtih=false;
+            dim.Dimtoh=false;
+            dim.Dimtofl=true;
+            dim.Dimse1=false;
+            dim.Dimse2=false;
+            dim.Dimsd1=false;
+            dim.Dimsd2=false;
+            dim.Dimtix=m.EdgeDirection==0||a.DistanceTo(b)>=1.6*m.Height;
+            dim.Dimtmove=2;
             dim.Dimlunit=2; // decimal millimetres, with no style-specific rounding increment
             dim.Dimlfac=1;
             dim.Dimalt=false;
@@ -186,9 +213,34 @@ public sealed class StairCommands
             space.AppendEntity(dim);tr.AddNewlyCreatedDBObject(dim,true);
         }
     }
+    static ObjectId StairDimensionTick(Database db,Transaction tr){
+        var blocks=(BlockTable)tr.GetObject(db.BlockTableId,OpenMode.ForRead);
+        if(blocks.Has("_ArchTick"))return blocks["_ArchTick"];
+        const string name="TYPC_楼梯标注斜划线";
+        if(blocks.Has(name))return blocks[name];
+        blocks.UpgradeOpen();
+        var tick=new BlockTableRecord{Name=name};
+        var id=blocks.Add(tick);tr.AddNewlyCreatedDBObject(tick,true);
+        var line=new Line(new Point3d(-.5,-.5,0),new Point3d(.5,.5,0)){ColorIndex=0};
+        tick.AppendEntity(line);tr.AddNewlyCreatedDBObject(line,true);
+        return id;
+    }
+    static ObjectId StairRebarStyle(Database db,Transaction tr){
+        var styles=(TextStyleTable)tr.GetObject(db.TextStyleTableId,OpenMode.ForRead);
+        const string name="TYPC_楼梯钢筋符号";
+        try{
+            HostApplicationServices.Current.FindFile("P3Deng.shx",db,FindFileHint.FontFile);
+        }catch(Autodesk.AutoCAD.Runtime.Exception){return ObjectId.Null;}
+        if(styles.Has(name))return styles[name];
+        styles.UpgradeOpen();
+        var style=new TextStyleTableRecord{Name=name,FileName="P3Deng.shx"};
+        var id=styles.Add(style);tr.AddNewlyCreatedDBObject(style,true);
+        return id;
+    }
     internal static void Draw(Database db,Transaction tr,StairSheet sheet,Point3d origin,BlockTableRecord? target=null){
         var space=target??(BlockTableRecord)tr.GetObject(db.CurrentSpaceId,OpenMode.ForWrite);
         var lt=(LayerTable)tr.GetObject(db.LayerTableId,OpenMode.ForRead);
+        var rebarStyle=sheet.Marks.Any(m=>m.RebarCadText!="")?StairRebarStyle(db,tr):ObjectId.Null;
         foreach(var m in sheet.Marks.Where(q=>q.Layer!="PUB_DIM"&&!q.PreviewOnly)){
             if(!lt.Has(m.Layer)){
                 if(!lt.IsWriteEnabled)lt.UpgradeOpen();
@@ -196,7 +248,11 @@ public sealed class StairCommands
             }
             var p=m.Points[0];var a=origin+new Vector3d(p.X,p.Y,0);
             Entity ent;
-            if(m.Text!="")ent=new DBText{Position=a,Height=m.Height,TextString=m.Text,TextStyleId=db.Textstyle};
+            if(m.Text!=""){
+                bool useRebarStyle=m.RebarCadText!=""&&!rebarStyle.IsNull;
+                ent=new DBText{Position=a,Height=m.Height,TextString=useRebarStyle?m.RebarCadText:m.Text,
+                    TextStyleId=useRebarStyle?rebarStyle:db.Textstyle};
+            }
             else if(m.Radius>0&&m.Closed){
                 // Two semicircles form an exact, editable closed rebar section.
                 var section=new Polyline(2){Elevation=a.Z};
