@@ -79,6 +79,27 @@ public sealed partial class BlockLayerRemoval
         return MemberLayer(tr,Definition(tr,block,true),hit);
     }
 
+    static (ObjectId[] Path,ObjectId Member) ResolveMemberHit(Transaction tr,ObjectId space,
+        HashSet<ObjectId> targets,ObjectId[] containers,ObjectId hit,bool deleteMember)
+    {
+        bool Local(ObjectId id)=>!id.IsNull&&id.Database==space.Database&&id.IsValid&&!id.IsErased;
+        if(!Local(hit)||containers.Any(id=>!Local(id)))
+            throw new InvalidOperationException("点选对象来自外部参照或已失效，请重新点选。");
+        DBObject Read(ObjectId id)=>tr.GetObject(id,OpenMode.ForRead);
+        if(Read(hit) is AttributeReference or AttributeDefinition)
+            throw new InvalidOperationException("保留块属性，请点选块内其他图元。");
+        // A legacy polyline vertex can be returned without its polyline
+        // in GetContainers. The parent entity carries the actual layer.
+        if(Read(hit) is Vertex2d or PolylineVertex3d)
+        {
+            var owner=Read(hit).OwnerId;
+            if(Local(owner)&&Read(owner) is Polyline2d or Polyline3d)hit=owner;
+        }
+        ObjectId? DefinitionOf(ObjectId id)=>Read(id) is BlockReference
+            ?Definition(tr,id,allowDynamic:!deleteMember,deleteMember:deleteMember).ObjectId:null;
+        return BlockLayerPath.Resolve(space,targets,containers,hit,id=>Read(id).OwnerId,DefinitionOf);
+    }
+
     static ObjectId MemberLayer(Transaction tr,BlockTableRecord def,ObjectId hit)
     {
         var entity = tr.GetObject(hit, OpenMode.ForRead) as Entity;
@@ -334,9 +355,10 @@ public sealed partial class BlockLayerRemoval
                         try
                         {
                             using var read=db.TransactionManager.StartOpenCloseTransaction();
-                            var path=ResolvePath(read,db.CurrentSpaceId,containers);
+                            var (path,target)=extract
+                                ?(ResolvePath(read,db.CurrentSpaceId,containers),hit.ObjectId)
+                                :ResolveMemberHit(read,db.CurrentSpaceId,targets,containers,hit.ObjectId,deleteMember:false);
                             if(!targets.Contains(path[0]))continue;
-                            var target=hit.ObjectId;
                             if(blocks)
                             {
                                 if(!BeamNestedLayer.FirstChild(path,out var child))
@@ -366,12 +388,19 @@ public sealed partial class BlockLayerRemoval
                                 if(groups.Any(g=>g[0].Layer==layer)){
                                     ed.WriteMessage("\n该图层已覆盖全部已选父块，无需重复点选。");continue;
                                 }
-                                var matches=CollectMatches(read,targets,path,layer);
-                                groups.Add(matches);
+                                var matches=CollectMatches(read,targets,path,layer,target);
+                                if(target!=hit.ObjectId)
+                                    ed.WriteMessage($"\n已按所属图元 {target.ObjectClass.DxfName} 取层。");
                                 ed.WriteMessage($"\n{matches[0].Name}，匹配 {matches.Count} 个块，新增 {matches.Sum(m=>m.Ids.Length)} 个图元。");
+                                groups.Add(matches);
                             }
                         }
                         catch(InvalidOperationException e){ed.WriteMessage("\n"+e.Message);continue;}
+                        catch(Autodesk.AutoCAD.Runtime.Exception e) when(!extract&&e.ErrorStatus!=ErrorStatus.UserBreak)
+                        {
+                            ed.WriteMessage($"\n无法读取点选对象（{e.ErrorStatus}），请重新点选。");
+                            continue;
+                        }
                     }
                     else return;
                     RefreshPreview();
@@ -588,12 +617,12 @@ public sealed partial class BlockLayerRemoval
     // Cache geometry by definition, but retain every insertion path for highlighting
     // and copy-on-write. A missing layer in an ancestor must not stop traversal.
     internal static List<LayerPick> CollectMatches(Transaction tr, HashSet<ObjectId> roots,
-        ObjectId[] path, ObjectId layer)
+        ObjectId[] path, ObjectId layer,ObjectId member)
     {
         if(path.Length==0 || !roots.Contains(path[0]))
             throw new InvalidOperationException("点选位置不在已选范围。");
         var result=ScanLayer(tr,roots,layer);
-        if(!result.Any(m=>m.Path.SequenceEqual(path)))
+        if(!result.Any(m=>m.Path.SequenceEqual(path)&&m.Ids.Contains(member)))
             throw new InvalidOperationException("未能确认点选位置，已取消此次取层。");
         return result;
     }

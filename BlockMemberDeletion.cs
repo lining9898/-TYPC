@@ -38,16 +38,16 @@ public sealed partial class BlockLayerRemoval
         }
     }
 
-    static LayerPick PickDeletionMember(Transaction tr,ObjectId space,ObjectId[] containers,ObjectId hit)
+    static LayerPick PickDeletionMember(Transaction tr,ObjectId space,HashSet<ObjectId> targets,
+        ObjectId[] containers,ObjectId hit)
     {
-        var path=ResolveSelectionPath(tr,space,containers,true);
+        var (path,member)=ResolveMemberHit(tr,space,targets,containers,hit,deleteMember:true);
         if(path.Length==0||path.Any(id=>!Editable(tr,(Entity)tr.GetObject(id,OpenMode.ForRead))))
             throw new InvalidOperationException("请选择可见且未锁定的父块及子块。");
-        var entity=BeamPolylineGeometry.ResolvePickedEntity(tr,(Entity)tr.GetObject(hit,OpenMode.ForRead));
-        var layer=MemberLayer(tr,Definition(tr,path.Last(),deleteMember:true),entity.ObjectId);
-        if(layer.IsNull||!Editable(tr,entity))
+        var layer=MemberLayer(tr,Definition(tr,path.Last(),deleteMember:true),member);
+        if(layer.IsNull||!Editable(tr,(Entity)tr.GetObject(member,OpenMode.ForRead)))
             throw new InvalidOperationException("请点选可编辑的普通图元，保留属性和块参照。");
-        return new LayerPick{Path=path,Layer=layer,Ids=new[]{entity.ObjectId}};
+        return new LayerPick{Path=path,Layer=layer,Ids=new[]{member}};
     }
 
     static string MemberKey(LayerPick p)=>BeamLayerPreview.PathKey(p.Path.Concat(p.Ids).ToArray());
@@ -202,11 +202,17 @@ public sealed partial class BlockLayerRemoval
                             using var tr=db.TransactionManager.StartOpenCloseTransaction();
                             try
                             {
-                                var pick=PickDeletionMember(tr,db.CurrentSpaceId,containers,hit.ObjectId);
-                                if(!targets.Contains(pick.Path[0]))continue;
+                                var pick=PickDeletionMember(tr,db.CurrentSpaceId,targets,containers,hit.ObjectId);
+                                if(pick.Ids[0]!=hit.ObjectId)
+                                    ed.WriteMessage($"\n点中对象的一部分，将选中整个 {pick.Ids[0].ObjectClass.DxfName} 图元，请核对高亮。");
                                 added.Add(pick);
                             }
                             catch(InvalidOperationException ex){ed.WriteMessage("\n"+ex.Message);continue;}
+                            catch(Autodesk.AutoCAD.Runtime.Exception ex) when(ex.ErrorStatus!=ErrorStatus.UserBreak)
+                            {
+                                ed.WriteMessage($"\n无法读取点选对象（{ex.ErrorStatus}），请重新点选。");
+                                continue;
+                            }
                         }
                         var seen=new HashSet<string>(pending.Select(MemberKey));
                         added.RemoveAll(p=>!seen.Add(MemberKey(p)));
