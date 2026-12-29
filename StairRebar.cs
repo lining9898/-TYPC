@@ -43,7 +43,14 @@ internal sealed partial class StairSheet
             }
             a=p.X-x;b=p.Y-y;
             above=r.部位.Contains("吊点")||r.部位.Contains("销键")||r.部位.Contains("纵筋");
-            if(r.部位.Contains("箍"))a+=.65*(mark.Points[1].X-p.X);
+            if(r.部位.Contains("箍")){
+                // Attach to a long straight side, clear of the two hook tails.
+                if(r.长度方式=="双钩箍筋"){
+                    var edge=mark.Points.Zip(mark.Points.Skip(1),(u,v)=>(u,v))
+                        .OrderByDescending(e=>Math.Abs(e.v.X-e.u.X)).ThenBy(e=>e.u.Y).First();
+                    a=(edge.u.X+edge.v.X)/2-x;b=(edge.u.Y+edge.v.Y)/2-y;
+                }else a+=.65*(mark.Points[1].X-p.X);
+            }
         }
         targets.Add((r,a,b,above));
     }

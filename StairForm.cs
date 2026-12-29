@@ -29,6 +29,7 @@ internal sealed class StairForm:Form
         spacingHint.Text="  "+(bar==null?"选中钢筋查看排布。灰色项自动计算，双层或双排填写总根数。":
             !bar.Regular?(bar.局部定位=="未定位"?"局部加强筋按件计数，直接填写根数。":$"{bar.编号} 号  {bar.局部定位}    {bar.根数} 根    边距 {bar.局部边距:0.##} mm    纵偏 {bar.局部纵偏:0.##} mm    按锚点校核根数。"):
             error!=""?"请先修正下方提示的参数。":
+            bar.StandardHoop?$"{bar.编号} 号  {bar.排布范围}   {bar.Layout.Chain}   中心线 R{bar.折弯半径}   135° 直段 2×{bar.弯脚长} mm":
             $"{bar.编号} 号  {bar.排布范围}  {bar.Layout.Span:0.##} mm    "+
             (bar.LegacyBasis?$"旧模板{bar.根数方式}计数    ":"")+
             (bar.Layout.Layers==2?$"两层/排 {bar.Layout.PerLayer} + {bar.根数-bar.Layout.PerLayer} 根    ":"")+
@@ -165,7 +166,8 @@ internal sealed class StairForm:Form
             "左距" or "右距"=>!r.Regular||r.AutoMargin,
             "纵筋端型" or "斜段内移" or "顶面距" or "底面距" or "端头净距"=>!r.IsRun,
             "上层错距"=>r.部位?.Contains("分布")!=true,
-            "弯脚长" or "折弯半径"=>!r.AutoBend&&r.Shape!="U形",
+            "箍筋取值"=>r.长度方式!="双钩箍筋",
+            "弯脚长" or "折弯半径"=>r.StandardHoop||(!r.AutoBend&&r.Shape!="U形"),
             "局部定位"=>r.Regular,
             "底下边距"=>r.局部定位!="销键回弯",
             "局部边距"=>r.局部定位=="未定位",
@@ -202,7 +204,10 @@ internal sealed class StairForm:Form
                 Column("层位","自动","上层","下层");Column("顶段");Column("底段");Column("钩角");Column("销键端","两端","顶端","底端");g.Columns["钩角"].HeaderText="钩角 °";
                 Column("纵筋端型","两端折弯","仅底折弯","仅顶折弯","斜直筋");
                 Column("斜段内移");Column("顶面距");Column("底面距");Column("端头净距");
-                Column("折弯半径");Column("弯脚长");Column("上层错距");
+                Column("箍筋取值","规范","手填");Column("折弯半径");Column("弯脚长");Column("上层错距");
+                g.Columns["折弯半径"].HeaderText="中心线R";
+                g.Columns["箍筋取值"].ToolTipText="双钩箍筋按 GB 50666 第 5.3.4、5.3.6 条取值。并筋、搭接或特殊做法请按设计手填。";
+                g.Columns["弯脚长"].ToolTipText="双钩箍筋每个 135° 弯钩末端的平直长度，单位 mm。";
                 Column("局部定位","未定位","销键回弯","吊点弯筋","吊点横筋");
                 Column("局部边距");Column("底下边距");Column("局部纵偏");Column("局部半径");Column("局部端扣");
                 Column("对照单长");Column("单长差值");Column("首跨");Column("尾跨");
@@ -229,6 +234,11 @@ internal sealed class StairForm:Form
                     if(e.RowIndex<0||e.ColumnIndex<0||g.Rows[e.RowIndex].DataBoundItem is not StairBar bar)return;
                     var key=g.Columns[e.ColumnIndex].Name;
                     if(key=="形状"&&!bar.ChooseShape)e.Value=bar.Shape;
+                    if(key=="箍筋取值"&&bar.长度方式!="双钩箍筋"||
+                       (key is "折弯半径" or "弯脚长")&&!bar.AutoBend&&bar.Shape!="U形"){
+                        e.Value="—";e.FormattingApplied=true;
+                        e.CellStyle.BackColor=Color.FromArgb(234,240,243);return;
+                    }
                     if(key=="单长差值"&&bar.对照单长>0&&Math.Abs(bar.料表单长-bar.对照单长)>=.5){
                         e.CellStyle.BackColor=Color.MistyRose;e.CellStyle.ForeColor=Color.Firebrick;return;
                     }
@@ -361,7 +371,7 @@ internal sealed class StairForm:Form
         }
         add.Click+=(_,_)=>Pick(false);edit.Click+=(_,_)=>Pick(true);
         Heading("  L1 从踏步高端量起，居中取半步。H1 为横距或侧面下距。");
-        Heading("  侧面吊环用「距斜板底」沿板底法线定位，默认 75 mm。立面偏移另计。");
+        Heading("  侧面吊环长边平行斜板底。「距斜板底」沿法线量取，默认 75 mm。");
         Heading("  镜像按梯宽中心复制。外部/示意行可用「修改选中埋件」替换。");
         var library=new Button{Text="选择埋件 DWG 目录",Left=6,Top=pos,Width=170,Height=32};
         var clear=new Button{Text="卸载外部图库",Left=185,Top=pos,Width=140,Height=32};
@@ -386,19 +396,23 @@ internal sealed class StairForm:Form
         var modes=new ComboBox{Left=145,Top=pos,Width=166,DropDownStyle=ComboBoxStyle.DropDownList};
         modes.Items.AddRange(new[]{"规格与数量","形状与长度","中心线料表","定位与端段","布筋与边距","纵筋端型","弯折与定位","局部加强筋","单长对照","全部参数"});modes.SelectedIndex=0;
         var clearBar=new Button{Text="取消高亮",Left=318,Top=pos-2,Width=146,Height=28};
-        page.Controls.AddRange(new Control[]{groups,modes,clearBar});pos+=33;
+        var standard=new Button{Text="端箍按规范",Left=470,Top=pos-2,Width=125,Height=28};
+        page.Controls.AddRange(new Control[]{groups,modes,clearBar,standard});pos+=33;
         var bars=Grid(Spec.Bars);
         void Columns(){
             string[] fields={"等级 直径 布筋方式 间距 根数 实际间距","长度方式 形状 分段 单长 调整 总长米","直径 根数 中心线公式 公式参数 料表单长 总长米","层位 左距 右距 顶段 底段 钩角 销键端","布筋方式 间距 根数 实际间距 左距 右距 末端余量 首跨 尾跨",
                 "层位 纵筋端型 斜段内移 顶面距 底面距 端头净距",
-                "长度方式 折弯半径 弯脚长 上层错距 调整 单长",
+                "直径 长度方式 箍筋取值 折弯半径 弯脚长 上层错距 调整 单长",
                 "局部定位 局部边距 底下边距 局部纵偏 局部半径 局部端扣 钩角 销键端",
                 "根数 单长 对照单长 单长差值 调整 总长米",""};
             foreach(string key in new[]{"左距","右距"})
                 bars.Columns[key].Width=modes.SelectedIndex==4?48:65;
+            foreach(string key in new[]{"调整","单长","折弯半径","弯脚长"})
+                bars.Columns[key].Width=modes.SelectedIndex!=6?74:key is "调整" or "单长"?48:60;
             var keep=fields[modes.SelectedIndex].Split(' ');
             foreach(DataGridViewColumn col in bars.Columns)
-                col.Visible=col.Frozen||modes.SelectedIndex==fields.Length-1||keep.Contains(col.Name);
+                col.Visible=col.Frozen||modes.SelectedIndex==fields.Length-1||
+                    (keep.Contains(col.Name)&&!(groups.Text=="端部"&&col.Name=="上层错距"));
         }
         modes.SelectedIndexChanged+=(_,_)=>{if(bars.EndEdit())Columns();};
         groups.SelectedIndexChanged+=(_,_)=>{
@@ -407,7 +421,16 @@ internal sealed class StairForm:Form
             bars.AllowUserToAddRows=bars.AllowUserToDeleteRows=all;
             bars.DataSource=all?Spec.Bars:new System.ComponentModel.BindingList<StairBar>(Spec.Bars.Where(r=>r.Group==groups.Text).ToList());
             activeBar=bars.CurrentRow?.DataBoundItem as StairBar;
-            RefreshSheet();
+            Columns();RefreshSheet();
+        };
+        standard.Click+=(_,_)=>{
+            if(!bars.EndEdit())return;
+            if(Spec.ApplyHoopDefaults()==0){
+                status.Text="未找到可切换的顶部或底部箍筋，手填单长、固定单长和独立公式保持原设置。";
+                return;
+            }
+            groups.SelectedIndex=2;modes.SelectedIndex=6;
+            RefreshSheet();bars.Refresh();
         };
         clearBar.Click+=(_,_)=>{activeBar=null;bars.ClearSelection();ShowSpacing();viewer.Highlight(activeBar);preview.Invalidate();};
         Columns();activeBar=null;
@@ -416,6 +439,7 @@ internal sealed class StairForm:Form
         page.Controls.Add(spacingHint);pos+=33;
         Heading("  两端调距保持中间间距。首跨调距从右端起排，余量留在首跨。");
         Heading("  选行高亮。纵筋顶段、底段填 0 自动计算，取消折弯请改端型。");
+        Heading("  双钩 135°，每钩直段取 10d 与 75 mm 较大值。特殊做法可手填。");
         Heading("  吊点弯筋按 TB-1 外包尺寸填写，端扣及半径须复核。");
         Heading("  中心线料表按样图 b1、b2 等外皮尺寸输入，D 为弯曲内径，d 取钢筋直径。");
         Heading("  分段求和示例 90+1140+90。手填单长含调整，0 表示待核。");

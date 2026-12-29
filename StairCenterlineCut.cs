@@ -17,6 +17,17 @@ public partial class StairBar
     public bool ShouldSerialize公式参数() => !string.IsNullOrWhiteSpace(公式参数);
     public double 料表单长 => UsesCenterlineFormula ? CenterlineCut().length : 单长;
 
+    // Share the same input order and decimal parsing with the schedule sketch.
+    double[] FormulaValues()=>(公式参数??"").Split('+','＋').Select(part=>
+        double.TryParse(part.Trim(),NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out double value)?value:0).ToArray();
+
+    internal double[] FormulaSegments(){
+        var values=FormulaValues();
+        // Exclude the bend diameter D and, for a double bend, both angles.
+        int extra=中心线公式 switch{"直筋"=>0,"双弯折"=>3,_=>1};
+        return values.Take(values.Length-extra).ToArray();
+    }
+
     internal (double length,string error) CenterlineCut()
     {
         int shape=Array.IndexOf(CenterlineShapes,中心线公式);
@@ -29,8 +40,7 @@ public partial class StairBar
             _=>""
         };
         if(keys=="")return (0,"请选择有效的中心线公式");
-        var values=(公式参数??"").Split('+','＋').Select(part=>
-            double.TryParse(part.Trim(),NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out double value)?value:0).ToArray();
+        var values=FormulaValues();
         if(values.Length!=keys.Split('+').Length||values.Any(n=>!(n>0&&n<1e6)))
             return (0,"公式参数按 "+keys+" 输入正数，用 + 分隔");
         if(shape==8&&(values[4]>=180||values[5]>=180))

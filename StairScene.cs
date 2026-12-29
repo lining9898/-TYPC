@@ -34,7 +34,8 @@ internal sealed partial class StairScene
             var p=item.part;
             double z=s.PartElevation(p,item.x);
             int first=Lines.Count;
-            Fitting(p.Model,new(item.x,item.y,z),p.位置=="踏面"?0:item.y==0?-1:1);
+            Fitting(p.Model,new(item.x,item.y,z),p.位置=="踏面"?0:item.y==0?-1:1,
+                p.SideHook&&p.Model!=null?s.SoffitDirection:(1d,0d));
             if(p.Model!=null)Members.Add((first,Lines.Count,"埋件 "+p.代号+" #"+(PartCount+1),null));
             PartCount++;
         }
@@ -56,8 +57,9 @@ internal sealed partial class StairScene
         if(count!=r.根数)Unplaced.Add(r.编号);
         BarCount+=count;
     }
-    void Fitting(EmbedModel? m,StairPoint at,int side){
-        StairPoint P(double u,double v,double h)=>side==0?new(at.X+u,at.Y+v,at.Z+h):new(at.X+u,at.Y+side*h,at.Z+v);
+    void Fitting(EmbedModel? m,StairPoint at,int side,(double x,double z) axis){
+        StairPoint P(double u,double v,double h)=>side==0?new(at.X+u,at.Y+v,at.Z+h):
+            new(at.X+u*axis.x-v*axis.z,at.Y+side*h,at.Z+u*axis.z+v*axis.x);
         void Rod(StairPoint a,StairPoint b,double d)=>Lines.Add((a,b,d,StairLayer.Fittings,null,0));
         if(m==null){
             External++;Rod(P(-30,0,0),P(30,0,0),8);Rod(P(0,-30,0),P(0,30,0),8);return;

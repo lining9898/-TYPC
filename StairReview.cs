@@ -34,7 +34,7 @@ public partial class StairSpec
                 case 3:
                     r.长度方式="弯折分布筋";r.布筋方式="首跨调距";r.左距=176.032;r.右距=50;r.间距=200;break;
                 case 5:case 7:
-                    r.长度方式="双钩箍筋";r.布筋方式="两端调距";r.间距=150;
+                    r.长度方式="双钩箍筋";r.箍筋取值="规范";r.布筋方式="两端调距";r.间距=150;
                     r.左距=r.右距=i==4?60:45;break;
                 case 8:
                     r.直径=10;r.局部定位="销键回弯";r.局部边距=45;r.底下边距=47;
@@ -73,6 +73,17 @@ public partial class StairSpec
             yield return "销键孔临近槽口或斜板折点，三维仅示意该孔孔口，请复核节点。";
         foreach(var entry in RunWarnings())yield return entry;
         foreach(var r in Bars){
+            if(r.长度方式=="双钩箍筋"){
+                if(r.UsesCenterlineFormula)
+                    yield return $"{r.编号} 号料表单长使用独立公式，弯钩尺寸未同步，请核对或将中心线公式改为原方式。";
+                if(!r.StandardHoop){
+                    var basis=HoopDefaults(r);
+                    if(basis.radius==0)
+                        yield return $"{r.编号} 号 {r.Grade} 请按项目要求复核手填半径和弯脚长。";
+                    else if(r.折弯半径<basis.radius||r.弯脚长<basis.tail)
+                        yield return $"{r.编号} 号手填值小于双钩参考值，请复核中心线 R{basis.radius}、每钩直段 {basis.tail} mm。";
+                }
+            }
             if(r.对照单长>0&&Math.Abs(r.料表单长-r.对照单长)>=.5)
                 yield return $"{r.编号} 号单长 {r.料表单长:0.#}，对照 {r.对照单长:0.#}，差 {r.单长差值} mm。";
             if(r.Shape=="U形"&&r.部位.Contains("分布")&&r.根数>=2&&Math.Abs(r.上层错距)<r.直径)

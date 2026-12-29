@@ -3,6 +3,47 @@ using System.Text.Json;
 
 int checks = 0;
 {
+    var s=StairSpec.NewFlight();
+    var top=s.Bars.Single(b=>b.编号=="5");
+    var lower=s.Bars.Single(b=>b.编号=="7");
+    var longitudinal=s.Bars.Single(b=>b.编号=="4");
+    top.直径=10;
+    AssertRole("auto R25 and 100 at d10",s.Check()==""&&top.StandardHoop&&top.折弯半径==25&&top.弯脚长==100,true);
+    AssertRole("end spacing uses updated R on first check",longitudinal.Layout.Start==s.保护层+30,true);
+    AssertRole("opposite end unchanged",lower.折弯半径==20&&lower.弯脚长==80,true);
+    var dims=s.BendDimensions(top);
+    var expected=2*(dims[0]+dims[1])-8*(25+5)+3*Math.PI*25+200;
+    AssertRole("d10 cut includes two straight tails plus 540 degrees",Math.Abs(expected-s.BendLength(top))<1e-6&&top.料表单长==Math.Round(expected),true);
+    AssertRole("schedule d10 callout",new StairSheet(s).Marks.Any(m=>m.Bar==top&&m.Text=="钩 2×100  R25"),true);
+    top.直径=6;
+    AssertRole("75mm minimum",s.Check()==""&&top.折弯半径==15&&top.弯脚长==75,true);
+    longitudinal.直径=26;
+    AssertRole("inner dia accommodates longitudinal",s.HoopDefaults(top).radius==16,true);
+    longitudinal.直径=12;
+    top.等级="HPB300";
+    AssertRole("round up to whole mm",s.HoopDefaults(top).radius==11,true);
+    top.等级="HRB500E";top.直径=8;
+    AssertRole("500 grade",s.Check()==""&&top.折弯半径==28&&top.弯脚长==80,true);
+    top.直径=28;
+    AssertRole("500 grade threshold",s.HoopDefaults(top).radius==112,true);
+    top.直径=12;top.等级="HRB400";
+    AssertRole("do not silently shorten hook",s.Check().Contains("弯钩超出")&&top.弯脚长==120,true);
+    top.直径=8;top.等级="待核";
+    AssertRole("unsupported grade requires input",s.Check().Contains("暂无自动弯折规则"),true);
+    top.箍筋取值="手填";top.折弯半径=22;top.弯脚长=85;
+    AssertRole("manual dimensions",s.Check()==""&&top.折弯半径==22&&top.弯脚长==85,true);
+    top.等级="HRB400";top.直径=10;
+    AssertRole("manual below reference is flagged",s.Check()==""&&s.Review().Any(msg=>msg.Contains("R25")&&msg.Contains("100")),true);
+    var ser=new System.Xml.Serialization.XmlSerializer(typeof(StairSpec));
+    using var mem=new MemoryStream();ser.Serialize(mem,s);mem.Position=0;
+    var copy=(StairSpec)ser.Deserialize(mem)!;
+    copy.Bars[6].直径=10;
+    AssertRole("manual and automatic XML reload",copy.Check()==""&&!copy.Bars[4].StandardHoop&&copy.Bars[4].折弯半径==22&&copy.Bars[4].弯脚长==85&&copy.Bars[6].折弯半径==25,true);
+    var old=StairSpec.ForSchedule();
+    old.Bars[4].中心线公式="矩形箍";old.Bars[4].公式参数="360+140+32";
+    AssertRole("upgrade keeps independent formula",old.ApplyHoopDefaults()==1&&old.Check()==""&&old.Bars[6].StandardHoop&&old.Bars[4].长度方式=="顶部箍筋",true);
+}
+{
     var flight=StairSpec.NewFlight();
     AssertRole("new stair valid",flight.Check()=="",true);
     var sheetDefault=new StairSheet(flight);
@@ -13,6 +54,21 @@ int checks = 0;
         !sheetDefault.Marks.Any(m=>m.Text.Contains("吊筋平面定位图")),true);
     var model=new StairScene(flight);
     AssertRole("all default bars have geometry",model.BarCount==102&&model.BarCount==flight.Bars.Sum(r=>r.根数)&&model.Unplaced.Count==0,true);
+    foreach(var r in flight.Bars.Where(r=>r.部位.Contains("箍"))){
+        var axis=flight.HoopAxis(r);
+        AssertRole("new stirrup uses bent length "+r.编号,r.长度方式=="双钩箍筋"&&
+            r.单长==Math.Round(flight.BendLength(r),MidpointRounding.AwayFromZero),true);
+        var outline=sheetDefault.Marks.Single(m=>m.Bar==r&&m.Closed&&m.Layer=="预制楼梯_加强筋");
+        AssertRole("one round corner double hook outline "+r.编号,axis.Length>100&&outline.Points.Length==axis.Length*2&&
+            Math.Abs(Math.Sqrt(Math.Pow(outline.Points[0].X-outline.Points[^1].X,2)+Math.Pow(outline.Points[0].Y-outline.Points[^1].Y,2))-r.直径)<.005,true);
+        AssertRole("both 135 degree hook legs "+r.编号,Math.Abs(axis[1].x-axis[0].x-r.弯脚长/Math.Sqrt(2))<.001&&
+            Math.Abs(axis[1].y-axis[0].y-r.弯脚长/Math.Sqrt(2))<.001&&
+            Math.Abs(axis[^2].x-axis[^1].x-r.弯脚长/Math.Sqrt(2))<.001&&
+            Math.Abs(axis[^2].y-axis[^1].y-r.弯脚长/Math.Sqrt(2))<.001,true);
+        AssertRole("3D and schedule follow the same hooks "+r.编号,
+            model.Lines.Count(l=>l.bar==r)==(axis.Length-1)*r.根数&&
+            sheetDefault.Marks.Any(m=>m.Bar==r&&m.Text=="钩 2×80  R20"),true);
+    }
     AssertRole("anchored counts",flight.Bars.Where(r=>!r.Regular).Select(r=>flight.AnchoredCount(r)).SequenceEqual(new[]{4,4,8,2}),true);
     AssertRole("new lengths preserve schedule",flight.Bars.Skip(7).Take(4).Select(r=>r.单长).SequenceEqual(new[]{694d,710,859,1165}),true);
     AssertRole("legacy unplaced kept",StairSpec.ForSchedule().Bars.Count(r=>!r.Regular&&r.局部定位=="未定位")==4,true);
@@ -153,6 +209,7 @@ int checks = 0;
     hook.居中=false;hook.L1=82;hook.镜像=true;
     foreach(double distance in new[]{75d,62}){
         hook.距斜板底=distance;
+        s.b=distance==75?260:285;
         AssertRole("side hook input valid",s.Check()=="",true);
         var preview=new StairSheet(s,0);
         var centreX=s.b1+(s.N-1-hook.踏步)*s.b+82;
@@ -161,10 +218,35 @@ int checks = 0;
         double normal=(centreZ-(s.H-s.t1)+(centreX-s.X0)*s.Slope)/Math.Sqrt(1+s.Slope*s.Slope);
         AssertRole("hook station and soffit distance",Math.Abs(normal-distance)<.001&&
             preview.Inserts.Count(i=>i.key=="DH-LM"&&Math.Abs(i.at.X-centreX)<.01)==2,true);
+        var model=hook.Model!;
+        var outline=left.geometry[0].Points;
+        var dx=outline[1].X-outline[0].X;var dz=outline[1].Y-outline[0].Y;
+        AssertRole("side hook long edge follows soffit",dx>0&&dz<0&&Math.Abs(dz+dx*s.Slope)<.001&&
+            Math.Abs(Math.Sqrt(dx*dx+dz*dz)-(model.Width+40))<.001,true);
+        var holes=left.geometry.Where(m=>m.Radius>0).Select(m=>m.Points[0]).ToArray();
+        AssertRole("hook legs centered",holes.Length==2&&Math.Abs(holes[0].X+holes[1].X)<.001&&
+            Math.Abs(holes[0].Y+holes[1].Y)<.001,true);
         var scene=new StairScene(s);
-        AssertRole("3D hook follows side view",scene.Lines.Where(line=>line.layer==StairLayer.Fittings&&line.diameter==14&&
-            Math.Abs(line.a.X-centreX)<120).Any(line=>Math.Abs(line.a.Z-centreZ)<.001),true);
+        var legs=scene.Lines.Where(line=>line.layer==StairLayer.Fittings&&line.diameter==14&&
+            Math.Abs(line.a.X-centreX)<120&&Math.Abs(line.b.Y-line.a.Y)>model.Depth*.75).ToArray();
+        AssertRole("3D hook legs still extend into both faces",legs.Length==4&&legs.Count(l=>l.b.Y>l.a.Y)==2&&
+            legs.All(l=>l.b.Y>0&&l.b.Y<s.B&&l.a.Z==l.b.Z&&l.a.X==l.b.X),true);
+        AssertRole("3D hook matches both side-view circles",holes.All(p=>legs.Count(l=>
+            Math.Abs(l.a.X-centreX-p.X)<.001&&Math.Abs(l.a.Z-centreZ-p.Y)<.001)==2),true);
+        var plans=preview.Inserts.Where(i=>i.key=="DH-LM"&&Math.Abs(i.at.X-centreX)<.01).ToArray();
+        AssertRole("plan uses projected width and mirrors only depth",plans.Count(i=>i.flip)==1&&plans.All(i=>
+            Math.Abs(i.geometry[0].Points[0].X-(model.Width-model.Diameter)/2/Math.Sqrt(1+s.Slope*s.Slope))<.001),true);
+        var body=new StairSheet(s);
+        var drawn=body.Inserts.First(i=>i.key=="DH-PM");
+        AssertRole("CAD block matches preview orientation",drawn.geometry[0].Points.SequenceEqual(outline),true);
+        var pin=preview.Inserts.First(i=>i.key=="DJ-LM");
+        AssertRole("tread pin remains upright",pin.geometry[0].Points.SequenceEqual(
+            s.Parts.First(p=>p.Model?.Kind=="DJ").Model!.Shape(false)[0].Points),true);
     }
+    s.埋件详图=true;
+    var detail=new StairSheet(s);
+    AssertRole("side hook catalog detail stays unrotated",detail.Inserts.Where(i=>i.key=="DH-PM")
+        .Any(i=>i.geometry[0].Points[0].Y==i.geometry[0].Points[1].Y),true);
     hook.距斜板底=-1;
     AssertRole("negative hook offset invalid",s.Check().Contains("距斜板底"),true);
 }
@@ -317,7 +399,10 @@ int checks = 0;
     b.分段="300+94+300";c.分段="305 ＋ 100 ＋ 305";d.分段="120+370+249+120";
     AssertRole("verify fixed lengths",s.Check()==""&&b.单长==694&&c.单长==710&&d.单长==859,true);
     var marks=new StairSheet(s,4).Marks;
-    AssertRole("shapes only in schedule",!marks.Any(m=>m.Text.StartsWith("弧长 ")||m.Text=="370"||m.Text=="249"||m.Text=="120")&&
+    string[] Segments(StairBar bar)=>marks.Where(m=>m.Layer=="构件_钢筋小样尺寸"&&m.Bar==bar).Select(m=>m.Text).ToArray();
+    AssertRole("return bar segments",Segments(b).SequenceEqual(new[]{"300","弧长 94","300"})&&
+        Segments(c).SequenceEqual(new[]{"305","弧长 100","305"}),true);
+    AssertRole("hook segments",Segments(d).SequenceEqual(new[]{"120","370","249","120"})&&
         new[]{b,c,d}.All(row=>marks.Any(m=>m.Layer=="构件_钢筋形状"&&m.Bar==row)),true);
     b.分段="300+95+300";
     AssertRole("fixed delta",s.Check().Contains("+1 mm")&&b.单长==694,true);
@@ -394,7 +479,8 @@ int checks = 0;
     var u=spec.Bars[2];u.长度方式="分段求和";u.形状="U形";u.分段="90+1140+90";u.调整=-20;
     AssertRole("U bar nominal dimensions and net length",spec.Check()==""&&u.单长==1300,true);
     var list=new StairSheet(spec,4).Marks;
-    AssertRole("no sketch labels",!list.Any(m=>m.Text=="90"||m.Text=="1140"||m.Layer=="构件_钢筋小样尺寸"),true);
+    AssertRole("U shape shows both legs and span",list.Where(m=>m.Bar==u&&m.Layer=="构件_钢筋小样尺寸").Select(m=>m.Text).SequenceEqual(new[]{"90","1140","90"}),true);
+    AssertRole("no dimensions invented from fixed length",list.Any(m=>m.Bar==spec.Bars[7]&&m.Text=="分段待填"),true);
     var stirrups=list.Where(m=>m.Layer=="构件_钢筋形状"&&m.Bar?.部位.Contains("箍")==true).ToArray();
     AssertRole("two 135 degree tails",stirrups.Length==2&&stirrups.All(m=>!m.Closed&&m.Points.Length>100&&
         Math.Abs((m.Points[1].Y-m.Points[0].Y)-(m.Points[1].X-m.Points[0].X))<.01&&
@@ -405,12 +491,45 @@ int checks = 0;
     u.分段="90.5+1140.4+90.6";u.调整=0;
     AssertRole("schedule rounding preserves data",spec.Check()==""&&u.单长==1321.5,true);
     var rounded=new StairSheet(spec,4).Marks;
-    AssertRole("round half up in mm",!rounded.Any(m=>m.Text=="91"||m.Text=="1140")&&rounded.Any(m=>m.Text=="1322"),true);
+    AssertRole("round half up in mm",rounded.Where(m=>m.Bar==u&&m.Layer=="构件_钢筋小样尺寸")
+        .Select(m=>m.Text).SequenceEqual(new[]{"91","1140","91"})&&rounded.Any(m=>m.Text=="1322"),true);
     AssertRole("keep total metres",rounded.Any(m=>m.Text==u.总长米.ToString("0.####")),true);
     u.分段="90+1140";AssertRole("missing leg",spec.Check()!="",true);
     u.形状="L形";AssertRole("two legs",spec.Check()=="",true);
     spec.钢筋表=false;
-    AssertRole("hidden schedule",new StairSheet(spec).Marks.Any(m=>m.Layer=="构件_钢筋形状"),false);
+    AssertRole("hidden schedule",new StairSheet(spec).Marks.Any(m=>m.Layer is "构件_钢筋形状" or "构件_钢筋小样尺寸"),false);
+}
+{
+    const string dimensions="构件_钢筋小样尺寸";
+    foreach(var s in new[]{StairSpec.NewFlight(),StairSpec.Tb1()}){
+        AssertRole("sample valid for sketch",s.Check()=="",true);
+        var preview=new StairSheet(s,4).Marks;
+        var drawing=new StairSheet(s).Marks;
+        var h=s.字高*s.比例;
+        for(int i=0;i<s.Bars.Count;i++){
+            var r=s.Bars[i];
+            var labels=preview.Where(m=>m.Bar==r&&m.Layer==dimensions).ToArray();
+            AssertRole("matching labels in drawing "+r.编号,labels.Length>0&&labels.Select(m=>m.Text).SequenceEqual(
+                drawing.Where(m=>m.Bar==r&&m.Layer==dimensions&&!m.PreviewOnly).Select(m=>m.Text)),true);
+            AssertRole("labels fit shape cell "+r.编号,labels.All(m=>m.Centered&&m.MaxWidth>0&&
+                m.Points[0].X-m.MaxWidth/2>=27*h&&m.Points[0].X+m.MaxWidth/2<=48*h&&
+                Math.Abs(m.Points[0].Y+(4.8+i*5)*h)+m.Height/2<=2.5*h),true);
+        }
+    }
+    var spec=StairSpec.NewFlight();
+    var first=spec.Bars[0];
+    foreach(var formula in StairBar.CenterlineShapes.Skip(1)){
+        first.中心线公式=formula;
+        first.公式参数=formula switch{
+            "直筋"=>"2345","双弯折"=>"321＋1222＋432＋48＋22＋38",
+            "矩形箍" or "135°双钩"=>"321+1222+48","角开口双钩箍"=>"321+1222+432+48",
+            _=>"321+1222+432+87+48"
+        };
+        AssertRole("formula valid "+formula,spec.Check()=="",true);
+        var labels=new StairSheet(spec,4).Marks.Where(m=>m.Bar==first&&m.Layer==dimensions).Select(m=>m.Text).ToArray();
+        AssertRole("formula lengths only "+formula,first.FormulaSegments().All(n=>labels.Any(t=>t.EndsWith(n.ToString())))&&
+            !labels.Any(t=>t=="48"||t=="22"||t=="38"),true);
+    }
 }
 {
     var s=StairSpec.ForSchedule();

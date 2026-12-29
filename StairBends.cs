@@ -9,11 +9,58 @@ public partial class StairBar
     public double 上层错距 {get;set;}     // along the inclined axis, positive downhill
     public double 折弯半径 {get;set;}=20;  // centreline radius
     public double 弯脚长 {get;set;}=80;   // outside U-leg dimension, or straight hook tail
+    // No mode in a legacy XML means the stored dimensions belong to the project.
+    public string 箍筋取值 {get;set;}="手填";
+    public bool ShouldSerialize箍筋取值()=>箍筋取值!="手填";
+    internal bool StandardHoop=>长度方式=="双钩箍筋"&&箍筋取值=="规范";
     internal bool AutoBend=>长度方式=="弯折分布筋"||长度方式=="双钩箍筋";
 }
 
 public partial class StairSpec
 {
+    internal int ApplyHoopDefaults(){
+        int count=0;
+        foreach(var r in Bars){
+            if(r.部位 is not ("顶部箍筋" or "底部箍筋")||
+               r.长度方式 is not ("顶部箍筋" or "底部箍筋" or "双钩箍筋")||r.UsesCenterlineFormula)continue;
+            r.长度方式="双钩箍筋";
+            r.箍筋取值="规范";
+            count++;
+        }
+        return count;
+    }
+
+    // L20G302 pp. 2, 7, 13–14. GB 50666-2011 5.3.4 gives the INSIDE diameter.
+    // Use the 135-degree seismic/special-detail case of 5.3.6 for both tails.
+    internal (double radius,double tail) HoopDefaults(StairBar r){
+        double d=r.直径;
+        double factor=r.Grade switch{
+            "HPB300"=>2.5,
+            "HRB335" or "HRB400" or "HRB400E" or "HRBF400" or "HRBF400E"=>4,
+            "HRB500" or "HRB500E" or "HRBF500" or "HRBF500E"=>d<28?6:7,
+            _=>0
+        };
+        if(factor==0)return (0,0);
+        bool top=r.部位.Contains("顶部");
+        double longitudinal=Bars.Where(b=>b.AutoMargin&&b.部位.Contains("顶部")==top)
+            .Select(b=>b.直径).DefaultIfEmpty(0).Max();
+        double inside=Math.Max(factor*d,longitudinal);
+        return (Math.Ceiling((inside+d)/2),Math.Ceiling(Math.Max(10*d,75)));
+    }
+
+    // Resolve both cages before placing any longitudinal bars, regardless of row order.
+    string ResolveHoops(){
+        foreach(var r in Bars.Where(b=>b.长度方式=="双钩箍筋")){
+            if(r.箍筋取值=="手填")continue;
+            if(!r.StandardHoop)return r.编号+" 号请选择箍筋取值方式";
+            var value=HoopDefaults(r);
+            if(value.radius==0)return $"{r.编号} 号 {r.Grade} 暂无自动弯折规则，请在弯折与定位中改为手填并复核";
+            r.折弯半径=value.radius;
+            r.弯脚长=value.tail;
+        }
+        return "";
+    }
+
     // Accumulate exact line and circular arc lengths while producing preview chords.
     // Rounding a chord sum or first rounding to 0.1 mm changes the TB-1 stirrup totals.
     sealed class BendPath
@@ -100,7 +147,7 @@ public partial class StairSpec
     }
     // Schematic proportions in the schedule keep both hook tails legible at paper scale.
     internal static (double x,double y)[] HoopSketch(bool sideOpening){
-        if(!sideOpening)return HookedHoop(4,1,17,4,.5,1.85).Points.ToArray();
+        if(!sideOpening)return HookedHoop(4,1.32,17,3.68,.44,1.52).Points.ToArray();
         var path=new BendPath();
         double d=.5/Math.Sqrt(2),tail=1.25/Math.Sqrt(2);
         path.To(4.5-d+tail,3.5-d-tail);
@@ -143,7 +190,7 @@ public partial class StairSpec
             if(!r.部位.Contains("箍")||r.Group!="端部")return "双钩箍筋用于顶部或底部箍筋";
             double side=Math.Min(dims[0],dims[1]);
             if(side<=corner*2)return "箍筋直段不足，请核对折弯半径或端部宽厚";
-            if(corner+(r.弯脚长+r.折弯半径)/Math.Sqrt(2)>side-r.直径/2)return "弯钩超出箍筋外框";
+            if(corner+(r.弯脚长+r.折弯半径)/Math.Sqrt(2)>side-r.直径/2)return $"弯钩超出箍筋外框，请复核端板尺寸、保护层和钢筋规格（中心线 R{r.折弯半径}，直段 {r.弯脚长} mm）";
         }else{
             if(!r.部位.Contains("分布"))return "弯折分布筋用于梯板分布筋";
             if(dims.Length!=3||dims[0]<=corner||dims[2]<=corner||dims[1]<=2*corner)return "U 形尺寸不足，请核对折弯半径和弯脚长";

@@ -124,11 +124,23 @@ internal sealed partial class StairSheet
             Center(cx,s.H-2.8*h,(n==s.N?"步高  ":"等高段  ")+Repeat(n,s.Rise,"级"),width,7,.86,Steps);
         }
     }
-    bool Symbol(StairPart part,bool plan,double px,double py,bool flip=false){
+    bool Symbol(StairPart part,bool plan,double px,double py,bool flip=false,bool installed=false){
         var model=part.Model;
         string key=(model?.Kind??part.代号)+(plan?"-PM":"-LM");
         List<StairMark> items;
-        if(model!=null)items=model.Shape(plan);
+        if(model!=null){
+            items=model.Shape(plan);
+            if(installed&&part.SideHook){
+                var axis=s.SoffitDirection;
+                // For a side fitting the local face symbol (PM) is seen in
+                // elevation. The top view (LM) projects the same inclined width.
+                // Apply only to fresh geometry, leaving the catalog detail upright.
+                foreach(var mark in items)
+                    mark.Points=mark.Points.Select(p=>plan?
+                        new P((float)(p.X*axis.x-p.Y*axis.z),(float)(p.X*axis.z+p.Y*axis.x)):
+                        new P((float)(p.X*axis.x),p.Y)).ToArray();
+            }
+        }
         else if(!StairSymbols.Items.TryGetValue(key,out items!))return false;
         Inserts.Add((key,Pt(px,py),flip,items));
         foreach(var m in items)Marks.Add(new StairMark{
@@ -176,7 +188,7 @@ internal sealed partial class StairSheet
         foreach(var item in fittings){
             bool planSymbol=item.part.Model==null||item.part.位置=="踏面";
             bool flip=item.y==0&&(item.part.Model==null||item.part.位置!="踏面");
-            if(!Symbol(item.part,planSymbol,item.x,item.y,flip))Circle(item.x,item.y,h*.48);
+            if(!Symbol(item.part,planSymbol,item.x,item.y,flip,installed:true))Circle(item.x,item.y,h*.48);
             if(placement){
                 Label(item.x+h*.5,item.y+h*.45,item.part.代号+" "+item.part.Model?.Designation,3,.8);
                 continue;
@@ -262,7 +274,7 @@ internal sealed partial class StairSheet
             var projections=s.Locations().Select(item=>(item.part,item.x,z:s.PartElevation(item.part,item.x)));
             foreach(var m in projections.GroupBy(q=>new{q.x,q.z,q.part.代号,tread=q.part.位置=="踏面"}).Select(g=>g.First())){
                 var p=m.part;
-                if(Symbol(p,p.Model!=null&&p.位置!="踏面",m.x,m.z))continue;
+                if(Symbol(p,p.Model!=null&&p.位置!="踏面",m.x,m.z,installed:true))continue;
                 if(p.位置=="踏面")Line(m.x,m.z,m.x,m.z-h*1.5,4,Parts);
                 else Circle(m.x,m.z,h*.48);
             }
@@ -530,7 +542,7 @@ internal sealed partial class StairSheet
                 left+=widths[i];
             }
         }
-        Grid(2.3,"编号","部位","钢筋型号","直径","根数","钢筋形状","单长 mm","总长 m","重量 kg");
+        Grid(2.3,"编号","部位","钢筋型号","直径","根数","钢筋形状（分段 mm）","单长 mm","总长 m","重量 kg");
         y-=2.3*h;
         foreach(var r in s.Bars){
             int first=Marks.Count;
@@ -547,52 +559,97 @@ internal sealed partial class StairSheet
         void Stroke(params (double x,double y)[] points)=>
             Path("构件_钢筋形状",1,false,points.Select(p=>((27+p.x)*h,(p.y-5)*h)).ToArray());
 
+        // Local sketch coordinates are in text heights, from the lower left
+        // of the 21 x 5 cell. Keep every value editable as a separate CAD text.
+        void Text(double u,double v,string value,double width=4.5)=>
+            Center((27+u)*h,(v-5)*h,value,width*h,4,.78,"构件_钢筋小样尺寸");
         string shape=r.UsesCenterlineFormula?r.中心线公式:r.Shape;
+        var dims=r.UsesCenterlineFormula?r.FormulaSegments():s.NominalSegments(r);
+        void D(int i,double u,double v,double width=4.5,string prefix=""){
+            if(i<dims.Length)Text(u,v,prefix+Millimetres(dims[i]),width);
+        }
+        // A four-input formula does not specify which part of the small
+        // schematic each b-value occupies. Preserve their input labels.
+        void FormulaRow(double v){
+            for(int i=0;i<dims.Length;i++)
+                D(i,(i+.5)*21/dims.Length,v,21d/dims.Length-.45,$"b{i+1}=");
+        }
+        if(dims.Length==0&&shape!="自动"&&shape!="直筋")
+            Text(10.5,shape is "纵筋折线" or "单折斜筋" or "Z形" or "双端斜钩"?.72:2.5,"分段待填",6);
         switch(shape){
             case "角开口双钩箍":
             case "侧开口双钩箍":
             case "矩形箍":
             case "自动" when r.部位.Contains("箍"):
                 Stroke(StairSpec.HoopSketch(shape=="侧开口双钩箍"));
+                if(shape=="侧开口双钩箍"){
+                    D(0,8,3.18,5,"b1=");D(1,13.4,3.18,5,"b2=");
+                    D(2,8,1.82,5,"b3=");D(3,13.4,1.82,5,"b4=");
+                }else{
+                    D(0,10.5,4.36,6);D(1,2.1,2.5,3.45);
+                    D(r.UsesCenterlineFormula?0:2,10.5,.64,6);
+                    D(r.UsesCenterlineFormula?1:3,18.9,2.5,3.45);
+                    if(shape=="角开口双钩箍")D(2,10,2.5,7,"钩 2×");
+                    else if(r.长度方式=="双钩箍筋"&&!r.UsesCenterlineFormula)
+                        Text(10,2.5,"钩 2×"+Millimetres(r.弯脚长)+"  R"+Millimetres(r.折弯半径),8.6);
+                }
                 break;
             case "直筋":
-                Stroke((3,2.5),(18,2.5));
+                Stroke((3,2.5),(18,2.5));D(0,10.5,3.35,9);
                 break;
             case "90°单钩":
             case "L形":
                 Stroke((4,3.8),(4,1.8),(4.15,1.45),(4.5,1.3),(17,1.3));
+                if(r.UsesCenterlineFormula)FormulaRow(.62);
+                else {D(0,2,2.7,3.45);D(1,10.5,.64,7);}
                 break;
             case "135°单钩":
                 Stroke((6,3.8),(4.4,2.2),(4.25,1.85),(4.4,1.5),(4.75,1.35),(17,1.35));
+                FormulaRow(.62);
                 break;
             case "135°双钩":
                 Stroke((6,3.8),(4.4,2.2),(4.25,1.85),(4.4,1.5),(4.75,1.35),
                     (16.25,1.35),(16.6,1.5),(16.75,1.85),(16.6,2.2),(15,3.8));
+                D(1,2.3,3.2,4);D(0,10.5,.64,7);D(1,18.7,3.2,4);
                 break;
             case "双弯折":
                 Stroke((2.8,1.35),(8,1.35),(8.9,1.6),(12.1,3.4),(13,3.65),(18.1,3.65));
+                D(0,5.3,.64);D(1,10.5,4.33,4.3);D(2,15.8,4.33);
                 break;
             case "纵筋折线":
                 Stroke((2,3.3),(7,3.3),(14,1.7),(19,1.7));
+                D(0,4.5,4.1);D(1,10.5,3.92,5.6);D(2,16.5,.9);
                 break;
             case "单折斜筋":
-                if(r.长度方式=="纵筋折线"&&r.纵筋端型=="仅顶折弯")
+                if(r.长度方式=="纵筋折线"&&r.纵筋端型=="仅顶折弯"){
                     Stroke((3,3.5),(10,3.5),(18,1.5));
-                else Stroke((3,3.5),(12,1.5),(18,1.5));
+                    D(0,6.5,4.25,6);D(1,14,1.05,6);
+                }else{
+                    Stroke((3,3.5),(12,1.5),(18,1.5));
+                    D(0,7.5,4,6);D(1,15,.77,5);
+                }
                 break;
             case "U形":
                 Stroke((5.5,3.65),(5.5,1.35),(15.5,1.35),(15.5,3.65));
+                D(0,3,2.55);D(1,10.5,.65,7);D(2,18,2.55);
                 break;
             case "Z形":
                 Stroke((3,3.5),(10,3.5),(10,1.5),(18,1.5));
+                D(0,6.5,4.23,6);D(1,12.6,2.57);D(2,14,.78,6);
                 break;
             case "双端斜钩":
                 Stroke((3,4),(6,3),(13,3),(13,1.8),(16,1));
+                D(0,4,2.4);D(1,9.5,3.84,6);D(2,15.5,2.75,4);D(3,18.3,1,4);
+                if(r.局部定位=="吊点弯筋")Text(9.5,1.08,"外包",4);
                 break;
             case "回弯筋":
                 var loop=Enumerable.Range(0,21).Select(i=>Math.PI*i/20)
                     .Select(t=>(5-1.1*Math.Sin(t),2.5+1.1*Math.Cos(t)));
                 Stroke(new[]{(17.0,3.6)}.Concat(loop).Concat(new[]{(17.0,1.4)}).ToArray());
+                D(0,11,4.3,7);D(1,8.7,2.5,7,"弧长 ");D(2,11,.68,7);
+                break;
+            case "自动" when dims.Length>0:
+                Text(10.5,2.5,string.Join(" + ",dims.Select(Millimetres)),20);
                 break;
         }
     }

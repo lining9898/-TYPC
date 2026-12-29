@@ -214,6 +214,14 @@ public partial class StairSpec
     internal double Left=>挑出方向=="左侧"?tc:0;
     internal double Right=>挑出方向=="右侧"?tc:0;
     internal double Level(int i)=>i==0?H:i==N?0:H-hw-(i-1)*Rise;
+    // Local width of a side hook runs down the soffit in the XZ side view.
+    // Insertion depth remains transverse to the flight, along Y.
+    internal (double x,double z) SoffitDirection {
+        get{
+            double c=1/Math.Sqrt(1+Slope*Slope);
+            return (c,-Slope*c);
+        }
+    }
     internal double PartElevation(StairPart part,double x){
         if(part.SideHook){
             // Preserve the plan station. A normal distance d corresponds to d / cos(slope) vertically.
@@ -250,6 +258,7 @@ public partial class StairSpec
     // length when opening an existing XML file or a placed block.
     internal static StairSpec NewFlight(){
         var s=ForSchedule();
+        s.ApplyHoopDefaults();
         var top=s.Bars.Single(r=>r.编号=="8");
         var bottom=s.Bars.Single(r=>r.编号=="8a");
         top.销键端="顶端";bottom.销键端="底端";
@@ -329,6 +338,10 @@ public partial class StairSpec
         if(Bars.Any(r=>string.IsNullOrWhiteSpace(r.部位)))return "请填写钢筋部位";
         foreach(var r in Bars){
             if(!(r.直径>0&&r.直径<500&&r.对照单长>=0&&r.对照单长<1e6))return r.编号+"号筋 请检查直径和对照单长";
+        }
+        string hoopError=ResolveHoops();
+        if(hoopError!="")return hoopError;
+        foreach(var r in Bars){
             if(r.部位.Contains("箍")&&(r.部位.Contains("顶部")||r.部位.Contains("底部"))){
                 double side=r.部位.Contains("顶部")?Math.Min(b1,t1):Math.Min(b2,t2);
                 if(side<=2*(保护层+r.直径))return r.编号+"号箍筋内轮廓尺寸不足";
