@@ -26,6 +26,8 @@ internal static class TypcToolCatalog
         new("通用工具","图块处理","块内删图元","DELBLK","点选图元或点空白处框选，W 强制框选，支持嵌套、Shift 取消和 S 同名同步"),
         new("通用工具","图块处理","块内删图层","BLDL","选父块，可扩选当前空间同名父块，S 切换范围。点选取层，高亮各级子块，回车确认，U 撤回"),
         new("通用工具","图块处理","同名选择","SELBLK","选中相同名称的图块"),
+        new("通用工具","图层处理","切到0层","TQ0","切回默认图层，不改变已有图元"),
+        new("通用工具","图层处理","新建图层","XJTC","设置图层特性，选择颜色、线型、线宽及打印状态"),
         new("通用工具","文字处理","批量前后缀","WZQF","为文字或图块属性增添前后缀"),
         new("通用工具","线型管理","文字线型","WZXX","创建带文字的自定义线型"),
         new("通用工具","线型管理","图案线型","TAXX","创建点线及常用图案线型"),
@@ -67,7 +69,7 @@ internal static class TypcToolCatalog
     internal static string Glyph(string code) => code switch
     {
         "LJJSDB" or "LJJSFH" => "ruler", "LJJSJG" => "target", "THBH" or "PLDY" or "TZML" => "pages",
-        "YZLT" => "block",
+        "TQ0" or "XJTC" => "layers", "YZLT" => "block",
         "TYAIREV" => "review", "TYAICFG" => "settings",
         "DHBLK" or "DHBLKCLEAR" => "slab", "SUBBLK" or "SUBBLOCK" or "DELBLK" or "BLDL" or "BBLK" or "ADDBLK" or "SELBLK" => "block", "WZQF" => "text",
         "WZXX" or "TAXX" or "LINETYPE" => "line", _ => "command"

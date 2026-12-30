@@ -149,7 +149,7 @@ public sealed partial class BlockLayerRemoval
     }
 
     // A native entity-selection cursor, while still allowing the first Shift
-    // corner to fall in empty space. Only GetCorner draws the rubber-band box.
+    // corner to fall in empty space. WindowPreview draws the rectangle after the first pick.
     sealed class PickBoxJig : DrawJig
     {
         readonly JigPromptPointOptions options;
@@ -328,7 +328,8 @@ public sealed partial class BlockLayerRemoval
                     else if(input.Status==PromptStatus.OK && subtract)
                     {
                         if(groups.Count==0){ed.WriteMessage("\n当前没有选中项。");continue;}
-                        var second=ed.GetCorner("\n指定取消范围的另一角点（向右全包，向左交叉）：",input.Value);
+                        var startUcs=input.Value.TransformBy(ed.CurrentUserCoordinateSystem.Inverse());
+                        var second=WindowPreview.Pick(ed, "\n指定取消范围的另一角点（向右全包，向左交叉）：",startUcs, screenAxes:true);
                         if(second.Status!=PromptStatus.OK)return;
                         using var view=ed.GetCurrentView();
                         var eye=Matrix3d.Rotation(-view.ViewTwist,view.ViewDirection,view.Target)
@@ -336,7 +337,7 @@ public sealed partial class BlockLayerRemoval
                             *Matrix3d.PlaneToWorld(view.ViewDirection);
                         var wcsToView=eye.Inverse();
                         var ucsToView=wcsToView*ed.CurrentUserCoordinateSystem;
-                        var first=input.Value.TransformBy(ucsToView);
+                        var first=startUcs.TransformBy(ucsToView);
                         var last=second.Value.TransformBy(ucsToView);
                         if(Math.Abs(first.X-last.X)<1e-9||Math.Abs(first.Y-last.Y)<1e-9)continue;
                         using var read=db.TransactionManager.StartOpenCloseTransaction();

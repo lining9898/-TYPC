@@ -108,11 +108,9 @@ public sealed class DrawingNumberCommands
             if (firstCorner.Status != PromptStatus.OK)
                 return;
 
-            var cornerOptions = new PromptCornerOptions(
-                "\n指定图纸范围的另一个角点: ", firstCorner.Value);
-            PromptPointResult secondCorner = editor.GetCorner(cornerOptions);
-            if (secondCorner.Status != PromptStatus.OK)
-                return;
+            var corner = WindowPreview.Pick(editor, "\n指定矩形对角点（Esc 取消）: ", firstCorner.Value);
+            if (corner.Status != PromptStatus.OK) return;
+            Point3d secondCorner = corner.Value;
 
             // 图框属性模式：框选只取 INSERT，随后按有效块名精确过滤，
             // 既不会把范围内的普通文字框进来，也避开 ssget 块名通配问题。
@@ -125,13 +123,13 @@ public sealed class DrawingNumberCommands
             });
 
             Point3d lowerLeft = new(
-                Math.Min(firstCorner.Value.X, secondCorner.Value.X),
-                Math.Min(firstCorner.Value.Y, secondCorner.Value.Y),
-                Math.Min(firstCorner.Value.Z, secondCorner.Value.Z));
+                Math.Min(firstCorner.Value.X, secondCorner.X),
+                Math.Min(firstCorner.Value.Y, secondCorner.Y),
+                Math.Min(firstCorner.Value.Z, secondCorner.Z));
             Point3d upperRight = new(
-                Math.Max(firstCorner.Value.X, secondCorner.Value.X),
-                Math.Max(firstCorner.Value.Y, secondCorner.Value.Y),
-                Math.Max(firstCorner.Value.Z, secondCorner.Value.Z));
+                Math.Max(firstCorner.Value.X, secondCorner.X),
+                Math.Max(firstCorner.Value.Y, secondCorner.Y),
+                Math.Max(firstCorner.Value.Z, secondCorner.Z));
 
             PromptSelectionResult selection = editor.SelectCrossingWindow(
                 lowerLeft, upperRight, filter);

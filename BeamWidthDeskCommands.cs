@@ -40,7 +40,7 @@ public sealed partial class BeamSectionCommands
             LoadSettings(db,ed);
             var a=ed.GetPoint("\n框选梁宽校审范围，第一个角点: ");
             if(a.Status!=PromptStatus.OK)return;
-            var b=ed.GetCorner("\n另一个角点（须包含标注、引线、梁边及支座）: ",a.Value);
+            var b=WindowPreview.Pick(ed, "\n另一个角点（须包含标注、引线、梁边及支座）: ",a.Value);
             if(b.Status!=PromptStatus.OK)return;
             var win=new BeamReviewWindow(a.Value,b.Value,ed.CurrentUserCoordinateSystem);
             if(win.Lower.X==win.Upper.X||win.Lower.Y==win.Upper.Y){ed.WriteMessage("\n校审窗口不得为零。");return;}

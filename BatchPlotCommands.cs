@@ -34,7 +34,7 @@ public sealed class BatchPlotCommands
             {ed.WriteMessage("\n请先切换到未旋转的世界俯视图。");return;}
             var first=ed.GetPoint("\n框选要识别的图纸范围，指定第一个角点：");
             if(first.Status!=PromptStatus.OK)return;
-            var second=ed.GetCorner("\n指定对角点，仅识别完整落在范围内的国标图框：",first.Value);
+            var second=WindowPreview.Pick(ed, "\n指定对角点，仅识别完整落在范围内的国标图框：",first.Value);
             if(second.Status!=PromptStatus.OK)return;
             var a=first.Value.TransformBy(ed.CurrentUserCoordinateSystem);
             var b=second.Value.TransformBy(ed.CurrentUserCoordinateSystem);
@@ -262,7 +262,7 @@ public sealed class BatchPlotCommands
             var first=ed.GetPoint(new PromptPointOptions($"\n在同一张已勾选的样图内框选{field}文字，第一角点（回车跳过）："){AllowNone=true});
             if(first.Status==PromptStatus.None)continue;
             if(first.Status!=PromptStatus.OK)return;
-            var second=ed.GetCorner("\n指定对角点：",first.Value);
+            var second=WindowPreview.Pick(ed, "\n指定对角点：",first.Value);
             if(second.Status!=PromptStatus.OK)return;
             var a=first.Value.TransformBy(ed.CurrentUserCoordinateSystem);
             var b=second.Value.TransformBy(ed.CurrentUserCoordinateSystem);
@@ -303,7 +303,7 @@ public sealed class BatchPlotCommands
             if(answer!=System.Windows.Forms.DialogResult.Retry)return;
             var p=ed.GetPoint($"\n框选样图的{fields[form.Field]}文字，指定第一角点：");
             if(p.Status!=PromptStatus.OK)continue;
-            var q=ed.GetCorner("\n指定文字区域对角点：",p.Value);
+            var q=WindowPreview.Pick(ed, "\n指定文字区域对角点：",p.Value);
             if(q.Status!=PromptStatus.OK)continue;
             var a=p.Value.TransformBy(ed.CurrentUserCoordinateSystem);
             var b=q.Value.TransformBy(ed.CurrentUserCoordinateSystem);

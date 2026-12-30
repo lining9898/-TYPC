@@ -13,15 +13,17 @@ internal static class TypcMenuChecks
         Test(BeamNestedLayer.FirstChild(new[]{1,2,3},out int child)&&child==2,"move B with C");
         Test(BeamNestedLayer.FirstChild(new[]{1,4},out child)&&child==4,"direct child");
         Test(!BeamNestedLayer.FirstChild(new[]{1},out child),"ignore direct line");
+        var zero=TypcToolCatalog.Roots.Single(t=>t.Group=="图层处理" && t.Code=="TQ0");
+        Test(zero.Label=="切到0层" && zero.Area=="通用工具" && TypcToolCatalog.Search("默认图层").Contains(zero),"default layer action");
         var commands=TypcToolCatalog.All.Select(x=>x.Code).ToArray();
         Test(commands.Distinct(StringComparer.OrdinalIgnoreCase).Count()==commands.Length,"one real command per catalog entry");
         Test(TypcToolCatalog.Areas().SequenceEqual(new[]{"通用工具","图纸校审","构件深化"}),"no empty future feature in top level");
-        Test(TypcToolCatalog.Groups("通用工具").SequenceEqual(new[]{"图纸编号","批量打印","图块处理","文字处理","线型管理"}),"drafting has stable second-level groups");
+        Test(TypcToolCatalog.Groups("通用工具").SequenceEqual(new[]{"图纸编号","批量打印","图块处理","图层处理","文字处理","线型管理"}),"drafting has stable second-level groups");
         Test(TypcToolCatalog.SidebarAreas().SequenceEqual(new[]{"通用工具","图纸校审","计算工具","构件深化","AI 助手"}),"sidebar sections");
         Test(TypcToolCatalog.Search("计算工具").Length==0&&TypcToolCatalog.Search("构件深化").Single().Code=="YZLT","stair tool is discoverable");
         Test(TypcToolCatalog.Groups("构件深化").Single()=="预制楼梯" && TypcToolCatalog.Search("YZLT").Single().Label=="预制楼梯（测试中）","stair tool remains in testing");
         Test(TypcToolCatalog.Search("  ljjsdb ").Single().Label=="梁宽校审","case-insensitive search by command");
-        Test(TypcToolCatalog.Search("线型").Length==3,"search finds related tools");
+        Test(TypcToolCatalog.Search("线型").Count(t=>t.Group=="线型管理")==3 && TypcToolCatalog.Search("图层特性").Single().Code=="XJTC","search finds related tools");
         Test(TypcToolCatalog.Search(" ").Length==0,"empty search does not flood results");
         Test(TypcToolCatalog.All.Any(x=>x.Code=="LJJSFH"&&x.Group=="梁校审"),"manual point review is discoverable");
         Test(TypcToolCatalog.DefaultFavorites.All(code=>commands.Contains(code)),"home defaults contain only implemented tools");
@@ -30,7 +32,9 @@ internal static class TypcMenuChecks
         Test(TypcToolCatalog.Roots.Where(x=>x.Area=="图纸校审").Select(x=>x.Code).SequenceEqual(new[]{"LJJSDB","DHBLK"}),"review roots");
         Test(TypcToolCatalog.SlabActions.Select(x=>x.Code).SequenceEqual(new[]{"DHBLK","DHBLKCLEAR"}),"slab actions");
         Test(TypcToolCatalog.WidthActions.Select(x=>x.Code).SequenceEqual(new[]{"LJJSDB","LJJSJG","LJJSFH","LJJSSZ","LJJSQF","LJJSQC"}),"six width actions");
-        Test(TypcToolCatalog.Roots.Where(x=>x.Area=="通用工具").GroupBy(x=>x.Group).Select(g=>g.Count()).SequenceEqual(new[]{1,2,7,1,3}),"group actions");
+        Test(TypcToolCatalog.Roots.Where(x=>x.Area=="通用工具").GroupBy(x=>x.Group).Select(g=>g.Count()).SequenceEqual(new[]{1,2,7,2,1,3}),"group actions");
+        Test(TypcToolCatalog.Roots.Where(t=>t.Area=="通用工具" && t.Group=="图层处理").Select(t=>t.Code).SequenceEqual(new[]{"TQ0","XJTC"}),"layer command order");
+        Test(TypcToolCatalog.Search("新建图层").Single().Code=="XJTC" && TypcToolCatalog.Search("xjtc").Single().Label=="新建图层","new layer search");
         Test(TypcToolCatalog.Roots.Where(x=>x.Group=="图块处理").Select(x=>x.Code).SequenceEqual(new[]{"BBLK","ADDBLK","SUBBLK","SUBBLOCK","DELBLK","BLDL","SELBLK"}),"block command order");
         ColumnOutline Column(string layer,double x,double y,double w)=>new ColumnOutline(layer,new[]{
             new BeamEdge(x,y,x+w,y),new BeamEdge(x+w,y,x+w,y+w),new BeamEdge(x+w,y+w,x,y+w),new BeamEdge(x,y+w,x,y)});

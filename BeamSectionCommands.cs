@@ -128,7 +128,7 @@ public sealed partial class BeamSectionCommands
                 var first = editor.GetPoint("\n指定校审范围的第一个角点: ");
                 if (first.Status != PromptStatus.OK)
                     return;
-                var second = editor.GetCorner("\n指定校审范围的另一个角点: ", first.Value);
+                var second = WindowPreview.Pick(editor, "\n指定校审范围的另一个角点: ", first.Value);
                 if (second.Status != PromptStatus.OK)
                     return;
                 window = new BeamReviewWindow(first.Value, second.Value, editor.CurrentUserCoordinateSystem);
@@ -308,7 +308,7 @@ public sealed partial class BeamSectionCommands
                 var first = editor.GetPoint("\n指定梁宽校审范围的第一个角点: ");
                 if (first.Status != PromptStatus.OK)
                     return;
-                var second = editor.GetCorner("\n指定梁宽校审范围的另一个角点: ", first.Value);
+                var second = WindowPreview.Pick(editor, "\n指定梁宽校审范围的另一个角点: ", first.Value);
                 if (second.Status != PromptStatus.OK)
                     return;
                 window = new BeamReviewWindow(first.Value, second.Value, editor.CurrentUserCoordinateSystem);
@@ -667,7 +667,7 @@ public sealed partial class BeamSectionCommands
         var ed=doc.Editor;
         var a=ed.GetPoint("\n框选要清除校审标记的范围，第一个角点: ");
         if(a.Status!=PromptStatus.OK)return;
-        var b=ed.GetCorner("\n另一个角点: ",a.Value);
+        var b=WindowPreview.Pick(ed, "\n另一个角点: ",a.Value);
         if(b.Status!=PromptStatus.OK)return;
         var window=new BeamReviewWindow(a.Value,b.Value,ed.CurrentUserCoordinateSystem);
         if(window.Lower.X==window.Upper.X||window.Lower.Y==window.Upper.Y)return;

@@ -1,4 +1,5 @@
 using System.Reflection;
+using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.ApplicationServices.Core;
 using Autodesk.AutoCAD.EditorInput;
 using Autodesk.AutoCAD.Runtime;
@@ -30,6 +31,73 @@ public sealed class Plugin : IExtensionApplication
             if (version is null)
                 return "未知";
             return $"{version.Major}.{version.Minor}.{version.Build}";
+        }
+    }
+
+    [CommandMethod("XJTC", CommandFlags.Modal)]
+    public static void CreateCurrentLayer()
+    {
+        var doc = Application.DocumentManager.MdiActiveDocument;
+        if (doc == null) return;
+        var db = doc.Database;
+        var ed = doc.Editor;
+        try
+        {
+            using var form = new UI.NewLayerForm(db);
+            if (Autodesk.AutoCAD.ApplicationServices.Application.ShowModalDialog(form) != System.Windows.Forms.DialogResult.OK)
+                return;
+            using var tr = db.TransactionManager.StartTransaction();
+            var layers = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
+            if (layers.Has(form.LayerName))
+            {
+                ed.WriteMessage("\n图层已存在，未更改原图层。");
+                return;
+            }
+            var types = (LinetypeTable)tr.GetObject(db.LinetypeTableId, OpenMode.ForRead);
+            layers.UpgradeOpen();
+            using var layer = new LayerTableRecord { Name = form.LayerName };
+            var id = layers.Add(layer);
+            tr.AddNewlyCreatedDBObject(layer, true);
+            form.Apply(layer, types);
+            if (form.MakeCurrent) db.Clayer = id;
+            tr.Commit();
+            ed.WriteMessage($"\n已新建图层「{form.LayerName}」。");
+        }
+        catch (Autodesk.AutoCAD.Runtime.Exception ex)
+        {
+            ed.WriteMessage($"\n新建图层失败：{ex.Message}");
+        }
+    }
+
+    [CommandMethod("TQ0", CommandFlags.Modal)]
+    public static void SwitchToDefaultLayer()
+    {
+        var doc = Application.DocumentManager.MdiActiveDocument;
+        if (doc == null) return;
+        var db = doc.Database;
+        var ed = doc.Editor;
+        try
+        {
+            using var tr = db.TransactionManager.StartTransaction();
+            var zero = (LayerTableRecord)tr.GetObject(db.LayerZero, OpenMode.ForRead);
+            if (zero.IsFrozen || zero.IsOff || zero.IsLocked)
+            {
+                string state = zero.IsFrozen ? "冻结" : zero.IsOff ? "关闭" : "锁定";
+                ed.WriteMessage($"\n0 层已{state}，当前图层保持不变。");
+                return;
+            }
+            if (db.Clayer == zero.ObjectId)
+            {
+                ed.WriteMessage("\n当前已是默认图层 0。");
+                return;
+            }
+            db.Clayer = zero.ObjectId;
+            tr.Commit();
+            ed.WriteMessage("\n已切换到默认图层 0。");
+        }
+        catch (Autodesk.AutoCAD.Runtime.Exception ex)
+        {
+            ed.WriteMessage($"\n无法切换到默认图层 0，原因：{ex.Message}");
         }
     }
 

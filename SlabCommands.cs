@@ -48,7 +48,7 @@ public sealed partial class BeamSectionCommands
         {
             var a=ed.GetPoint("\n框选叠合板、后浇带及梁墙支座，第一个角点：");
             if(a.Status!=PromptStatus.OK)return;
-            var b=ed.GetCorner("\n另一个角点（请包含支座两侧边线）：",a.Value);
+            var b=WindowPreview.Pick(ed, "\n另一个角点（请包含支座两侧边线）：",a.Value);
             if(b.Status!=PromptStatus.OK)return;
             var window=new BeamReviewWindow(a.Value,b.Value,ed.CurrentUserCoordinateSystem);
             var lines=new List<SlabLine>();

@@ -94,7 +94,7 @@ public sealed partial class BeamSectionCommands
             {
                 var a=ed.GetPoint("\n框选完整包含的粗轮廓，第一角点：");
                 if(a.Status!=PromptStatus.OK)return 0;
-                var b=ed.GetCorner("\n另一角点：",a.Value);
+                var b=WindowPreview.Pick(ed, "\n另一角点：",a.Value);
                 if(b.Status!=PromptStatus.OK)return 0;
                 window=new BeamReviewWindow(a.Value,b.Value,ed.CurrentUserCoordinateSystem);
             }

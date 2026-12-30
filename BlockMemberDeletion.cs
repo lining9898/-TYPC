@@ -175,14 +175,15 @@ public sealed partial class BlockLayerRemoval
                         {
                             var a=key=="W"?ed.GetPoint("\n框选块内图元，第一角点："):input;
                             if(a.Status!=PromptStatus.OK)return;
-                            var b=ed.GetCorner(subtract?"\n框选取消，指定另一角点：":"\n框选增加，指定另一角点（向右全包，向左交叉）：",a.Value);
+                            var startUcs=key=="W"?a.Value:a.Value.TransformBy(ed.CurrentUserCoordinateSystem.Inverse());
+                            var b=WindowPreview.Pick(ed, subtract?"\n框选取消，指定另一角点：":"\n框选增加，指定另一角点（向右全包，向左交叉）：",startUcs, screenAxes:true);
                             if(b.Status!=PromptStatus.OK)return;
                             using var view=ed.GetCurrentView();
                             var eye=Matrix3d.Rotation(-view.ViewTwist,view.ViewDirection,view.Target)
                                 *Matrix3d.Displacement(view.Target-Point3d.Origin)*Matrix3d.PlaneToWorld(view.ViewDirection);
                             var toView=eye.Inverse();
                             var ucs=toView*ed.CurrentUserCoordinateSystem;
-                            var first=a.Value.TransformBy(ucs);var last=b.Value.TransformBy(ucs);
+                            var first=startUcs.TransformBy(ucs);var last=b.Value.TransformBy(ucs);
                             if(Math.Abs(first.X-last.X)<1e-9||Math.Abs(first.Y-last.Y)<1e-9)continue;
                             using var tr=db.TransactionManager.StartOpenCloseTransaction();
                             bool Hit(LayerPick p)=>TouchesWindow(tr,p,toView,first,last,true);
