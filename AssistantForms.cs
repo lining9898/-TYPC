@@ -13,7 +13,7 @@ internal sealed class ModelSettingsForm:Form
         ClientSize=new Size(510,296);BackColor=Color.White;StartPosition=FormStartPosition.CenterParent;
         FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=MinimizeBox=false;
         void Add(Control c,int x,int y,int w,int h){c.SetBounds(x,y,w,h);Controls.Add(c);}
-        Add(new Label{Text="离线预设    ·    未连接 AI 服务",ForeColor=TypcBlue.Accent},20,17,460,24);
+        Add(new Label{Text="本机模型预设    ·    AI 对话和 MCP 无需填写此页",ForeColor=TypcBlue.Accent},20,17,460,24);
         Add(new Label{Text="设置仅保存在本机。请勿填写密钥或含凭据的网址。"},20,44,470,23);
         var providers=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList};
         var model=new TextBox();var url=new TextBox();

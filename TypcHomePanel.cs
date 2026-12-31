@@ -225,7 +225,7 @@ internal sealed class TypcHomePanel : UserControl
         _manage.Text=back?"返回上级":_allFavorites?"完成":"管理常用";
         _title.Text=_reviewMenu=="DHBLK"?"叠合板轮廓检查":InReview?"梁宽校审":q.Length>0?"搜索结果":_area.Length>0?_area:"常用工具";
         _status.Text=groupList?"点击分组查看功能":_reviewMenu=="DHBLK"?"选择检查或清除标记":InReview?"选择梁宽校审操作":_area=="图纸校审"&&q.Length==0?"选择要运行的校审工具":"点击运行命令　·　右键设置常用";
-        if(_area=="AI 助手"&&q.Length==0)_status.Text="本地模式　·　未连接 AI 服务";
+        if(_area=="AI 助手"&&q.Length==0)_status.Text="AI 对话在 CAD 内使用，外部助手请连接 MCP";
         TypcTool[] chosen=groupList?new TypcTool[0]:_reviewMenu=="DHBLK"?TypcToolCatalog.SlabActions:InReview?TypcToolCatalog.WidthActions:q.Length>0?TypcToolCatalog.Search(q):_area.Length==0
             ?( _allFavorites?TypcToolCatalog.All:TypcToolCatalog.All.Where(x=>ModernToolPanel.IsFavorite(x.Code)).OrderBy(x=>TypcToolCatalog.FavoriteOrder(x.Code)).ToArray() )
             :TypcToolCatalog.Roots.Where(x=>x.Area==_area && (_groups.SelectedIndex==0 || x.Group==(_groups.SelectedItem as string))).ToArray();

@@ -7,15 +7,18 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>TYPC</AssemblyName>
     <RootNamespace>CadDrawingNumber</RootNamespace>
-    <Version>1.30.14</Version>
-    <AssemblyVersion>1.30.14.0</AssemblyVersion>
-    <FileVersion>1.30.14.0</FileVersion>
+    <Version>1.32.0</Version>
+    <AssemblyVersion>1.32.0.0</AssemblyVersion>
+    <FileVersion>1.32.0.0</FileVersion>
     <OutputPath>bin\AutoCAD2016\</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
 
   <ItemGroup>
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Net.Http" />
+    <Compile Remove="mcp/**/*.cs" />
     <Reference Include="System.IO.Compression" />
     <PackageReference Include="PDFsharp" Version="1.50.5147" GeneratePathProperty="true" ExcludeAssets="runtime" />
     <EmbeddedResource Include="$(PkgPDFsharp)/lib/net20/PdfSharp.dll" LogicalName="TYPC.PdfSharp.dll" />

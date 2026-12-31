@@ -110,6 +110,8 @@ public sealed class Plugin : IExtensionApplication
 
     public void Terminate()
     {
+        BeamSectionCommands.CloseChat();
+        McpCad.Stop();
         DrawingNumberPaletteCommands.DisposePalette();
     }
 

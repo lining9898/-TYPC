@@ -41,6 +41,9 @@ internal static class TypcToolCatalog
         new("图纸校审","梁校审","框选清除标记","LJJSQF","只清除框内校审标记"),
         new("图纸校审","梁校审","清除当前空间标记","LJJSQC","仅清除当前空间校审标记"),
         new("构件深化","预制楼梯","预制楼梯（测试中）","YZLT","预制楼梯深化、楼梯参数、预留预埋、配筋和出图"),
+        new("AI 助手","本机","AI 对话","TYAI","在 CAD 内和 ChatGPT 或 WorkBuddy 对话，独立登录"),
+        new("AI 助手","本机","WorkBuddy","TYWB","配置 WorkBuddy 的本机 MCP 服务"),
+        new("AI 助手","本机","连接 MCP","TYMCP","允许本机 Codex、WorkBuddy 访问当前图纸，再次点击断开"),
         new("AI 助手","本机","校审记录","TYAIREV","查看当前空间最近的梁宽及叠合板测量依据"),
         new("AI 助手","本机","模型设置","TYAICFG","仅保存本机模型预设，尚未联网"),
     };
@@ -70,7 +73,7 @@ internal static class TypcToolCatalog
     {
         "LJJSDB" or "LJJSFH" => "ruler", "LJJSJG" => "target", "THBH" or "PLDY" or "TZML" => "pages",
         "TQ0" or "XJTC" => "layers", "YZLT" => "block",
-        "TYAIREV" => "review", "TYAICFG" => "settings",
+        "TYMCP" or "TYAI" or "TYWB" => "assistant", "TYAIREV" => "review", "TYAICFG" => "settings",
         "DHBLK" or "DHBLKCLEAR" => "slab", "SUBBLK" or "SUBBLOCK" or "DELBLK" or "BLDL" or "BBLK" or "ADDBLK" or "SELBLK" => "block", "WZQF" => "text",
         "WZXX" or "TAXX" or "LINETYPE" => "line", _ => "command"
     };

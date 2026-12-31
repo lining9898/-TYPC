@@ -367,6 +367,9 @@ internal static class TypcMenuChecks
         Test(new ModelProfile(settings,0).Model=="example"&&new ModelProfile(settings,1).Model=="","independent profiles");
         profile.Endpoint="https://example.com/?key=example";
         Test(profile.Validate()!="","reject query strings");
+        Test(TypcToolCatalog.All.Single(t=>t.Code=="TYAI").Area=="AI 助手","embedded AI");
+        Test(TypcToolCatalog.All.Single(t=>t.Code=="TYWB").Label=="WorkBuddy","WorkBuddy setup");
+        Test(TypcToolCatalog.Search("TYMCP").Single().Area=="AI 助手","MCP connection menu");
         Test(TypcToolCatalog.Search("TYAIREV").Single().Label=="校审记录","review entry");
         return n;
     }

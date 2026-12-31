@@ -1,5 +1,15 @@
 # CAD 工具箱
 
+## v1.32.0 · 在 CAD 里对话
+
+完整解压到固定目录，重启 AutoCAD 2016 x64，用 NETLOAD 加载 TYPC_v1.32.0.dll。输入 TYAI 或点「AI 助手 → AI 对话」，在左上角选择 ChatGPT 或 WorkBuddy。ChatGPT 使用单独的临时登录。WorkBuddy 内嵌对话需管理员先部署授权服务。详见 [AI 助手](ASSISTANT.md) 和 [WorkBuddy 接入](WORKBUDDY.md)。
+
+直接从 WorkBuddy 操作 TYPC 时，首次用 TYWB 登记服务，再用 TYMCP 授权当前图纸。这个方向不需要腾讯开发者应用。
+
+## v1.31.0 · 接入本机 Codex
+
+在「AI 助手 → 连接 MCP」或输入 `TYMCP` 授权当前图纸。可查询图层、图块统计、预选对象与最近的校审记录，或请求启动受支持的 TYPC 工具。详见[连接与使用说明](ASSISTANT.md)。
+
 输入 `THBH` 后选择图层、占位符或图框属性。点取第一角点后，移动鼠标预览青色矩形，点取对角点确认范围，按 Esc 取消。预览不写入图纸。
 
 工具箱还包含“批量做图块”：将选中的散图按聚簇距离自动分组，每组创建一个独立图块，块名按 `前缀-001` 连续生成。
