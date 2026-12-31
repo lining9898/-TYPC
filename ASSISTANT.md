@@ -1,19 +1,16 @@
-# TYPC v1.32.0 · AI 助手
+# TYPC v1.33.1 · AI 助手
 
 ## CAD 内对话
 
-1. 在 AutoCAD 2016 x64 所在电脑上解压完整插件包。重启 CAD，NETLOAD 加载 TYPC_v1.32.0.dll，打开 DWG。输入 TYAI 或点「AI 助手 → AI 对话」。
-2. 左上角选择 ChatGPT 或 WorkBuddy。切换助手、切换图纸或关闭窗口会结束本次窗口登录。切换助手会清空窗口内容。共用电脑时应分开 Windows 账号和浏览器配置，离开时关闭对话窗并退出浏览器及外部助手账号。
-3. ChatGPT 需要已安装支持 App Server 临时登录和隔离工具的新版 Codex。插件从本机 OpenAI 安装目录或 PATH 查找 codex.exe，在后台启动，不用打开 Codex 窗口。点「登录」，在官方网页核对自己的账户后授权，返回 CAD 选择模型。无需 API Key。用量按登录的 ChatGPT 账号及方案计算。账号、模型可用范围以服务实际返回为准。
-4. 先用文字提问。回车发送，Shift + 回车换行。快捷按钮只填入问题。点击「授权图纸」后，本次 ChatGPT 对话可调用下表六个工具，查询结果可能发送至模型。可问“当前空间哪些图块用得最多？”或“帮我打开批量打印”。启动工具要在 CAD 中确认。新对话、改变授权或模型会重置对话上下文。新对话不会单独撤销图纸授权。
-5. 选择 WorkBuddy 后，按 [WorkBuddy 接入说明](WORKBUDDY.md) 配置。它使用腾讯本地助理，读取图纸需要外部 MCP 授权。
-6. ChatGPT 子进程使用独立 CODEX_HOME 和仅驻留内存的登录凭据。退出窗口会终止该进程，并尝试清理会话临时目录。不会退出你的浏览器、Codex 桌面端或 WorkBuddy。安装包不包含账号和登录文件。无法确认凭据存储模式或工具隔离时会阻止对话。已验证的 Codex 版本为 0.180.0-alpha.5.1，隔离功能依赖实验接口。
-7. ChatGPT 对话授权与 TYMCP 相互独立。开启 TYMCP 后，同一 Windows 用户下的本机 MCP 客户端都可能访问已授权图纸。关闭 AI 窗口不会关闭 TYMCP，请单独断开。
+1. 在 AutoCAD 2016 x64 所在电脑上解压完整插件包。重启 CAD，NETLOAD 加载 TYPC_v1.33.1.dll，打开 DWG。输入 TYAI 或点「AI 助手 → AI 对话」。
+2. 可选 DeepSeek、通义千问、豆包、Kimi、智谱 GLM 和腾讯混元。首次使用请在「接口设置」中配置密钥和模型。切换平台或图纸会清空对话并撤销授权。
+3. 回车发送，Shift + 回车换行。快捷按钮只填入问题。点击「授权图纸」后可查询图纸。启动工具仍需在 CAD 中确认。新对话会清空上下文，保留已有授权。
+4. TYAI 与外部 TYMCP 授权相互独立，关闭 AI 窗口不会断开外部 MCP。
 
 ## 在外部 Codex 内调用 TYPC
 
 1. 在运行 AutoCAD 的同一台 Windows 电脑、同一用户下安装并登录 Codex。首次使用须注册 TYPC.Mcp.exe。已经注册的机器可跳过注册，重新打开 Codex 会话使工具生效。
-2. 重启 AutoCAD 2016 x64，停用先前版本，NETLOAD 加载 TYPC_v1.32.0.dll。打开目标 DWG，输入 TYMCP 或点击「AI 助手 → 连接 MCP」。确认授权。无需在 TYAICFG 填写任何密钥。
+2. 重启 AutoCAD 2016 x64，停用先前版本，NETLOAD 加载 TYPC_v1.33.1.dll。打开目标 DWG，输入 TYMCP 或点击「AI 助手 → 连接 MCP」。确认授权。无需在 TYAICFG 填写任何密钥。
 3. 保持该图纸处于活动状态，结束未完成的 CAD 命令。在 Codex 对话中说“用 typc_status 看当前图纸，再按数量列出前 10 个图块”。也可以说“帮我启动叠合板轮廓检查，检查完后汇总跨梁记录”。
 4. 收到启动工具的请求时，在 CAD 中核对图名和命令，90 秒内确认或拒绝。图层、范围、输出路径等仍由你在 CAD 中指定。仅提交请求不会直接完成检查或打印。
 5. 再次执行 TYMCP 确认断开，或关闭授权图纸。切到其他图纸时暂停访问。授权不随保存或跨会话延续，同一 Windows 用户同时只连接一张图纸。
@@ -57,12 +54,14 @@ codex mcp get typc
 
 ## 模型设置
 
-点击「模型设置」或输入 TYAICFG。OpenAI、DeepSeek、通义千问、自定义或内网各有一组本机预设。可填模型名称和基础地址，也可留空。基础地址支持 HTTPS 和本机回环 HTTP，不接受网址账号、查询参数或片段。保存不验证服务可用性。
+输入 TYAICFG，或在 TYAI 选择平台后点击「接口设置」。核对地址，填入控制台提供的模型 ID 和 API Key。火山方舟可填接入点 ID。预设仅供起步，具体模型和额度以账号为准。测试连接发送“你好”，可能产生费用。保存并选用会重置当前对话和图纸授权。
 
-配置为本机明文文件 %LOCALAPPDATA%\TYPC\models.prefs。请勿在名称或网址中填写任何密钥。没有密钥栏，也没有联网、上传或计费调用。
+接口须兼容 OpenAI Chat Completions，填写 HTTPS 基础地址或完整 /chat/completions 地址。本机回环 HTTP 可免密钥。模型和地址保存在 %LOCALAPPDATA%\TYPC\models.prefs，密钥按 Windows 当前用户、平台和地址加密。请只在密钥栏填写凭据。
+
+发送时附带最近 8 轮问答。授权图纸后才会提供上述六个工具和请求结果，需模型支持函数调用。启动工具仍需 CAD 确认。停止等待无法撤销已提交的请求。切换平台会清除上下文和授权，清除密钥请在设置页勾选删除后保存。
 
 ## 扩展接口
 
-DrawingReader.Capture 读取图元类型、有效图层及图块句柄路径。ReviewEvidence 和 ReviewBatch 承载结构化结果，ReviewHistory 按模块更新。通过共享的 BeamEntityWalker 处理嵌套图块。IAssistantProvider 仅预留异步调用签名，参数是配置、已准备好的文本和取消令牌。这套预设与 MCP 独立。MCP 由 Codex 发起请求，插件在 CAD 主线程读取当前图纸。
+DrawingReader.Capture 读取图元类型、有效图层及图块句柄路径。ReviewEvidence 和 ReviewBatch 承载结构化结果，ReviewHistory 按模块更新。通过共享的 BeamEntityWalker 处理嵌套图块。MCP 由 Codex 发起请求，插件在 CAD 主线程读取当前图纸。
 
 构建时分别执行 `dotnet build CadDrawingNumber2016.csproj -c Release` 和 `dotnet build mcp/TYPC.Mcp.csproj -c Release`。断开 CAD 后可运行 `dotnet run --project mcp/tests/PipeChecks.csproj -- mcp/bin/Release/net47/TYPC.Mcp.exe` 测试模拟数据通信。

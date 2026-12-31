@@ -34,7 +34,7 @@ public sealed partial class BeamSectionCommands
     public void ModelSettings()
     {
         using var form=new ModelSettingsForm(new PlotMemory(name:"models"));
-        App.ShowModalDialog(form);
+        if(App.ShowModalDialog(form)==System.Windows.Forms.DialogResult.OK)chatWindow?.ChooseApi(form.Selected);
     }
 
     [CommandMethod("TYAIREV",CommandFlags.Modal)]

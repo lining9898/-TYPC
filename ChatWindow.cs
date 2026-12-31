@@ -1,5 +1,5 @@
 using System;
-using System.Diagnostics;
+using System.Threading.Tasks;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -18,8 +18,13 @@ internal sealed partial class ChatWindow : Form
     readonly Func<McpQuery,string> execute;
     readonly Action<bool> authorize;
     readonly string name;
-    ChatProcess? process;
-    ChatSession? Session=>process?.Session;
+    readonly ComboBox provider=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,ForeColor=Accent};
+    Task<string>? work;
+    System.Threading.CancellationTokenSource? waiting;
+    void StopRequest()
+    {
+        waiting?.Cancel();waiting?.Dispose();waiting=null;work=null;
+    }
     bool granted,ticking;
     static Button ButtonFor(string text)
     {
@@ -27,7 +32,7 @@ internal sealed partial class ChatWindow : Form
         b.FlatAppearance.BorderSize=0;
         return b;
     }
-    internal ChatWindow(Rectangle area,string file,Func<McpQuery,string> call,Action<bool> consent,Action? toggleMcp=null,Func<string>? mcpStatus=null)
+    internal ChatWindow(Rectangle area,string file,Func<McpQuery,string> call,Action<bool> consent)
     {
         name=file;execute=call;authorize=consent;
         Text="TYPC   ·   AI 对话";
@@ -47,8 +52,10 @@ internal sealed partial class ChatWindow : Form
             if(c is Label l){l.TextAlign=ContentAlignment.MiddleLeft;l.AutoEllipsis=true;l.UseMnemonic=false;}
         }
         const AnchorStyles right=AnchorStyles.Top|AnchorStyles.Right,bottom=AnchorStyles.Bottom|AnchorStyles.Left;
-        provider.Items.AddRange(new object[]{"ChatGPT","WorkBuddy"});
-        provider.SelectedIndex=0;
+        provider.Items.AddRange(ModelProfile.Providers);
+        provider.DropDownWidth=200;
+        var prefs=new PlotMemory(name:"models");
+        provider.SelectedIndex=ModelProfile.Selected(prefs);
         provider.SelectedIndexChanged+=(s,e)=>Guard(()=>{Disconnect();Connect();});
         Put(provider,16,14,132,28,AnchorStyles.Top|AnchorStyles.Left);
         Put(account,158,11,136,31);Put(login,300,11,86,31,right);
@@ -71,105 +78,50 @@ internal sealed partial class ChatWindow : Form
         send.ForeColor=Color.White;send.BackColor=Accent;
         send.EnabledChanged+=(s,e)=>send.BackColor=send.Enabled?Accent:Pale;
         send.Enabled=false;
-        login.Click+=(s,e)=>Guard(()=>{
-            if(IsBuddy){BuddyLogin();return;}
-            if(Session==null){Connect();return;}
-            if(Session.CanLogin)Session.Login();
-            else{Disconnect();Connect();}
-        });
-        models.SelectedIndexChanged+=(s,e)=>{if(models.SelectedIndex>=0&&Session?.Ready==true&&!Session.Busy)Welcome();};
-        clear.Click+=(s,e)=>{if(IsBuddy)BuddyWelcome();else Welcome();};
-        readMcp=mcpStatus;
+        login.Click+=(s,e)=>Guard(ConfigureApi);
+        clear.Click+=(s,e)=>Guard(ApiWelcome);
         grant.Click+=(s,e)=>{
-            if(IsBuddy){Guard(()=>toggleMcp?.Invoke());return;}
             if(!granted&&MessageBox.Show(this,"允许本次对话读取 "+name+" 的文件名、图层、图块统计、预选对象范围及校审记录？\n\n查询结果将发给模型服务。启动工具仍需你在 CAD 中确认。改变授权会新建对话。",
                 "授权图纸",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
-            if(IsDisposed||Session?.Ready!=true||Session.Busy)return;
-            granted=!granted;authorize(granted);Welcome();RefreshControls();
+            if(IsDisposed||api==null||work!=null)return;
+            granted=!granted;authorize(granted);Guard(ApiWelcome);
         };
         input.KeyDown+=(s,e)=>{
             if(e.KeyCode!=Keys.Enter||e.Shift||e.Control||e.Alt)return;
             e.SuppressKeyPress=true;
-            if(Session?.Busy!=true&&work==null)Submit();
+            if(work==null)Guard(ApiSend);
         };
-        send.Click+=(s,e)=>Submit();
+        send.Click+=(s,e)=>Guard(ApiSend);
         timer.Tick+=(s,e)=>{
             if(ticking)return;
             ticking=true;
-            try{Guard(()=>{if(IsBuddy)BuddyTick();else process?.Tick();});}finally{ticking=false;}
+            try{Guard(ApiTick);}finally{ticking=false;}
         };
         Shown+=(s,e)=>Guard(Connect);
-        RefreshControls();
+        ApiRefresh();
     }
     void Connect()
     {
-        if(IsBuddy){
-            models.Items.Add("本地助理 · 模型由 WorkBuddy 管理");models.SelectedIndex=0;
-            BuddyWelcome();timer.Start();return;
-        }
-        Welcome();
-        process=new ChatProcess(q=>granted?execute(q):throw new InvalidOperationException("请先点击授权图纸。"));
-        process.Session.Browser+=uri=>Process.Start(new ProcessStartInfo(uri.AbsoluteUri){UseShellExecute=true});
-        process.Session.Output+=text=>Append(text,Ink);
-        timer.Start();
+        ApiWelcome();timer.Start();
     }
     void Disconnect()
     {
-        timer.Stop();
-        BuddyDisconnect();
+        timer.Stop();api=null;login.Enabled=true;
+        StopRequest();
         if(granted){authorize(false);granted=false;}
-        process?.Dispose();process=null;
         models.Items.Clear();
         history.Clear();history.ClearUndo();input.Clear();input.ClearUndo();
-    }
-    void Welcome()
-    {
-        Session?.Reset();
-        history.Clear();history.ClearUndo();
-        Append("在 CAD 里提问\n\n",Accent);
-        Append(granted?"已授权当前图纸。试试下方快捷问题，确认后发送。":
-            "可直接提问。需要查图层、统计图块或启动工具时，请先点「授权图纸」。",Ink);
-        Append("\n\n只在此窗口登录。关闭窗口会结束本次登录，浏览器可能仍记住你的账号。\n\n回车发送，Shift + 回车换行。",Hint);
     }
     void Guard(Action action)
     {
         try{action();}
-        catch(Exception ex){
+        catch(Exception){
             Disconnect();
-            Append(IsBuddy?"WorkBuddy 连接失败，请检查授权配置。":ex is InvalidOperationException?ex.Message:"连接失败，请确认 Codex 已安装并可正常运行。",Color.Firebrick);
+            apiProblem="连接失败，请检查接口设置。";
+            Append(apiProblem,Color.Firebrick);
         }
-        if(!IsDisposed)RefreshControls();
+        if(!IsDisposed)ApiRefresh();
     }
-    void RefreshControls()
-    {
-        if(IsBuddy){BuddyRefresh();return;}
-        clear.Text="新对话";
-        var s=Session;
-        bool ready=s?.Ready==true,busy=s?.Busy==true;
-        account.Text=s?.Account??"未连接";
-        state.Text=s?.State??"请点重连";
-        login.Text=s==null?"重连":ready?"退出登录":s.CanLogin?"登录":"重新连接";
-        if(!ready&&models.Items.Count==0){models.Items.Add("登录后选择模型");models.SelectedIndex=0;}
-        if(ready&&models.Items.Count==1&&models.Items[0].ToString()=="登录后选择模型"){
-            models.Items.Clear();models.Items.AddRange(s!.Models);models.SelectedIndex=0;
-        }
-        models.Enabled=clear.Enabled=grant.Enabled=ready&&!busy;
-        send.Enabled=ready;
-        send.Text=busy?"停止":"发送";
-        grant.Text=granted?"断开图纸":"授权图纸";
-        drawing.Text=granted?"已授权  ·  "+name:"未授权图纸  ·  仅文字对话";
-    }
-    void Submit()=>Guard(()=>{
-        if(IsBuddy){BuddySend();return;}
-        var s=Session;
-        if(s==null||!s.Ready)return;
-        if(s.Busy){s.Stop();return;}
-        var text=input.Text.Trim();
-        if(text==""||!(models.SelectedItem is string model))return;
-        input.Clear();
-        Append("\n\n你\n",Accent);Append(text,Ink);Append("\n\nTYPC\n",Accent);
-        s.Send(text,model);
-    });
     void Append(string text,Color color)
     {
         history.Select(history.TextLength,0);

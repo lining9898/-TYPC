@@ -22,9 +22,7 @@ public sealed partial class BeamSectionCommands
         var manager=App.DocumentManager;
         var owner=App.MainWindow.Handle;
         var form=new ChatWindow(Forms.Screen.FromHandle(owner).WorkingArea,Path.GetFileName(doc.Name),
-            query=>McpCad.ChatCall(doc,query),allow=>McpCad.SetChatDocument(allow?doc:null),
-            ()=>{if(manager.MdiActiveDocument==doc&&doc.Editor.IsQuiescent)doc.SendStringToExecute("TYMCP ",false,false,false);},
-            ()=>McpCad.ConnectionStatus(doc));
+            query=>McpCad.ChatCall(doc,query),allow=>McpCad.SetChatDocument(allow?doc:null));
         chatWindow=form;chatDocument=doc;
         void Activated(object sender,DocumentCollectionEventArgs e){if(e.Document!=doc)CloseChat();}
         void Destroying(object sender,DocumentCollectionEventArgs e){if(e.Document==doc)CloseChat();}

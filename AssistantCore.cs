@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
 
 namespace CadDrawingNumber;
 
@@ -56,21 +54,37 @@ internal sealed class ReviewHistory
     internal ReviewBatch[] Read()=>latest.Values.OrderByDescending(b=>b.Time).ToArray();
 }
 
-// Future adapters receive only explicitly prepared text, never a drawing or history.
-internal interface IAssistantProvider
-{
-    Task<string> AskAsync(ModelProfile profile,string preparedText,CancellationToken cancellation);
-}
-
 internal sealed class ModelProfile
 {
-    internal static readonly string[] Providers={"OpenAI","DeepSeek","通义千问","自定义 / 内网"};
+    // Persist the original settings slot, independent of the visible list order.
+    static readonly (int Slot,string Name,string Url,string Model)[] Catalog={
+        (1,"DeepSeek","https://api.deepseek.com/v1","deepseek-v4-flash"),
+        (2,"通义千问","https://dashscope.aliyuncs.com/compatible-mode/v1","qwen-plus"),
+        (4,"豆包 · 火山方舟","https://ark.cn-beijing.volces.com/api/v3",""),
+        (5,"Kimi · 月之暗面","https://api.moonshot.cn/v1","kimi-k2.5"),
+        (6,"智谱 GLM","https://open.bigmodel.cn/api/paas/v4","glm-4-flash"),
+        (7,"腾讯混元","https://api.hunyuan.cloud.tencent.com/v1","hunyuan-lite"),
+    };
+    internal int Slot=>Catalog[Index].Slot;
+    internal static int Selected(PlotMemory settings)
+    {
+        int slot=settings.Num("selected",1,0,int.MaxValue);
+        return Math.Max(0,Array.FindIndex(Catalog,c=>c.Slot==slot));
+    }
+    internal static readonly string[] Providers=Catalog.Select(c=>c.Name).ToArray();
+    internal string DefaultModel=>Catalog[Index].Model;
+    internal string DefaultUrl=>Catalog[Index].Url;
+    internal void ApplyDefaults()
+    {
+        if(Model=="")Model=DefaultModel;
+        if(Endpoint=="")Endpoint=DefaultUrl;
+    }
     internal readonly int Index;
     internal string Model,Endpoint;
     internal string Provider=>Providers[Index];
     internal ModelProfile(PlotMemory settings,int index)
     {
-        Index=index;Model=settings.Get("model."+index);Endpoint=settings.Get("endpoint."+index);
+        Index=index;Model=settings.Get("model."+Slot);Endpoint=settings.Get("endpoint."+Slot);
     }
     internal string Validate()
     {
@@ -86,6 +100,6 @@ internal sealed class ModelProfile
     internal void Store(PlotMemory settings)
     {
         if(Validate().Length>0)throw new ArgumentException(Validate());
-        settings.Set("model."+Index,Model);settings.Set("endpoint."+Index,Endpoint);
+        settings.Set("model."+Slot,Model);settings.Set("endpoint."+Slot,Endpoint);
     }
 }
