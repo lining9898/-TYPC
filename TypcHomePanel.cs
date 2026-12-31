@@ -386,6 +386,9 @@ internal sealed class TypcGlyphButton : Button
                     g.DrawRectangle(p,3,1,13,17);g.DrawRectangle(p,5,3,9,4);
                     for(int row=10;row<=16;row+=3)for(int col=6;col<=12;col+=3)L(col,row,col+1,row);
                     break;
+                case "cloud":
+                    g.DrawArc(p,1,6,7,8,90,180);g.DrawArc(p,4,3,8,6,180,180);
+                    g.DrawArc(p,11,6,7,8,270,180);L(4,14,8,14,6,17,12,14,15,14);break;
                 case "review":L(4,2,13,2,16,5,16,17,4,17,4,2);L(7,10,9,12,13,8);break;
                 default:g.DrawRectangle(p,3,3,13,13);L(6,7,13,7);L(6,11,13,11);break;
             }

@@ -34,6 +34,7 @@ internal static class TypcToolCatalog
         new("通用工具","线型管理","线型管理","LINETYPE","打开 CAD 线型管理器"),
         new("图纸校审","梁校审","梁宽校审","LJJSDB","选层、抽测和标记梁宽差异"),
         new("图纸校审","叠合板","叠合板轮廓检查","DHBLK","检查叠合板、后浇带伸入梁墙支座的深度"),
+        new("图纸校审","批注","云线批注","TYPZ","矩形或多边形修订云线、引线文字、编辑和删除批注"),
         new("图纸校审","叠合板","清除标记","DHBLKCLEAR","框选或清除当前空间的叠合板问题粗轮廓"),
         new("图纸校审","梁校审","结果定位","LJJSJG","查看、定位和导出校审结果"),
         new("图纸校审","梁校审","单点复核","LJJSFH","手动选两侧梁边，复核一个测点"),
@@ -72,7 +73,7 @@ internal static class TypcToolCatalog
     {
         "LJJSDB" or "LJJSFH" => "ruler", "LJJSJG" => "target", "THBH" or "PLDY" or "TZML" => "pages",
         "TQ0" or "XJTC" => "layers", "YZLT" => "block",
-        "TYMCP" or "TYAI" => "assistant", "TYAIREV" => "review", "TYAICFG" => "settings",
+        "TYPZ" => "cloud", "TYMCP" or "TYAI" => "assistant", "TYAIREV" => "review", "TYAICFG" => "settings",
         "DHBLK" or "DHBLKCLEAR" => "slab", "SUBBLK" or "SUBBLOCK" or "DELBLK" or "BLDL" or "BBLK" or "ADDBLK" or "SELBLK" => "block", "WZQF" => "text",
         "WZXX" or "TAXX" or "LINETYPE" => "line", _ => "command"
     };

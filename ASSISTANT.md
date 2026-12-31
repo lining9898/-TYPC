@@ -1,8 +1,8 @@
-# TYPC v1.33.4 · AI 助手
+# TYPC v1.34.1 · AI 助手
 
 ## CAD 内对话
 
-1. 在 AutoCAD 2016 x64 所在电脑上解压完整插件包。重启 CAD，NETLOAD 加载 TYPC_v1.33.4.dll，打开 DWG。输入 TYAI 或点「AI 助手 → AI 对话」。
+1. 在 AutoCAD 2016 x64 所在电脑上解压完整插件包。重启 CAD，NETLOAD 加载 TYPC_v1.34.1.dll，打开 DWG。输入 TYAI 或点「AI 助手 → AI 对话」。
 2. 可选 DeepSeek、通义千问、豆包、Kimi、智谱 GLM、腾讯混元、OpenAI、Claude、Gemini 和 Grok。首次使用请在「接口设置」中配置密钥和模型。切换平台或图纸会清空对话并撤销授权。
 3. 回车发送，Shift + 回车换行。快捷按钮只填入问题。点击「授权图纸」后可查询图纸。启动工具仍需在 CAD 中确认。新对话会清空上下文，保留已有授权。
 4. TYAI 与外部 TYMCP 授权相互独立，关闭 AI 窗口不会断开外部 MCP。
@@ -10,7 +10,7 @@
 ## 在外部 Codex 内调用 TYPC
 
 1. 在运行 AutoCAD 的同一台 Windows 电脑、同一用户下安装并登录 Codex。首次使用须注册 TYPC.Mcp.exe。已经注册的机器可跳过注册，重新打开 Codex 会话使工具生效。
-2. 重启 AutoCAD 2016 x64，停用先前版本，NETLOAD 加载 TYPC_v1.33.4.dll。打开目标 DWG，输入 TYMCP 或点击「AI 助手 → 连接 MCP」。确认授权。无需在 TYAICFG 填写任何密钥。
+2. 重启 AutoCAD 2016 x64，停用先前版本，NETLOAD 加载 TYPC_v1.34.1.dll。打开目标 DWG，输入 TYMCP 或点击「AI 助手 → 连接 MCP」。确认授权。无需在 TYAICFG 填写任何密钥。
 3. 保持该图纸处于活动状态，结束未完成的 CAD 命令。在 Codex 对话中说“用 typc_status 看当前图纸，再按数量列出前 10 个图块”。也可以说“帮我启动叠合板轮廓检查，检查完后汇总跨梁记录”。
 4. 收到启动工具的请求时，在 CAD 中核对图名和命令，90 秒内确认或拒绝。图层、范围、输出路径等仍由你在 CAD 中指定。仅提交请求不会直接完成检查或打印。
 5. 再次执行 TYMCP 确认断开，或关闭授权图纸。切到其他图纸时暂停访问。授权不随保存或跨会话延续，同一 Windows 用户同时只连接一张图纸。
