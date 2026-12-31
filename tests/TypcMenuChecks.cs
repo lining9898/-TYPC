@@ -6,6 +6,23 @@ internal static class TypcMenuChecks
     {
         int n=0;
         void Test(bool ok,string message){if(!ok)throw new Exception(message);n++;}
+        {
+            foreach(int total in new[]{1,21,200}){
+                int prior=0;
+                for(int i=0;i<=total;i++){
+                    int pc=PlotCompletion.Percent(1,total,i,0,false);
+                    Test(pc>=prior&&pc<=90,"render progress "+total);
+                    prior=pc;
+                }
+                for(int i=0;i<=total;i++){
+                    int pc=PlotCompletion.Percent(1,total,total,i,false);
+                    Test(pc>=prior&&pc<100,"merge progress "+total);
+                    prior=pc;
+                }
+                Test(prior==99&&PlotCompletion.Percent(1,total,total,total,true)==100,"PDF complete only after save");
+            }
+            Test(PlotCompletion.Percent(0,21,7,0,false)==33&&PlotCompletion.Percent(2,21,21,0,false)==99,"separate PDF and printer");
+        }
         Test(TypcToolCatalog.Search("图元减块").Single().Code=="SUBBLK","extract tool");
         Test(TypcToolCatalog.Search("DELBLK").Single().Label=="块内删图元","delete members");
         Test(TypcToolCatalog.Search("BLDL").Single().Label=="块内删图层","delete layer label");
@@ -257,9 +274,73 @@ internal static class TypcMenuChecks
         PrintSheet.DetectFormats(new[]{ambiguous});
         Test(ambiguous.Paper=="A3+1"&&ambiguous.FrameScale=="1:100"&&ambiguous.EffectiveScale=="1：50","preserve title scale");
         var settings=new PlotMemory(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+        {
+            Test(PlotStyleOptions.Read(settings)==null,"existing preferences keep model flags");
+            settings.Set("styleOptions","0001");
+            Test(PlotStyleOptions.Read(settings)==null,"invalid options ignored");
+            for(int mask=0;mask<8;mask++){
+                var opt=new PlotStyleOptions((mask&1)!=0,(mask&2)!=0,(mask&4)!=0);
+                settings.Set("styleOptions",opt.Encode());
+                var restored=PlotStyleOptions.Read(settings);
+                Test(restored!=null&&restored.Encode()==opt.Encode()&&restored.PrintWeights==((mask&3)!=0),
+                    "style options and linked lineweights "+mask);
+            }
+            string root=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try{
+                foreach(string ext in new[]{".ctb",".STB",".txt"}){
+                    string table="构件图"+ext;
+                    string target=Path.Combine(root,table);
+                    File.WriteAllText(target,"");
+                    try{
+                        Test(PlotStyleOptions.TablePath(" ;"+root,table)==(ext==".txt"?"":target),"CAD table lookup "+ext);
+                        Test(PlotStyleOptions.TablePath(root,target)=="","reject absolute style path "+ext);
+                    }finally{File.Delete(target);}
+                }
+            }finally{Directory.Delete(root);}
+        }
         settings.StoreRegions(regular,new[]{PlotMemory.Box(regular,780,20,800,40)});
         var enlarged=new PrintSheet("A1",0,0,84100,59400);
         Test(enlarged.Paper=="A1"&&enlarged.NeedsChoice,"A1 exact with alternate A3");
+        {
+            var page=new PrintSheet("A1",0,0,84100,59400){Number="附图PC5#-13"};
+            const string a1="ISO_full_bleed_A1_(841.00_x_594.00_MM)";
+            var trace=new PlotPageTrace{Sheet=page,Page=1,Medium=a1.ToLowerInvariant(),
+                Device="DWG To PDF.pc3",Style="monochrome.ctb"};
+            Test(trace.MatchMedium(new[]{"ISO_A3",a1})==a1,"retain canonical spelling after refresh");
+            bool rejected=false;
+            try{trace.MatchMedium(new[]{"ISO_A3"});}catch(InvalidOperationException){rejected=true;}
+            Test(rejected&&trace.Step=="核对设备纸张","no silent media substitution");
+            string calls="";
+            trace.SetWindow(-500,-40,83600,59360,()=>calls+="W",()=>calls+="A",_=>true);
+            Test(calls=="WA","normal window order");
+            calls="";
+            trace.SetWindow(-500,-40,83600,59360,()=>{
+                calls+="W";if(calls.Length==1)throw new ArgumentException();
+            },()=>calls+="A",ex=>ex is ArgumentException);
+            Test(calls=="WAW","seed bounds only on rejected window type");
+            calls="";rejected=false;
+            try{trace.SetWindow(0,0,84,59,()=>{calls+="W";throw new InvalidOperationException();},
+                ()=>calls+="A",ex=>ex is ArgumentException);}
+            catch(InvalidOperationException){rejected=true;}
+            Test(rejected&&calls=="W","no retry on unrelated failures");
+            foreach(var max in new[]{0d,-1,double.NaN,double.PositiveInfinity}){
+                rejected=false;
+                try{trace.SetWindow(0,0,max,10,()=>calls+="W",()=>calls+="A",_=>true);}
+                catch(InvalidOperationException){rejected=true;}
+                Test(rejected&&calls=="W","reject bad bounds before driver "+max);
+            }
+            calls="";
+            try{trace.SetWindow(0,0,84100,59400,()=>calls+="W",()=>{
+                calls+="A";throw new ArgumentException("eInvalidInput");
+            },_=>true);}
+            catch(ArgumentException ex){
+                string reason=trace.Describe(ex);
+                Test(new[]{"附图PC5#-13","A1","设置窗口范围","eInvalidInput","84100","DWG To PDF.pc3","monochrome.ctb"}.All(reason.Contains),
+                    "retain error, failing step, drawing, window, device and style");
+            }
+            Test(calls=="WA","bad area should never start another plot");
+        }
         var reduced=enlarged.Candidates.Single(f=>f.Label=="A3");
         enlarged.ChooseFormat(reduced,settings);
         Test(enlarged.FrameScale=="1:200"&&!enlarged.NeedsChoice,"manual A3 output");

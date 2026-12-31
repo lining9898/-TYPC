@@ -5,6 +5,69 @@ using System.Linq;
 
 namespace CadDrawingNumber;
 
+internal static class PlotCompletion
+{
+    // Reserve the last percent for publication and any requested index. Rendering
+    // is the expensive part of a combined PDF, so it gets 90% of the progress bar.
+    internal static int Percent(int mode,int total,int completed,int merged,bool success)
+    {
+        if(success)return 100;
+        if(total<=0)return 0;
+        long rendered=Math.Min(total,Math.Max(0,completed));
+        long added=Math.Min(rendered,Math.Max(0,merged));
+        return mode==1?(int)((90*rendered+9*added)/total):(int)Math.Min(99,100*rendered/total);
+    }
+}
+
+// Keep the first failed CAD operation visible even if the driver also fails on cleanup.
+internal sealed class PlotPageTrace
+{
+    internal string Step="读取模型打印设置",Device="",Medium="",Style="",Window="";
+    internal PrintSheet? Sheet;
+    internal int Page;
+    internal string Describe(Exception ex)
+    {
+        string id=Sheet==null?"":(Page>0?$"序号 {Page} ":"预览 ")+$"{Sheet.Number} {Sheet.Paper} · ";
+        string message=id+Step+" · "+ex.Message;
+        if(Sheet!=null)
+            message+=$"\r\n设备 {Device}   纸张 {Medium}\r\n样式 {(Style==""?"沿用模型设置":Style)}   窗口 {Window}";
+        return message;
+    }
+
+    internal string MatchMedium(IEnumerable<string> available)
+    {
+        Step="核对设备纸张";
+        if(!string.IsNullOrWhiteSpace(Medium)){
+            var name=available.FirstOrDefault(n=>string.Equals(n,Medium,StringComparison.OrdinalIgnoreCase));
+            if(name!=null)return name;
+        }
+        throw new InvalidOperationException("当前设备没有这张纸，请重新选择设备和纸张");
+    }
+
+    internal void SetWindow(double left,double bottom,double right,double top,
+        Action selectWindow,Action setArea,Func<Exception,bool> invalidInput)
+    {
+        Step="检查打印窗口";
+        Window=$"({left:0.###}, {bottom:0.###}) – ({right:0.###}, {top:0.###})";
+        double w=right-left,h=top-bottom;
+        if(!(w>1e-6&&h>1e-6)||double.IsInfinity(w)||double.IsInfinity(h))
+            throw new InvalidOperationException("图框转换后的窗口无效，请检查图框和当前视图");
+        Step="启用窗口打印";
+        try {selectWindow();}
+        catch(Exception ex) when(invalidInput(ex))
+        {
+            // Some layouts have no previous window. Seed it before switching plot type.
+            Step="预设窗口范围";
+            setArea();
+            Step="重新启用窗口打印";
+            selectWindow();
+            return;
+        }
+        Step="设置窗口范围";
+        setArea();
+    }
+}
+
 internal sealed class PrintSheet
 {
     internal readonly string Name;

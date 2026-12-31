@@ -20,6 +20,13 @@ public sealed class BatchPlotCommands
     [CommandMethod("TZML",CommandFlags.Modal|CommandFlags.NoBlockEditor)]
     public void Index()=>Run(true);
 
+    private static string StyleFolders()
+    {
+        static object Read(object value,string name)=>value.GetType().InvokeMember(name,
+            System.Reflection.BindingFlags.GetProperty,null,value,null)!;
+        return Convert.ToString(Read(Read(AcApp.Preferences,"Files"),"PrinterStyleSheetPath"))??"";
+    }
+
     private static void Run(bool onlyIndex)
     {
         var doc=AcApp.DocumentManager.MdiActiveDocument;
@@ -58,12 +65,23 @@ public sealed class BatchPlotCommands
                 return v.GetCanonicalMediaNameList(ps).Cast<string>().ToArray();
             }
             var dir=Path.GetDirectoryName(doc.Name);
-            using var form=new BatchPlotForm(sheets,v.GetPlotDeviceList().Cast<string>().ToArray(),
-                v.GetPlotStyleSheetList().Cast<string>().Where(s=>s.EndsWith(doc.Database.PlotStyleMode?".ctb":".stb",StringComparison.OrdinalIgnoreCase)).ToArray(),
+            string[] Styles()=>v.GetPlotStyleSheetList().Cast<string>()
+                .Where(s=>s.EndsWith(doc.Database.PlotStyleMode?".ctb":".stb",StringComparison.OrdinalIgnoreCase)).ToArray();
+            using var form=new BatchPlotForm(sheets,v.GetPlotDeviceList().Cast<string>().ToArray(),Styles(),
                 Media,Directory.Exists(dir)?dir!:Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
                 Path.GetFileNameWithoutExtension(doc.Name),onlyIndex);
+            form.StyleFolders=StyleFolders;
+            form.ReloadStyles=()=>{
+                using var ps=new PlotSettings(true);
+                v.RefreshLists(ps);
+                return Styles();
+            };
             using(var tx=doc.Database.TransactionManager.StartOpenCloseTransaction())
             {
+                var space=(BlockTableRecord)tx.GetObject(doc.Database.CurrentSpaceId,OpenMode.ForRead);
+                var model=(Layout)tx.GetObject(space.LayoutId,OpenMode.ForRead);
+                form.ModelStyle=model.CurrentStyleSheet??"";
+                form.ModelOptions=new PlotStyleOptions(model.PlotPlotStyles,model.PrintLineweights,model.PlotTransparency);
                 var layers=(LayerTable)tx.GetObject(doc.Database.LayerTableId,OpenMode.ForRead);
                 form.LayerNames=layers.Cast<ObjectId>().Select(id=>((LayerTableRecord)tx.GetObject(id,OpenMode.ForRead)).Name).OrderBy(n=>n).ToArray();
             }
@@ -414,32 +432,79 @@ public sealed class BatchPlotCommands
             (form.StartNumber+i).ToString(),s.Number,s.Title,s.Paper,"等待打印"}).ToArray(),
             form.Mode,form.Mode==2&&!form.MakeIndex?"":form.Folder);
         int done=0;
+        object? transparencyOverride=null;
+        var options=form.Options;
+        var trace=new PlotPageTrace{Step="切换前台打印"};
         try
         {
             AcApp.SetSystemVariable("BACKGROUNDPLOT",0);
+            if(options!=null)
+            {
+                trace.Step="应用透明度选项";
+                object previous=AcApp.GetSystemVariable("PLOTTRANSPARENCYOVERRIDE");
+                if(Convert.ToInt32(previous)!=1){
+                    AcApp.SetSystemVariable("PLOTTRANSPARENCYOVERRIDE",(short)1);
+                    transparencyOverride=previous;
+                }
+            }
             for(int i=0;i<pages.Length;i++)
             {
                 progress?.Begin(i);
                 var s=pages[i];
+                int position=preview==null?i:Array.IndexOf(form.Pages,s);
+                trace=new PlotPageTrace{Sheet=s,Page=position<0?0:position+form.StartNumber,
+                    Device=form.Device,Style=form.Style,Medium=form.PaperFor(s)};
                 using var ps=new PlotSettings(true);
                 ps.CopyFrom(layout);
                 var v=PlotSettingsValidator.Current;
-                v.SetPlotConfigurationName(ps,form.Device,form.PaperFor(s));v.RefreshLists(ps);
-                v.SetPlotPaperUnits(ps,PlotPaperUnit.Millimeters);
-                v.SetPlotRotation(ps,PlotRotation.Degrees000);
+                // Bind to the device before resolving the canonical name. The copied layout
+                // may refer to a different PC3 with a different media list.
+                trace.Step="加载打印设备";
+                v.SetPlotConfigurationName(ps,trace.Device,null);
+                trace.Step="刷新设备纸张";
+                v.RefreshLists(ps);
+                trace.Medium=trace.MatchMedium(v.GetCanonicalMediaNameList(ps).Cast<string>());
+                trace.Step="设置打印纸张";
+                try {v.SetCanonicalMediaName(ps,trace.Medium);}
+                catch(Autodesk.AutoCAD.Runtime.Exception ex) when(ex.ErrorStatus==ErrorStatus.InvalidInput)
+                {
+                    trace.Step="重新绑定设备和纸张";
+                    v.SetPlotConfigurationName(ps,trace.Device,trace.Medium);
+                    v.RefreshLists(ps);
+                }
+                trace.Step="设置纸张单位";
+                if(ps.PlotPaperUnits!=PlotPaperUnit.Millimeters)
+                    v.SetPlotPaperUnits(ps,PlotPaperUnit.Millimeters);
+                trace.Step="设置纸张方向";
+                if(ps.PlotRotation!=PlotRotation.Degrees000)v.SetPlotRotation(ps,PlotRotation.Degrees000);
                 var paper=ps.PlotPaperSize;
+                if(!(paper.X>0&&paper.Y>0))throw new InvalidOperationException("设备返回的纸张尺寸无效");
                 if((paper.X>paper.Y)!=(s.Width>s.Height))v.SetPlotRotation(ps,PlotRotation.Degrees090);
+                trace.Step="转换图框坐标";
                 var ext=new Extents3d(new Point3d(s.Left,s.Bottom,0),new Point3d(s.Right,s.Top,0));
                 ext.TransformBy(dcs);
-                v.SetPlotType(ps,Autodesk.AutoCAD.DatabaseServices.PlotType.Window);
-                v.SetPlotWindowArea(ps,new Extents2d(ext.MinPoint.X,ext.MinPoint.Y,ext.MaxPoint.X,ext.MaxPoint.Y));
+                trace.SetWindow(ext.MinPoint.X,ext.MinPoint.Y,ext.MaxPoint.X,ext.MaxPoint.Y,
+                    ()=>v.SetPlotType(ps,Autodesk.AutoCAD.DatabaseServices.PlotType.Window),
+                    ()=>v.SetPlotWindowArea(ps,new Extents2d(ext.MinPoint.X,ext.MinPoint.Y,ext.MaxPoint.X,ext.MaxPoint.Y)),
+                    ex=>ex is Autodesk.AutoCAD.Runtime.Exception cad&&cad.ErrorStatus==ErrorStatus.InvalidInput);
+                trace.Step="设置布满图纸";
                 v.SetUseStandardScale(ps,true);v.SetStdScaleType(ps,StdScaleType.ScaleToFit);
+                trace.Step="设置居中打印";
                 v.SetPlotCentered(ps,true);
-                if(form.Style.Length>0){v.SetCurrentStyleSheet(ps,form.Style);ps.PlotPlotStyles=true;}
+                trace.Step="应用打印样式";
+                if(options?.WithStyles==false)trace.Style="不使用样式表";
+                else if(trace.Style.Length>0){v.SetCurrentStyleSheet(ps,trace.Style);ps.PlotPlotStyles=true;}
+                if(options!=null){
+                    trace.Step="应用线宽和透明度";
+                    ps.PlotPlotStyles=options.WithStyles;
+                    ps.PrintLineweights=options.PrintWeights;
+                    ps.PlotTransparency=options.Transparency;
+                }
+                trace.Step="校验打印设置";
                 using var info=new PlotInfo{Layout=layout.ObjectId,OverrideSettings=ps};
                 using var validator=new PlotInfoValidator{MediaMatchingPolicy=MatchingPolicy.MatchEnabled};
                 validator.Validate(info);
-                if(preview!=null){Publish(info,doc.Name,null,true);return;}
+                if(preview!=null){Publish(info,doc.Name,null,trace,true);return;}
                 string? path=form.Mode==2?null:form.Mode==1?parts[i]:files[i];
                 doc.Editor.WriteMessage($"\n正在输出第 {i+1} 张，共 {pages.Length} 张，图幅 {s.Paper}。");
                 if(path!=null && form.NeedsResize(s))
@@ -447,27 +512,36 @@ public sealed class BatchPlotCommands
                     string render=Path.Combine(Path.GetTempPath(),"TYPC-"+Guid.NewGuid().ToString("N")+".pdf");
                     try
                     {
-                        Publish(info,doc.Name,render);
+                        Publish(info,doc.Name,render,trace);
+                        trace.Step="调整 PDF 图幅";
                         var format=s.Format!;
                         bool horizontal=s.Width>=s.Height;
                         PdfBatch.FitSheet(render,path,horizontal?format.Long:format.Short,horizontal?format.Short:format.Long);
                     }
                     finally {if(File.Exists(render))File.Delete(render);}
                 }
-                else Publish(info,doc.Name,path);
+                else Publish(info,doc.Name,path,trace);
                 if(form.Mode!=1)done++;
                 progress?.Done(i);
             }
             if(form.Mode==1)
             {
+                trace=new PlotPageTrace{Step="合并 PDF"};
                 PdfBatch.Merge(parts,files[0],count=>progress?.Merge(count));
                 done=pages.Length;
             }
             progress?.Printed();
         }
+        catch(System.Exception ex) when(!(ex is OperationCanceledException))
+        {
+            throw new InvalidOperationException(trace.Describe(ex),ex);
+        }
         finally
         {
-            AcApp.SetSystemVariable("BACKGROUNDPLOT",old);
+            try{
+                if(transparencyOverride!=null)AcApp.SetSystemVariable("PLOTTRANSPARENCYOVERRIDE",transparencyOverride);
+            }
+            finally{AcApp.SetSystemVariable("BACKGROUNDPLOT",old);}
             foreach(string part in parts)
             {
                 try {File.Delete(part);}
@@ -478,25 +552,38 @@ public sealed class BatchPlotCommands
         }
     }
 
-    private static void Publish(PlotInfo info,string name,string? path,bool preview=false)
+    private static void Publish(PlotInfo info,string name,string? path,PlotPageTrace trace,bool preview=false)
     {
         string? tmp=path==null?null:Path.Combine(Path.GetDirectoryName(path)!,"TYPC-"+Guid.NewGuid().ToString("N")+".pdf");
         try
         {
+            trace.Step=preview?"创建预览引擎":"创建打印引擎";
             using(var engine=preview?PlotFactory.CreatePreviewEngine(0):PlotFactory.CreatePublishEngine())
             {
+                trace.Step="启动打印任务";
                 engine.BeginPlot(null,null);
                 try
                 {
+                    trace.Step="启动打印文档";
                     engine.BeginDocument(info,name,null,1,tmp!=null,tmp);
                     try
                     {
+                        trace.Step="启动页面";
                         using var page=new PlotPageInfo();
                         engine.BeginPage(page,info,true,null);
-                        try {engine.BeginGenerateGraphics(null);engine.EndGenerateGraphics(null);}
+                        try
+                        {
+                            trace.Step="生成页面图形";
+                            engine.BeginGenerateGraphics(null);
+                            trace.Step="渲染页面";
+                            engine.EndGenerateGraphics(null);
+                            trace.Step="结束页面";
+                        }
                         finally {engine.EndPage(null);}
+                        trace.Step="结束打印文档";
                     }
                     finally {engine.EndDocument(null);}
+                    trace.Step="结束打印任务";
                 }
                 finally
                 {
@@ -506,6 +593,7 @@ public sealed class BatchPlotCommands
             }
             if(tmp!=null)
             {
+                trace.Step="保存 PDF 单页";
                 if(!File.Exists(tmp)||new FileInfo(tmp).Length==0)throw new IOException("PDF 未生成。");
                 File.Move(tmp,path!);
             }

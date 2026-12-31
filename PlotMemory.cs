@@ -6,6 +6,39 @@ using System.Globalization;
 
 namespace CadDrawingNumber;
 
+internal sealed class PlotStyleOptions
+{
+    internal readonly bool WithStyles,Lineweights,Transparency;
+    internal PlotStyleOptions(bool styles,bool weights,bool transparency)
+    {
+        WithStyles=styles;Lineweights=weights;Transparency=transparency;
+    }
+    internal bool PrintWeights=>WithStyles||Lineweights;
+    internal static PlotStyleOptions? Read(PlotMemory memory)
+    {
+        string value=memory.Get("styleOptions");
+        if(value.Length!=3||value.Any(c=>c!='0'&&c!='1'))return null;
+        return new PlotStyleOptions(value[0]=='1',value[1]=='1',value[2]=='1');
+    }
+    internal string Encode()=>(WithStyles?"1":"0")+(Lineweights?"1":"0")+(Transparency?"1":"0");
+
+    // Resolve only a table supplied by the active drawing's CAD style list.
+    internal static string TablePath(string searchPath,string file)
+    {
+        string ext=Path.GetExtension(file);
+        if(string.IsNullOrWhiteSpace(file)||Path.GetFileName(file)!=file||
+           !(ext.Equals(".ctb",StringComparison.OrdinalIgnoreCase)||ext.Equals(".stb",StringComparison.OrdinalIgnoreCase)))return "";
+        foreach(string part in searchPath.Split(';'))
+        {
+            string root=Environment.ExpandEnvironmentVariables(part.Trim().Trim('"'));
+            if(!Path.IsPathRooted(root))continue;
+            string path=Path.Combine(root,file);
+            if(File.Exists(path))return path;
+        }
+        return "";
+    }
+}
+
 // Per-user preferences only. Never store entity IDs or the extracted title text.
 internal sealed class PlotMemory
 {

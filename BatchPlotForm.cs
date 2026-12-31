@@ -37,6 +37,11 @@ internal sealed class BatchPlotForm : Form
     internal string Device=>device.Text;
     internal string Media=>media.Text;
     internal string Style=>style.SelectedIndex>0?style.Text:"";
+    internal string ModelStyle="";
+    internal PlotStyleOptions ModelOptions=new PlotStyleOptions(false,true,false);
+    internal PlotStyleOptions? Options {get;private set;}
+    internal Func<string>? StyleFolders;
+    internal Func<string[]>? ReloadStyles;
     internal string Folder=>folder.Text.Trim();
     internal string Prefix=>prefix.Text.Trim();
     internal PrintSheet[] Pages=>VisibleRows(printOrder).Where(s=>s.Selected).ToArray();
@@ -166,7 +171,8 @@ internal sealed class BatchPlotForm : Form
         summary.TextAlign=ContentAlignment.MiddleRight;Put(summary,596,299,172,32);
         Field("输出方式",mode,20,344,250);Field("打印设备",device,360,344,338);
         Field("纸张",media,20,384,250);media.DropDownWidth=520;
-        Field("打印样式",style,360,384,338);
+        Field("打印样式",style,360,384,276);
+        var configure=Btn("设置",713,383,55,EditPlotStyle);
         Field("文件前缀",prefix,20,424,250);prefix.Text=name;
         Field("输出目录",folder,360,424,276);folder.Text=directory;
         Btn("浏览",713,423,55,()=>{
@@ -226,7 +232,7 @@ internal sealed class BatchPlotForm : Form
         mode.Items.AddRange(new[]{"单张 PDF","合并 PDF","打印机","仅生成目录"});
         device.SelectedIndexChanged+=(_,__)=>LoadPaper();
         mode.SelectedIndexChanged+=(_,__)=>{
-            preview.Enabled=Mode!=3;
+            configure.Enabled=preview.Enabled=Mode!=3;
             bool file=Mode!=2;
             template.Enabled=Mode==0;
             index.Enabled=device.Enabled=media.Enabled=style.Enabled=Mode!=3;
@@ -255,6 +261,15 @@ internal sealed class BatchPlotForm : Form
             if(savedStyle>=0)style.SelectedIndex=savedStyle;
             index.Checked=memory.Get("makeIndex")=="1";
         }
+        Options=PlotStyleOptions.Read(memory);
+        void IndicateOptions()=>configure.Text=Options?.WithStyles==false?"设置*":"设置";
+        IndicateOptions();
+        configure.Click+=(_,__)=>IndicateOptions();
+        style.SelectionChangeCommitted+=(_,__)=>{
+            if(Options!=null&&style.SelectedIndex>0)
+                Options=new PlotStyleOptions(true,Options.Lineweights,Options.Transparency);
+            IndicateOptions();
+        };
         if(Directory.Exists(memory.Get("folder")))folder.Text=memory.Get("folder");
         if(memory.Get("prefix").Length>0)prefix.Text=memory.Get("prefix");
         string pattern=memory.Get("template",template.Text);
@@ -283,6 +298,18 @@ internal sealed class BatchPlotForm : Form
         RefreshList();
         foreach(ListViewItem row in list.Items)
             if(row.Tag==page){row.Selected=true;row.EnsureVisible();break;}
+    }
+
+    private void EditPlotStyle()
+    {
+        var defaults=Options??new PlotStyleOptions(Style.Length>0||ModelOptions.WithStyles,
+            ModelOptions.Lineweights,ModelOptions.Transparency);
+        using var dlg=new PlotStyleDialog(style.Items.Cast<string>().ToArray(),style.SelectedIndex,
+            ModelStyle,defaults,ModelOptions,StyleFolders,ReloadStyles);
+        if(dlg.ShowDialog(this)!=DialogResult.OK)return;
+        style.Items.Clear();style.Items.AddRange(dlg.Tables);
+        style.SelectedIndex=dlg.Selection;
+        Options=dlg.SelectionOptions;
     }
 
     private void EditTitle()
@@ -421,6 +448,7 @@ internal sealed class BatchPlotForm : Form
         {
             memory.Set("output",Mode);memory.Set("device",Device);
             memory.Set("paper",Media);memory.Set("style",Style);
+            memory.Set("styleOptions",Options?.Encode()??"");
             memory.Set("makeIndex",MakeIndex?1:0);
         }
         memory.Set("folder",Folder);memory.Set("prefix",Prefix==defaultPrefix?"":Prefix);
