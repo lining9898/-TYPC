@@ -64,6 +64,10 @@ internal sealed class ModelProfile
         (5,"Kimi · 月之暗面","https://api.moonshot.cn/v1","kimi-k2.5"),
         (6,"智谱 GLM","https://open.bigmodel.cn/api/paas/v4","glm-4-flash"),
         (7,"腾讯混元","https://api.hunyuan.cloud.tencent.com/v1","hunyuan-lite"),
+        (0,"OpenAI","https://api.openai.com/v1","gpt-4.1-mini"),
+        (20,"Claude","https://api.anthropic.com/v1","claude-sonnet-5-6"),
+        (21,"Gemini","https://generativelanguage.googleapis.com/v1beta/openai","gemini-3.5-flash"),
+        (22,"Grok","https://api.x.ai/v1","grok-4.6"),
     };
     internal int Slot=>Catalog[Index].Slot;
     internal static int Selected(PlotMemory settings)
@@ -88,7 +92,8 @@ internal sealed class ModelProfile
     }
     internal string Validate()
     {
-        if(Model.Length>120||Model.Any(char.IsControl)||Model.StartsWith("sk-",StringComparison.OrdinalIgnoreCase))
+        if(Model.Length>120||Model.Any(char.IsControl)||
+            new[]{"sk-","AIza","gsk_","pplx-","xai-"}.Any(prefix=>Model.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)))
             return "请填写模型名称，请勿输入密钥。";
         if(Endpoint.Length>0&&(!Uri.TryCreate(Endpoint,UriKind.Absolute,out var uri)||
             (uri.Scheme!="https"&&!(uri.Scheme=="http"&&uri.IsLoopback))||

@@ -368,7 +368,8 @@ internal static class TypcMenuChecks
         profile.Endpoint="https://example.com/?key=example";
         Test(profile.Validate()!="","reject query strings");
         Test(TypcToolCatalog.All.Single(t=>t.Code=="TYAI").Area=="AI 助手","embedded AI");
-        Test(TypcToolCatalog.All.Single(t=>t.Code=="TYWB").Label=="WorkBuddy","WorkBuddy setup");
+        Test(TypcToolCatalog.All.Where(t=>t.Area=="AI 助手").Select(t=>t.Code).SequenceEqual(new[]{"TYAI","TYMCP","TYAIREV","TYAICFG"})&&
+            TypcToolCatalog.Search("WorkBuddy").Length==0&&TypcToolCatalog.Search("TYWB").Length==0,"AI menu and search without WorkBuddy");
         Test(TypcToolCatalog.Search("TYMCP").Single().Area=="AI 助手","MCP connection menu");
         Test(TypcToolCatalog.Search("TYAIREV").Single().Label=="校审记录","review entry");
         return n;
