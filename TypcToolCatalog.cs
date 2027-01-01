@@ -41,8 +41,9 @@ internal static class TypcToolCatalog
         new("图纸校审","梁校审","梁宽校审设置","LJJSSZ","单位、找边范围及偏差容差"),
         new("图纸校审","梁校审","框选清除标记","LJJSQF","只清除框内校审标记"),
         new("图纸校审","梁校审","清除当前空间标记","LJJSQC","仅清除当前空间校审标记"),
+        new("计算工具","常用计算","计算器","TYJSQ","四则运算、括号、百分数、平方、开方、复制结果和计算历史"),
         new("构件深化","预制楼梯","预制楼梯（测试中）","YZLT","预制楼梯深化、楼梯参数、预留预埋、配筋和出图"),
-        new("AI 助手","本机","AI 对话","TYAI","在 CAD 内使用 DeepSeek、通义千问、豆包、Kimi、智谱 GLM、腾讯混元、OpenAI、Claude、Gemini 或 Grok"),
+        new("AI 助手","本机","AI 对话","TYAI","网页对话、智能助手、自由聊天和图纸查询，支持 DeepSeek、通义千问、豆包、Kimi、智谱 GLM、腾讯混元、OpenAI、Claude、Gemini 或 Grok"),
         new("AI 助手","本机","连接 MCP","TYMCP","允许本机外部助手 访问当前图纸，再次点击断开"),
         new("AI 助手","本机","校审记录","TYAIREV","查看当前空间最近的梁宽及叠合板测量依据"),
         new("AI 助手","本机","模型设置","TYAICFG","配置 AI 平台、模型、接口网址和加密密钥"),
@@ -73,14 +74,14 @@ internal static class TypcToolCatalog
     {
         "LJJSDB" or "LJJSFH" => "ruler", "LJJSJG" => "target", "THBH" or "PLDY" or "TZML" => "pages",
         "TQ0" or "XJTC" => "layers", "YZLT" => "block",
-        "TYPZ" => "cloud", "TYMCP" or "TYAI" => "assistant", "TYAIREV" => "review", "TYAICFG" => "settings",
+        "TYJSQ" => "calculator", "TYPZ" => "cloud", "TYMCP" or "TYAI" => "assistant", "TYAIREV" => "review", "TYAICFG" => "settings",
         "DHBLK" or "DHBLKCLEAR" => "slab", "SUBBLK" or "SUBBLOCK" or "DELBLK" or "BLDL" or "BBLK" or "ADDBLK" or "SELBLK" => "block", "WZQF" => "text",
         "WZXX" or "TAXX" or "LINETYPE" => "line", _ => "command"
     };
 
     internal static string[] Areas() => All.Select(x=>x.Area).Where(a=>a!="AI 助手").Distinct().ToArray();
     internal static string[] SidebarAreas() =>
-        Areas().Where(a=>a!="构件深化").Union(new[]{"计算工具","构件深化","AI 助手"}).ToArray();
+        Areas().Concat(new[]{"AI 助手"}).ToArray();
     internal static string[] Groups(string area) =>
         All.Where(x=>x.Area==area).Select(x=>x.Group).Distinct().ToArray();
     internal static TypcTool[] Search(string? query) {

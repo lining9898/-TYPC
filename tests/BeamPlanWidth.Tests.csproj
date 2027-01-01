@@ -26,6 +26,7 @@
     <Compile Include="..\BatchPlotPlan.cs" />
     <Compile Include="..\PlotMemory.cs" />
     <Compile Include="..\LayerPreviewIndex.cs" />
+    <Compile Include="..\CalculatorExpression.cs" />
     <Compile Include="..\AssistantCore.cs" />
     <Compile Include="..\TitleRules.cs" />
     <Compile Include="..\DrawingIndex.cs" />

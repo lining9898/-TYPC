@@ -8,6 +8,12 @@ namespace CadDrawingNumber.UI;
 internal sealed class ModelSettingsForm:Form
 {
     internal int Selected {get;private set;}
+    internal static void OpenPortal(Form owner,int index)
+    {
+        string url=ModelProfile.Portal(index);
+        try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url){UseShellExecute=true});}
+        catch(Exception){MessageBox.Show(owner,"无法打开默认浏览器，请访问 "+url,"官网登录");}
+    }
     internal ModelSettingsForm(PlotMemory settings,int? initial=null)
     {
         Text="TYPC  ·  模型设置";Font=new Font("Microsoft YaHei UI",9);
@@ -45,6 +51,9 @@ internal sealed class ModelSettingsForm:Form
         }
         string Saved(int i)=>settings.Get("protected."+profiles[i].Slot);
         string Secret(int i)=>deleted[i]?"":keys[i]!=""?keys[i]:ApiKey.Read(profiles[i],Saved(i));
+        var portal=new Button{Text="官网登录 / 获取密钥"};
+        Add(portal,140,320,164,32);
+        portal.Click+=(s,e)=>OpenPortal(this,current);
         providers.Items.AddRange(ModelProfile.Providers);
         providers.SelectedIndexChanged+=(_,__)=>{
             Capture();current=providers.SelectedIndex;

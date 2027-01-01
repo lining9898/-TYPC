@@ -12,6 +12,9 @@ internal sealed partial class ChatWindow
     internal void ChooseApi(int index)
     {
         if(IsDisposed)return;
+        if(web){
+            ClosePage();web=false;StyleModes();
+        }
         if(provider.SelectedIndex!=index)provider.SelectedIndex=index;
         else Guard(()=>{Disconnect();Connect();});
     }
@@ -22,6 +25,7 @@ internal sealed partial class ChatWindow
     }
     void ApiWelcome()
     {
+        UpdateShortcuts();
         var prefs=new PlotMemory(name:"models");
         var p=new ModelProfile(prefs,provider.SelectedIndex);
         p.ApplyDefaults();
@@ -34,20 +38,21 @@ internal sealed partial class ChatWindow
             if(apiProblem=="")api=client;
         }catch(Exception){apiProblem="请重新填写 API Key。";}
         Append(p.Provider+"  ·  "+p.Model+"\n\n",Accent);
-        if(api==null){Append(apiProblem+" 点击「接口设置」配置并测试。",Ink);return;}
+        if(OpenAI)Append("使用 ChatGPT 账号请点上方「ChatGPT 登录」，无需 API Key。\n使用 API 密钥请点「接口设置」。\n\n",Ink);
+        if(OpenAI&&api==null){apiProblem="可直接使用 ChatGPT 账号登录";return;}
+        if(api==null){Append(apiProblem+"\n\n点击「官网登录」进入官方控制台获取 API Key，再到「接口设置」填写并测试。网页登录不会自动授权 TYPC。",Ink);return;}
         Append("服务地址  "+p.Endpoint+"\n\n",Hint);
         Append(granted?"查询结果会发送给此服务。启动工具仍需在 CAD 中确认。":
-            "仅发送对话文字。需要查询当前图纸时，请先点「授权图纸」。",Ink);
+            "想聊点什么？可以聊生活、问知识，也可以直接说说今天的烦心事。\n\n闲聊不会读取图纸。需要查图时再点「授权图纸」。",Ink);
         Append("\n\n保留最近 8 轮对话。回车发送，Shift + 回车换行。",Hint);
     }
     void ApiRefresh()
     {
         bool busy=work!=null;
-        account.Text=busy?"正在处理…":api==null?"待配置":"已配置";
         login.Text="接口设置";login.Enabled=!busy;
         clear.Text="新对话";clear.Enabled=!busy;models.Enabled=false;
         grant.Text=granted?"断开图纸":"授权图纸";grant.Enabled=!busy&&api!=null;
-        drawing.Text=granted?"已授权  ·  "+name:"未授权图纸  ·  仅文字对话";
+        drawing.Text=granted?"已授权  ·  "+name:"自由聊天  ·  不读取图纸";
         state.Text=busy?"等待模型回复…":api==null?apiProblem:"按所选平台的账户和额度计费";
         send.Enabled=api!=null;send.Text=busy?"停止":"发送";
     }

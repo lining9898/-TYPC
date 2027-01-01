@@ -5,6 +5,7 @@ internal static class TypcMenuChecks
     internal static int Run()
     {
         int n=0;
+        CalculatorChecks.Run(Test);
         void Test(bool ok,string message){if(!ok)throw new Exception(message);n++;}
         {
             foreach(int total in new[]{1,21,200}){
@@ -34,10 +35,10 @@ internal static class TypcMenuChecks
         Test(zero.Label=="切到0层" && zero.Area=="通用工具" && TypcToolCatalog.Search("默认图层").Contains(zero),"default layer action");
         var commands=TypcToolCatalog.All.Select(x=>x.Code).ToArray();
         Test(commands.Distinct(StringComparer.OrdinalIgnoreCase).Count()==commands.Length,"one real command per catalog entry");
-        Test(TypcToolCatalog.Areas().SequenceEqual(new[]{"通用工具","图纸校审","构件深化"}),"no empty future feature in top level");
+        Test(TypcToolCatalog.Areas().SequenceEqual(new[]{"通用工具","图纸校审","计算工具","构件深化"}),"no empty future feature in top level");
         Test(TypcToolCatalog.Groups("通用工具").SequenceEqual(new[]{"图纸编号","批量打印","图块处理","图层处理","文字处理","线型管理"}),"drafting has stable second-level groups");
         Test(TypcToolCatalog.SidebarAreas().SequenceEqual(new[]{"通用工具","图纸校审","计算工具","构件深化","AI 助手"}),"sidebar sections");
-        Test(TypcToolCatalog.Search("计算工具").Length==0&&TypcToolCatalog.Search("构件深化").Single().Code=="YZLT","stair tool is discoverable");
+        Test(TypcToolCatalog.Search("计算工具").Single().Code=="TYJSQ"&&TypcToolCatalog.Search("构件深化").Single().Code=="YZLT","stair tool is discoverable");
         Test(TypcToolCatalog.Groups("构件深化").Single()=="预制楼梯" && TypcToolCatalog.Search("YZLT").Single().Label=="预制楼梯（测试中）","stair tool remains in testing");
         Test(TypcToolCatalog.Search("  ljjsdb ").Single().Label=="梁宽校审","case-insensitive search by command");
         Test(TypcToolCatalog.Search("线型").Count(t=>t.Group=="线型管理")==3 && TypcToolCatalog.Search("图层特性").Single().Code=="XJTC","search finds related tools");
@@ -362,6 +363,11 @@ internal static class TypcMenuChecks
         history.Store(new ReviewBatch("梁宽","复测",new[]{ev}));
         Test(history.Read().Length==2&&history.Read().Single(b=>b.Module=="梁宽").Summary=="复测","latest per module");
         Test(ev.Description().Contains("S-BEAM")&&ev.Description().Contains("210")&&ev.Description().Contains("1/2"),"measurement source");
+        for(int i=0;i<ModelProfile.Providers.Length;i++)
+        {
+            Test(new Uri(ModelProfile.Portal(i)).Scheme=="https","HTTPS developer console");
+            Test(new Uri(ModelProfile.ChatSite(i)).Scheme=="https"&&ModelProfile.ChatSite(i)!=ModelProfile.Portal(i),"separate web chat");
+        }
         var profile=new ModelProfile(settings,0){Model="example",Endpoint="https://example.com/v1"};
         Test(profile.Validate()=="","offline config valid");
         profile.Store(settings);

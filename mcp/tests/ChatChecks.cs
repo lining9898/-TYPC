@@ -42,7 +42,7 @@ internal static class ChatChecks
         Reply(new{data=new[]{new{isDefault=true,model="sample",hidden=false}}});
         check(c.Ready&&!c.Account.Contains("test"),"masked identity");
         c.Output+=text=>answer+=text;
-        c.Send("统计","sample");
+        c.Send("统计","sample",true);
         check(sent[sent.Count-1].Contains("typc_layers")&&sent[sent.Count-1].Contains("isolatedDynamicTools"),"isolated tools");
         var thread=new{id="T",ephemeral=true};
         Reply(new{isolatedDynamicTools=true,thread});Reply(new{turn=new{id="1"}});
@@ -61,6 +61,7 @@ internal static class ChatChecks
         check(sent[sent.Count-1].Contains("turn/interrupt"),"stop before reply");
         Reply(new{});Push("turn/completed",new{threadId="T",turn=new{id="2",status="interrupted"}});
         c.Reset();c.Send("新会话","sample");
+        check(!sent[sent.Count-1].Contains("typc_layers"),"no drawing tools in free chat");
         check(Refused(()=>Reply(new{thread,isolatedDynamicTools=false})),"require confirmed isolation");
         BuddyChecks.Run(check);
         string file=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".json");

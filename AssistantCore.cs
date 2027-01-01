@@ -70,6 +70,33 @@ internal sealed class ModelProfile
         (22,"Grok","https://api.x.ai/v1","grok-4.6"),
     };
     internal int Slot=>Catalog[Index].Slot;
+    internal static string ChatSite(int index)=>Catalog[index].Slot switch{
+        1=>"https://chat.deepseek.com/",
+        2=>"https://www.qianwen.com/",
+        4=>"https://www.doubao.com/chat/",
+        5=>"https://www.kimi.com/",
+        6=>"https://chatglm.cn/",
+        7=>"https://yuanbao.tencent.com/",
+        0=>"https://chatgpt.com/",
+        20=>"https://claude.ai/",
+        21=>"https://gemini.google.com/app",
+        22=>"https://grok.com/",
+        _=>throw new ArgumentOutOfRangeException(nameof(index))
+    };
+    // Login destinations never come from user-editable API endpoints.
+    internal static string Portal(int index)=>Catalog[index].Slot switch{
+        1=>"https://platform.deepseek.com/api_keys",
+        2=>"https://bailian.console.aliyun.com/?tab=model#/api-key",
+        4=>"https://console.volcengine.com/ark/region:cn-beijing/apiKey",
+        5=>"https://platform.kimi.com/console/projects/api-keys",
+        6=>"https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys",
+        7=>"https://console.cloud.tencent.com/hunyuan/start",
+        0=>"https://platform.openai.com/api-keys",
+        20=>"https://platform.claude.com/settings/keys",
+        21=>"https://aistudio.google.com/apikey",
+        22=>"https://console.x.ai/",
+        _=>throw new ArgumentOutOfRangeException(nameof(index))
+    };
     internal static int Selected(PlotMemory settings)
     {
         int slot=settings.Num("selected",1,0,int.MaxValue);
