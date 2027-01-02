@@ -68,6 +68,18 @@ public partial class StairSpec
             if(Math.Abs(b1-槽边距-k*槽距-J1)<radius+槽宽/2)return false;
         return true;
     }
+    internal double HookProfileCover(StairBar r){
+        var outline=Profile().Select(p=>new StairPoint(p.x,0,p.y)).ToArray();
+        double gap=double.PositiveInfinity;
+        foreach(var path in LocalAxes(r).GroupBy(a=>(a[0].X,a[0].Z)).Select(g=>g.First())){
+            var points=path.Select(p=>new StairPoint(p.X,0,p.Z)).ToArray();
+            for(int i=1;i<points.Length;i++)
+                for(int j=0;j<outline.Length;j++)
+                    gap=Math.Min(gap,StairClashes.Closest(points[i-1],points[i],outline[j],
+                        outline[(j+1)%outline.Length],out _));
+        }
+        return gap-r.直径/2;
+    }
     internal IEnumerable<string> Review(){
         if(销键孔&&(!SimpleBore(true,E1-Left)||!SimpleBore(true,B+Right-E2)||!SimpleBore(false,E3)||!SimpleBore(false,B-E4)))
             yield return "销键孔临近槽口或斜板折点，三维仅示意该孔孔口，请复核节点。";
@@ -90,8 +102,12 @@ public partial class StairSpec
                 yield return $"{r.编号} 号上下弯脚可能重叠，请在「弯折与定位」核对上层错距。";
             if(!r.Regular&&r.局部定位=="未定位")
                 yield return $"{r.编号} 号仅计入料表，尚未设置局部定位。";
-            if(r.局部定位=="吊点弯筋")
-                yield return $"{r.编号} 号吊点弯筋按外包标注换算，端扣 {r.局部端扣:0.##} mm、角度和纵偏请按节点复核。";
+            if(r.局部定位=="吊点弯筋"){
+                double gap=HookProfileCover(r);
+                if(gap<保护层-1e-6)
+                    yield return $"{r.编号} 号吊点弯筋距梯段侧视轮廓最小净距 {gap:0.##} mm，小于保护层 {保护层:0.##} mm，请复核分段及定位。";
+                yield return $"{r.编号} 号吊点弯筋按外包标注换算，端扣 {r.局部端扣:0.##} mm、角度和定位请按节点复核。";
+            }
             if(r.局部定位=="吊点横筋"&&r.对照单长>0)
                 yield return $"{r.编号} 号吊点横筋的原图符号与单重需核对，当前输入 Φ{r.直径:0.##}。";
         }

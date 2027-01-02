@@ -180,11 +180,15 @@ public sealed class StairCommands
             layers.Add(layer);tr.AddNewlyCreatedDBObject(layer,true);
         }
         ObjectId tick=StairDimensionTick(db,tr);
+        var rows=new Dictionary<(int view,StairBar bar,float y),List<ObjectId>>();
         foreach(var m in sheet.Marks.Where(q=>q.Layer==name&&(!rebarOnly||q.Bar!=null))){
             Point3d Point(int i)=>origin+new Vector3d(m.Points[i].X,m.Points[i].Y,0);
             var a=Point(0);var b=Point(1);
             if(a.IsEqualTo(b))continue;
-            var dim=new RotatedDimension(a.X==b.X?Math.PI/2:0,a,b,Point(2),m.DimensionOverride,db.Dimstyle);
+            var label=m.DimensionOverride;
+            if(label.Contains("/"))
+                label=System.Text.RegularExpressions.Regex.Replace(label,@" ?(\d+)/(\d+)",@"{\H0.70x;\S$1/$2;}");
+            var dim=new RotatedDimension(a.X==b.X?Math.PI/2:0,a,b,Point(2),label,db.Dimstyle);
             dim.LayerId=layers[name];
             dim.Dimscale=sheet.DimensionScale;
             dim.Dimtxt=sheet.DimensionText;
@@ -210,7 +214,24 @@ public sealed class StairCommands
             dim.Dimalt=false;
             dim.Dimrnd=0;
             dim.Dimdec=0;
+            if(m.Bar!=null){
+                dim.Dimdle=0;
+                dim.Dimsoxd=false;
+            }
             space.AppendEntity(dim);tr.AddNewlyCreatedDBObject(dim,true);
+            if(m.Bar!=null){
+                var key=(m.View,m.Bar,m.Points[2].Y);
+                if(!rows.TryGetValue(key,out var row))rows[key]=row=new List<ObjectId>();
+                row.Add(dim.ObjectId);
+            }
+        }
+        // One selectable row of adjacent native dimensions, including both margins.
+        foreach(var row in rows.Values.Where(r=>r.Count>1)){
+            var groups=(DBDictionary)tr.GetObject(db.GroupDictionaryId,OpenMode.ForWrite);
+            using var group=new Group("预制楼梯配筋连续标注",true);
+            groups.SetAt("TYPC_STAIR_DIM_"+Guid.NewGuid().ToString("N"),group);
+            tr.AddNewlyCreatedDBObject(group,true);
+            group.Append(new ObjectIdCollection(row.ToArray()));
         }
     }
     static ObjectId StairDimensionTick(Database db,Transaction tr){

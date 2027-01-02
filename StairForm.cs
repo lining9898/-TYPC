@@ -27,6 +27,7 @@ internal sealed class StairForm:Form
         if(loading||spacingHint==null)return;
         var bar=activeBar;
         spacingHint.Text="  "+(bar==null?"选中钢筋查看排布。灰色项自动计算，双层或双排填写总根数。":
+            bar.AutoHook?$"{bar.编号} 号吊点弯筋    {bar.根数} 根    踏面、踢面净保护层 {Spec.保护层:0.##} mm":
             !bar.Regular?(bar.局部定位=="未定位"?"局部加强筋按件计数，直接填写根数。":$"{bar.编号} 号  {bar.局部定位}    {bar.根数} 根    边距 {bar.局部边距:0.##} mm    纵偏 {bar.局部纵偏:0.##} mm    按锚点校核根数。"):
             error!=""?"请先修正下方提示的参数。":
             bar.StandardHoop?$"{bar.编号} 号  {bar.排布范围}   {bar.Layout.Chain}   中心线 R{bar.折弯半径}   135° 直段 2×{bar.弯脚长} mm":
@@ -172,7 +173,8 @@ internal sealed class StairForm:Form
             "底下边距"=>r.局部定位!="销键回弯",
             "局部边距"=>r.局部定位=="未定位",
             "局部半径" or "局部端扣"=>r.局部定位!="吊点弯筋",
-            "局部纵偏"=>r.局部定位!="吊点弯筋"&&r.局部定位!="吊点横筋",
+            "弯筋定位"=>r.局部定位!="吊点弯筋",
+            "局部纵偏"=>r.AutoHook||r.局部定位!="吊点弯筋"&&r.局部定位!="吊点横筋",
             _=>false
         };
         DataGridView Grid(object data){
@@ -209,7 +211,7 @@ internal sealed class StairForm:Form
                 g.Columns["箍筋取值"].ToolTipText="双钩箍筋按 GB 50666 第 5.3.4、5.3.6 条取值。并筋、搭接或特殊做法请按设计手填。";
                 g.Columns["弯脚长"].ToolTipText="双钩箍筋每个 135° 弯钩末端的平直长度，单位 mm。";
                 Column("局部定位","未定位","销键回弯","吊点弯筋","吊点横筋");
-                Column("局部边距");Column("底下边距");Column("局部纵偏");Column("局部半径");Column("局部端扣");
+                Column("局部边距");Column("底下边距");Column("弯筋定位","按保护层","手填纵偏");Column("局部纵偏");Column("局部半径");Column("局部端扣");
                 Column("对照单长");Column("单长差值");Column("首跨");Column("尾跨");
                 g.Columns["顶段"].HeaderText="顶段 L1";g.Columns["底段"].HeaderText="底段 L3";
                 g.Columns["部位"].Frozen=true;
@@ -245,7 +247,7 @@ internal sealed class StairForm:Form
                     if(g.Columns[e.ColumnIndex].ReadOnly||Locked(bar,key)){
                         e.CellStyle.BackColor=Color.FromArgb(234,240,243);
                         e.CellStyle.ForeColor=Color.FromArgb(57,85,96);
-                        if(key=="间距"||key=="根数"&&bar.Layout.PerLayer==0){
+                        if(key=="局部纵偏"&&bar.AutoHook||key=="间距"||key=="根数"&&bar.Layout.PerLayer==0){
                             e.Value="—";e.FormattingApplied=true;
                         }else if(key=="左距"||key=="右距"){
                             e.Value=bar.AutoMargin&&bar.Layout.PerLayer>0?bar.Layout.Start.ToString("0.##"):"—";
@@ -403,7 +405,7 @@ internal sealed class StairForm:Form
             string[] fields={"等级 直径 布筋方式 间距 根数 实际间距","长度方式 形状 分段 单长 调整 总长米","直径 根数 中心线公式 公式参数 料表单长 总长米","层位 左距 右距 顶段 底段 钩角 销键端","布筋方式 间距 根数 实际间距 左距 右距 末端余量 首跨 尾跨",
                 "层位 纵筋端型 斜段内移 顶面距 底面距 端头净距",
                 "直径 长度方式 箍筋取值 折弯半径 弯脚长 上层错距 调整 单长",
-                "局部定位 局部边距 底下边距 局部纵偏 局部半径 局部端扣 钩角 销键端",
+                "局部定位 局部边距 底下边距 弯筋定位 局部纵偏 局部半径 局部端扣 钩角 销键端",
                 "根数 单长 对照单长 单长差值 调整 总长米",""};
             foreach(string key in new[]{"左距","右距"})
                 bars.Columns[key].Width=modes.SelectedIndex==4?48:65;

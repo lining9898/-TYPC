@@ -267,7 +267,7 @@ public partial class StairSpec
         top.分段="284+126+284";bottom.分段="284+142+284";
         var hook=s.Bars.Single(r=>r.编号=="9");
         hook.局部定位="吊点弯筋";hook.局部边距=50;
-        hook.分段="120+370+264.1681+120";
+        hook.分段="120+370+252.1681+120";hook.单长=847;
         var cross=s.Bars.Single(r=>r.编号=="10");
         cross.局部定位="吊点横筋";cross.局部纵偏=80;cross.局部边距=40;
         s.说明+="\r\n5、销键及吊点加强筋按示例定位，分段与偏距须按项目节点复核。";

@@ -70,7 +70,23 @@ int checks = 0;
             sheetDefault.Marks.Any(m=>m.Bar==r&&m.Text=="钩 2×80  R20"),true);
     }
     AssertRole("anchored counts",flight.Bars.Where(r=>!r.Regular).Select(r=>flight.AnchoredCount(r)).SequenceEqual(new[]{4,4,8,2}),true);
-    AssertRole("new lengths preserve schedule",flight.Bars.Skip(7).Take(4).Select(r=>r.单长).SequenceEqual(new[]{694d,710,859,1165}),true);
+    foreach(var sampleHook in new[]{StairSpec.NewFlight(),StairSpec.Tb1()}){
+        var bend=sampleHook.Bars.Single(v=>v.编号=="9");
+        AssertRole("hook profile cover",Math.Abs(sampleHook.HookProfileCover(bend)-20)<1e-6,true);
+        sampleHook.Parts[0].居中=false;sampleHook.Parts[0].L1=90;
+        sampleHook.Parts[0].立面偏移=5;
+        var path=sampleHook.LocalAxes(bend).First();
+        var tread=sampleHook.N-sampleHook.Parts[0].踏步;
+        var corner=sampleHook.b1+tread*sampleHook.b;
+        AssertRole("hook cover independent of anchor",path.Any(pt=>Math.Abs(corner-pt.X-bend.直径/2-20)<1e-6)&&
+            path.Any(pt=>Math.Abs(sampleHook.Level(tread)-pt.Z-bend.直径/2-20)<1e-6),true);
+        bend.弯筋定位="手填纵偏";
+        AssertRole("manual hook offset",Math.Abs(sampleHook.LocalAxes(bend).First()[0].X-path[0].X)>1,true);
+    }
+    var oldHook=StairSpec.NewFlight();
+    oldHook.Bars[9].分段="120+370+264.1681+120";oldHook.Bars[9].单长=859;
+    AssertRole("short cover warning",oldHook.Review().Any(msg=>msg.Contains("最小净距")),true);
+    AssertRole("new hook clears soffit",flight.Bars.Skip(7).Take(4).Select(r=>r.单长).SequenceEqual(new[]{694d,710,847,1165}),true);
     AssertRole("legacy unplaced kept",StairSpec.ForSchedule().Bars.Count(r=>!r.Regular&&r.局部定位=="未定位")==4,true);
     var hit=StairClashes.Check(flight,model).First(h=>h.First=="1 号筋"&&h.Second=="顶左销键孔");
     AssertRole("hole conflict uses actual station",hit.Depth>0&&hit.At.X==flight.J1&&hit.Bar==flight.Bars[0],true);
@@ -178,7 +194,7 @@ int checks = 0;
     AssertRole("TB-1 placement outlines",fullTb1.Marks.Where(m=>m.Layer=="预制楼梯_加强筋定位"&&m.Closed)
         .GroupBy(m=>m.Bar).Select(g=>g.Count()).SequenceEqual(new[]{4,8,2}),true);
     var tbChain=fullTb1.Marks.Where(m=>m.Layer=="PUB_DIM"&&m.Bar==b[0]).ToArray();
-    AssertRole("TB-1 end pitches in dimension chain",tbChain.Length==5&&tbChain[2].DimensionOverride=="100×9"&&
+    AssertRole("TB-1 end pitches in dimension chain",tbChain.Length==5&&tbChain[2].DimensionOverride=="100×9=<>"&&
         !fullTb1.Marks.Any(m=>m.Text=="首98"||m.Text=="尾115"),true);
     AssertRole("TB-1 review available in editor",s.Review().Any(m=>m.Contains("对照 1251"))&&
         !fullTb1.Marks.Any(m=>m.Text.Contains("对照 1251")),true);
@@ -299,7 +315,7 @@ int checks = 0;
     var section=marks.Where(m=>m.Bar==r&&m.Layer=="预制楼梯_加强筋"&&m.Radius==5).Select(m=>m.Points[0].X).ToArray();
     AssertRole("fixed pitch drawn in section",section.Length>=9&&section.Take(9).Select((x,i)=>x-section[0]==130*i).All(b=>b),true);
     var chain=marks.Where(m=>m.Layer=="PUB_DIM"&&m.Bar==r).ToArray();
-    AssertRole("fixed pitch chain",chain.Length==3&&chain[1].DimensionOverride=="130×8"&&
+    AssertRole("fixed pitch chain",chain.Length==3&&chain[1].DimensionOverride=="130×8=<>"&&
         chain[0].Points[1]==chain[1].Points[0]&&chain[1].Points[1]==chain[2].Points[0]&&
         chain.All(m=>m.Points[2].Y==chain[0].Points[2].Y),true);
     AssertRole("fixed pitch only in callout",r.Callout.EndsWith("9Φ10@130")&&
@@ -543,7 +559,8 @@ int checks = 0;
     AssertRole("edge bars omit pitch",!s.Bars[11].Callout.Contains("@"),true);
     var rebar=new StairSheet(s,2);
     var dims=rebar.Marks.Where(m=>m.Layer=="PUB_DIM"&&m.Bar==s.Bars[0]).ToArray();
-    AssertRole("true chain across lower layer",dims.Length==3&&dims[1].DimensionOverride=="<>均分9跨"&&
+    AssertRole("eight equal spaces",StairSheet.SpacingEquation(1130,8).Replace("<>","1130")=="141.25×8=1130",true);
+    AssertRole("true chain across lower layer",dims.Length==3&&dims[1].DimensionOverride=="125 5/9×9=<>"&&
         dims.Select(m=>m.Points[1].X-m.Points[0].X).SequenceEqual(new float[]{40,1130,35}),true);
     AssertRole("no actual pitch in schedule",!new StairSheet(s,4).Marks.Any(m=>m.Text.Contains("实距")||m.Bar==s.Bars[0]&&m.Text=="126"),true);
     s.逐级标注=true;

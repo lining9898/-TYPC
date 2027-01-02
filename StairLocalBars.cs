@@ -10,6 +10,13 @@ public partial class StairBar
     public string 局部定位 {get;set;}="未定位";
     public double 局部边距 {get;set;}
     public double 底下边距 {get;set;}
+    string? hookMode;
+    public string 弯筋定位 {
+        // Older files used 96 mm as the preset. Keep custom offsets manual.
+        get=>hookMode??(编号=="9"&&局部纵偏==96?"按保护层":"手填纵偏");
+        set=>hookMode=value;
+    }
+    internal bool AutoHook=>局部定位=="吊点弯筋"&&弯筋定位=="按保护层";
     public double 局部纵偏 {get;set;}=96;
     public double 局部半径 {get;set;}=20;
     public double 局部端扣 {get;set;}=15;
@@ -134,7 +141,7 @@ public partial class StairSpec
             if(r.部位?.Contains("吊点")!=true)return "吊点定位仅用于吊点加强筋";
             var pins=Locations().Where(p=>p.part.位置=="踏面"&&
                 (p.part.Model?.Kind is "DJ" or "DD" or "M1")).Select(p=>
-                (p.x,p.y,z:PartElevation(p.part,p.x))).Distinct().ToArray();
+                (p.x,p.y,z:PartElevation(p.part,p.x),step:p.part.踏步)).Distinct().ToArray();
             if(pins.Length==0)return "找不到踏面吊钉或吊装预埋件";
             if(r.局部定位=="吊点横筋"){
                 // One transverse bar per station, even with mirrored pins.
@@ -146,7 +153,11 @@ public partial class StairSpec
                 double offset=r.局部边距>0?r.局部边距:50;
                 if(offset<half)return "吊点两侧偏距不足";
                 foreach(var pin in pins)foreach(double dy in new[]{-offset,offset}){
-                    paths.Add(axis.Select(p=>new StairPoint(pin.x+r.局部纵偏+p.x,pin.y+dy,pin.z-保护层-half+p.y)).ToArray());
+                    // The local origin is the intersection of the two straight centrelines.
+                    double inset=保护层+half;
+                    double x=r.AutoHook?b1+(N-pin.step)*b-inset:pin.x+r.局部纵偏;
+                    double z=(r.AutoHook?Level(N-pin.step):pin.z)-inset;
+                    paths.Add(axis.Select(p=>new StairPoint(x+p.x,pin.y+dy,z+p.y)).ToArray());
                 }
             }
         }

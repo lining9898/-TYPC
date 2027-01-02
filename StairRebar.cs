@@ -175,6 +175,7 @@ internal sealed partial class StairSheet
             }
             Label(0,s.B+s.Right+2*h,$"{r.编号} 号  {r.局部定位}定位图    {r.Grade} Φ{r.直径}   共 {r.根数} 根",2);
             string info=hole?$"销键孔中心定位   {r.销键端}   {(r.层位=="自动"?"上下层投影重合":r.层位)}   边距 {Millimetres(r.局部边距>0?r.局部边距:45)}":
+                r.AutoHook?$"踏面、踢面净保护层 {Millimetres(s.保护层)}    吊点两侧各 {Millimetres(r.局部边距>0?r.局部边距:50)}":
                 $"吊点中心定位   纵偏 {Millimetres(r.局部纵偏)}    "+(r.局部定位=="吊点弯筋"?$"两侧各 {Millimetres(r.局部边距>0?r.局部边距:50)}":$"踏面下距 {Millimetres(r.局部边距)}");
             Label(0,-s.Left-4*gap,info+" mm    待复核",4,.83);
         }
@@ -205,18 +206,28 @@ internal sealed partial class StairSheet
         (x,y)=saved;
         return start-height*((details.Length+3)/4)-2*h;
     }
+    // Keep the measured total live in CAD. A repeating pitch must not be rounded
+    // into a false product. Use a reduced mixed fraction in that case.
+    internal static string SpacingEquation(double length,int count){
+        long total=(long)Math.Round(length,MidpointRounding.AwayFromZero);
+        double pitch=(double)total/count;
+        string value;
+        if(Math.Abs(Math.Round(pitch,3)*count-total)<1e-7)
+            value=pitch.ToString("0.###",System.Globalization.CultureInfo.InvariantCulture);
+        else{
+            long remainder=total%count,a=remainder,b=count;
+            while(b!=0){long next=a%b;a=b;b=next;}
+            value=(total/count>0?(total/count)+" ":"")+(remainder/a)+"/"+(count/a);
+        }
+        return value+"×"+count+"=<>";
+    }
     void BarSpacingDimensions(StairBar row,double level,double offset){
         var layout=row.Layout;
         int last=layout.PerLayer-1;
         if(last<1)return;
         void Measure(double a,double b,int intervals=1){
             if(b-a<1e-6)return;
-            string label="";
-            if(intervals>1){
-                label=Math.Abs(layout.Step-Math.Round(layout.Step))<1e-7
-                    ?Millimetres(layout.Step)+"×"+intervals
-                    :"<>均分"+intervals+"跨";
-            }
+            string label=intervals>1?SpacingEquation(b-a,intervals):"";
             int edge=a==0?-1:Math.Abs(b-layout.Span)<1e-6?1:0;
             Dim(a,level,b,level,offset,row,label,edge);
         }
