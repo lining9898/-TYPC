@@ -103,6 +103,7 @@ public sealed class Plugin : IExtensionApplication
 
     public void Initialize()
     {
+        CloudTextEdit.Listen(true);
         Application.DocumentManager.MdiActiveDocument?.Editor.WriteMessage(
             $"\nTYPC v{VersionString} 已加载。输入 TYPC 打开窗口；THBH 批量图号；" +
             "BBLK 分堆成块；LJJS 梁截面校审；LJKZ 只校审梁宽；WZXX/TAXX 快速线型；TYPCV 查看版本。");
@@ -110,6 +111,7 @@ public sealed class Plugin : IExtensionApplication
 
     public void Terminate()
     {
+        CloudTextEdit.Listen(false);
         BeamSectionCommands.CloseChat();
         McpCad.Stop();
         DrawingNumberPaletteCommands.DisposePalette();

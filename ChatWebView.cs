@@ -35,6 +35,11 @@ internal static class ChatWebView
     static bool installed;
     internal static Task Load(Panel parent,Uri site,Action<string> status)
     {
+        EnsureInstalled();
+        return Open(parent,site,status);
+    }
+    internal static void EnsureInstalled()
+    {
         if(!installed){
             const string file="WebView2Loader.dll";
             string folder=Path.Combine(Root,"1.0.3537.50","x64");
@@ -50,7 +55,6 @@ internal static class ChatWebView
             try{SetLoader(folder);installed=true;}
             catch{AppDomain.CurrentDomain.AssemblyResolve-=Resolve;throw;}
         }
-        return Open(parent,site,status);
     }
     [MethodImpl(MethodImplOptions.NoInlining)]
     static void SetLoader(string folder)=>CoreWebView2Environment.SetLoaderDllFolderPath(folder);

@@ -1,0 +1,198 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"><title>TYPC 云线批注</title><style>
+*{box-sizing:border-box}body{margin:0;color:#1b304b;background:white;font:14px "Microsoft YaHei UI","Microsoft YaHei";-webkit-font-smoothing:antialiased;user-select:none}main{width:1000px;height:658px;border:1px solid #cdd8e6;overflow:hidden}header,footer,.row,.btn,.select,.group,.tag{display:flex;align-items:center}header{height:66px;padding:0 25px;border-bottom:1px solid #e1e7f0;gap:13px}header b{font-size:19px;font-weight:600;letter-spacing:1px}header small{font-size:12px;color:#7790ae;border-left:1px solid #d9e2ef;padding-left:15px;letter-spacing:1px}header span{margin-left:auto;font-size:25px;color:#63748b}.icon{background:#1969ec;border-radius:9px;padding:6px;display:grid;place-items:center}section{display:grid;grid-template-columns:484px 1fr;height:518px}aside{padding:22px 26px 0}article{background:#f4f7fb;border-left:1px solid #e2e9f2;padding:22px 26px 0}h3{margin:0 0 14px;font-size:15px;color:#192e47;font-weight:600;display:flex;align-items:center;gap:9px}h3:before{content:"";background:#2875ee;width:3px;height:15px;border-radius:2px}.row{gap:14px}label{display:block;color:#54667c;font-size:13px;margin-bottom:7px}.col{flex:1}.select{background:white;border:1px solid #ced9e7;border-radius:6px;height:36px;padding:0 11px;gap:8px;font-size:14px;font-variant-numeric:tabular-nums}.select em{font-size:12px;margin-left:auto;color:#8292a7;font-style:normal}.v:after{content:'';width:6px;height:6px;border:solid #71839a;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:-4px 2px 0 auto}.btn{justify-content:center;background:white;border-radius:6px;border:1px solid #d2dcea;font-size:14px;height:36px;gap:9px}.shapes{gap:8px;margin-bottom:15px}.shapes .btn{flex:1;height:41px}.btn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linejoin:round}.btn.on{color:#125fe5;background:#ecf4ff;border-color:#2772ee;font-weight:600}hr{border:none;border-top:1px solid #e4eaf2;margin:19px 0 17px}.check{width:16px;height:16px;border-radius:4px;background:#1969ee;display:inline-block;position:relative;margin-right:7px}.check:after{content:'';position:absolute;width:8px;height:4px;transform:rotate(-45deg);top:4px;left:3px;border-left:2px solid white;border-bottom:2px solid white}.checks{margin-top:15px;gap:29px}.checks span{display:flex;align-items:center;font-size:13px}i.sw{width:16px;height:16px;border-radius:4px;background:#ff36c7;border:1px solid #e52aaa}.white{background:white!important;border-color:#bdcbe0!important}.prevhead{justify-content:space-between;margin-bottom:14px}.prevhead h3{margin:0}.prevhead small{color:#697d97;font-size:12px}.canvas{border-radius:9px;overflow:hidden;height:321px;background:#142031}.tag{font-size:12px;gap:6px;color:#57718f;margin-top:13px}.tag svg{width:16px;height:16px}.print{background:white;border:1px solid #d9e3f0;padding:13px 16px;border-radius:8px;margin-top:17px;justify-content:space-between}.print .btn{width:59px;height:31px;font-size:13px}.print small{display:block;color:#7a8ba1;margin-top:5px;font-size:12px}.print b{font-weight:600}footer{height:72px;border-top:1px solid #dfe6ef;padding:0 26px;gap:12px}footer .btn{width:100px;height:38px}.primary{background:#1969e9;color:white;border-color:#1969e9}.reset{margin-right:auto;color:#657b93;font-size:13px;display:flex;gap:8px;align-items:center}.gap{margin-top:13px}.reset svg{width:17px;height:17px}svg{display:block}
+body{overflow:hidden}main{transform-origin:0 0}input::-webkit-calendar-picker-indicator{display:none!important}#Layer{margin-right:15px}input,select{background:none;outline:none;min-width:0;width:100%;font:inherit;color:inherit;border:none}select{cursor:pointer;appearance:none}.select{position:relative}.select:focus-within{border-color:#2477eb;box-shadow:0 0 0 2px #e1eeff}.v:after{pointer-events:none;position:absolute;right:13px}.v select{padding-right:15px}.select i.sw{flex-shrink:0}option{color:#1b304b;background:white}.col{min-width:0}.btn,.reset,.checks span{cursor:pointer}.btn:hover,.btn:focus-visible{border-color:#2573eb;outline:none}.btn.primary:hover{background:#135dcc}.checks .check.off{background:white;border:1px solid #b6c7d9}.check.off:after{display:none}#error{color:#b52b32;margin-right:12px;font-size:13px;max-width:520px}#actual{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.select:has(input:disabled){background:#f1f4f8;color:#8592a6}.gap{margin-top:9px}.print small{max-width:245px}.reset:hover{color:#1969ee}.btn:focus-visible,.checks span:focus-visible{outline:2px solid #75b4fa;outline-offset:1px}
+</style>
+<main><header><div class="icon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.65" stroke-linejoin="round"><path d="M6 17a4.4 4.4 0 0 1-1.1-8.6A5 5 0 0 1 13 5a4 4 0 0 1 6.3 4.2A4 4 0 0 1 18 17h-5l-5 4 1-4z"/><path d="M7 11h2m2 0h2m2 0h2"/></svg></div><b>云线批注设置</b><small>TYPC</small></header>
+<section><aside><h3>云线外形</h3>
+<div class="row shapes"><div class="btn on"><svg viewBox="0 0 22 22"><rect x="2" y="5" width="18" height="12" rx="1.5"/></svg>矩形</div><div class="btn "><svg viewBox="0 0 22 22"><path d="M1 11 11 3 21 11 11 19Z"/></svg>菱形</div><div class="btn "><svg viewBox="0 0 22 22"><ellipse cx="11" cy="11" rx="9" ry="6.5"/></svg>椭圆</div><div class="btn "><svg viewBox="0 0 22 22"><path d="M3 7 11 2 20 9 16 19 4 17Z"/></svg>多边形</div></div>
+<div class="row"><div class="col"><label>半径</label><div class="select">2</div></div><div class="col"><label>抖动</label><div class="select">50<em>%</em></div></div><div class="col"><label>线宽</label><div class="select">0.2</div></div></div>
+<hr><h3>批注文字</h3>
+<div class="row"><div class="col"><label>文字样式</label><div class="select v">标号</div></div><div style="width:107px"><label>字高</label><div class="select v">3</div></div><div class="col"><label>作者</label><div class="select">张工</div></div></div>
+<div class="row checks"><span><i class="check"></i>批注文字</span><span><i class="check"></i>时间</span><span><i class="check"></i>作者</span><span><i class="check"></i>文字边框</span></div>
+<hr><h3>图层与颜色</h3><div class="row"><div style="width:52px;color:#54667c;font-size:13px">图层名</div><div class="select v col">S-批注-设备</div></div>
+<div class="row gap"><div class="col"><label>云线</label><div class="select v"><i class="sw "></i>紫色</div></div><div class="col"><label>引线</label><div class="select v"><i class="sw white"></i>白色</div></div><div class="col"><label>文字</label><div class="select v"><i class="sw white"></i>白色</div></div></div>
+</aside><article><div class="row prevhead"><h3>实时预览</h3><small>示例图纸</small></div>
+<div class="canvas"><svg viewBox="0 0 461 321" width="100%" height="100%">
+<defs><pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse"><path d="M22 0H0V22" fill="none" stroke="#243249" stroke-width="1"/></pattern><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V5" stroke="#77909e" stroke-width="1"/></pattern></defs>
+<rect width="461" height="321" fill="url(#grid)"/>
+<g fill="none" stroke="#52677f" stroke-width="1" stroke-dasharray="13 5 2 5"><path d="M54 0V321M391 0V321M0 235H461M0 47H160"/></g>
+<g stroke="#7890a3" stroke-width="1.1" fill="url(#hatch)"><path d="M44 -8V225H0V245H44V321H64V245H381V321H401V245H470V225H401V142H381V225H64V-8Z"/><path d="M35 216H73V254H35ZM372 216H410V254H372Z" fill="#3c5165"/></g>
+<g stroke="#629eb5" fill="none" stroke-width="1.2"><path d="M64 171H146V158H217V225M64 180H156V168H207V225"/><rect x="119" y="143" width="132" height="57" fill="#172638"/><path d="M119 143L251 200M119 200L251 143M185 131V213M106 171H265" stroke-dasharray="6 3"/></g>
+<g stroke="#66899c" fill="none"><path d="M54 260V298M391 260V298M49 286H396M49 291L59 281M386 291L396 281M118 259V277M251 259V277M115 271H255M115 275L123 267M247 275L255 267"/></g>
+<g font-family="Consolas" font-size="12" fill="#8cb2c4" text-anchor="middle"><text x="221" y="300">5400</text><text x="185" y="267">2100</text></g>
+<path id="outline" fill="none" stroke-linejoin="round"/>
+<g id="leader"><path id="line" fill="none" stroke-width="1.5"/><path id="arrow"/></g>
+<g id="caption" font-family="Microsoft YaHei UI"></g>
+</svg></div>
+<div class="tag"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M1 6 9 2 17 6 9 10ZM1 9 9 13 17 9M1 12 9 16 17 12"/></svg><span id="actual"></span></div>
+<div class="row print"><div><b>打印批注</b><small>关闭后，批注仅在图纸中显示</small></div><div class="row" style="gap:6px"><div class="btn">是</div><div class="btn on">否</div></div></div></article></section>
+<footer><div class="reset"><svg viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6" fill="none"><path d="M3 3V9H9M3 9A7 7 0 1 1 4 14"/></svg>恢复默认</div><div id="error" role="alert"></div><div class="btn">取消</div><div class="btn primary">确定</div></footer></main>
+<script>
+'use strict';
+const one=q=>document.querySelector(q), all=q=>[...document.querySelectorAll(q)];
+function fit(){one('main').style.zoom=Math.min(innerWidth/1000,innerHeight/658)}
+onresize=fit;fit();
+const palette=['','#ff4747','#fee35e','#49e491','#35e3ef','#4a80ff','#ff36cf','#ffffff'];
+const names=['','红色','黄色','绿色','青色','蓝色','紫色','白色'];
+const fields=['Radius','Jitter','Width','Style','Height','Author','Layer','Stroke','Leader','Text'];
+const colors=['Stroke','Leader','Text'], flags=['Body','Date','By','Frame'];
+const controls={},swatches={};
+let cfg,defaults,layers;
+function clickable(el,fn){
+    el.tabIndex=0;el.setAttribute('role','button');el.onclick=fn;
+    el.onkeydown=e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();e.stopPropagation();fn()}};
+}
+function init(data){
+    defaults=data.defaults;
+    layers=new Map(data.layers.map(([name,plot])=>[name.toUpperCase(),plot==='1']));
+    const list=document.createElement('datalist');list.id='layers';
+    data.layers.forEach(([n])=>list.append(new Option(n,n)));
+    document.body.append(list);
+    all('aside .select').forEach((box,i)=>{
+        const k=fields[i],isColor=colors.includes(k);
+        box.replaceChildren();
+        const c=controls[k]=document.createElement(isColor||k==='Style'?'select':'input');
+        c.id=k;c.setAttribute('aria-label',box.previousElementSibling.textContent);
+        if(isColor){
+            const sw=swatches[k]=document.createElement('i');sw.className='sw';box.append(sw);
+            names.slice(1).forEach((name,index)=>c.add(new Option(name,index+1)));
+        }else if(k==='Style'){
+            c.add(new Option('当前样式',''));data.styles.forEach(s=>c.add(new Option(s,s)));
+        }else if(k==='Layer'){
+            c.setAttribute('list','layers');box.classList.add('v');
+            box.onclick=e=>{if(e.target===box){c.focus();c.select();if(c.showPicker)c.showPicker()}};c.maxLength=240;
+            c.placeholder='选择或输入新图层名';c.title='可直接输入新图层名，画批注时自动创建';
+        }else if(k==='Author')c.maxLength=60;
+        else{box.classList.remove('v');c.inputMode='decimal';c.maxLength=18}
+        box.append(c);
+        if(k==='Jitter'){const unit=document.createElement('em');unit.textContent='%';box.append(unit)}
+        c.oninput=()=>{cfg[k]=typeof defaults[k]==='number'?(c.value.trim()===''?NaN:Number(c.value)):c.value;refresh()};
+    });
+    all('.shapes .btn').forEach((b,i)=>clickable(b,()=>{cfg.Shape=i;refresh()}));
+    all('.checks span').forEach((b,i)=>clickable(b,()=>{const k=flags[i];cfg[k]=!cfg[k];refresh()}));
+    all('.print .btn').forEach((b,i)=>clickable(b,()=>{cfg.Print=i===0;refresh()}));
+    clickable(one('.reset'),()=>setValues(defaults));
+    clickable(one('footer .btn'),cancel);
+    clickable(one('.primary'),save);
+    setValues(data.current);
+}
+function setValues(values){
+    cfg={...values};
+    fields.forEach(k=>controls[k].value=cfg[k]);
+    if(controls.Style.selectedIndex<0)cfg.Style=controls.Style.value='';
+    refresh();
+}
+function toggle(b,on){b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on))}
+function refresh(){
+    one('#error').textContent='';
+    all('.shapes .btn').forEach((b,i)=>toggle(b,i===cfg.Shape));
+    all('.checks span').forEach((b,i)=>{
+        toggle(b,cfg[flags[i]]);b.firstChild.classList.toggle('off',!cfg[flags[i]]);
+    });
+    all('.print .btn').forEach((b,i)=>toggle(b,cfg.Print===(i===0)));
+    one('.print small').textContent=cfg.Print?'批注随所在图层一起打印':'关闭后，批注仅在图纸中显示';
+    controls.Author.disabled=!cfg.By;
+    colors.forEach(k=>{const sw=swatches[k];sw.style.background=palette[cfg[k]];sw.style.borderColor='#0002'});
+    const name=cfg.Layer.trim(),plot=layers.get(name.toUpperCase());
+    const actual=plot!==undefined&&plot!==cfg.Print?name+(cfg.Print?'-打印':'-不打印'):name;
+    const tag=one('#actual');
+    tag.title=tag.textContent=!name?'选择或输入图层名':(actual!==name?'打印属性不同，将使用 ':'')+actual+
+        (layers.has(actual.toUpperCase())?'':'  ·  新建');
+    if(layers.has(actual.toUpperCase())&&layers.get(actual.toUpperCase())!==cfg.Print)
+        one('#error').textContent='图层打印属性冲突，请换一个名称';
+    preview();
+}
+function save(){
+    refresh();
+    if(one('#error').textContent)return;
+    function fail(k,txt){one('#error').textContent=txt;controls[k].focus()}
+    for(const [k,title] of [['Radius','半径'],['Width','线宽'],['Height','字高']]){
+        if(!(cfg[k]>=(k==='Width'?0:1e-7)&&cfg[k]<=1e9))return fail(k,title+'数值无效');
+    }
+    if(!Number.isInteger(cfg.Jitter)||cfg.Jitter<0||cfg.Jitter>100)return fail('Jitter','抖动请输入 0 至 100 的整数');
+    if(!cfg.Layer.trim()||/[<>\/\\":;?*|,=]/.test(cfg.Layer))return fail('Layer','请填写有效图层名');
+    if(cfg.By&&!cfg.Author.trim())return fail('Author','请填写作者或取消勾选作者');
+    chrome.webview.postMessage(cfg);
+}
+function cancel(){chrome.webview.postMessage('cancel')}
+document.onkeydown=e=>{
+    if(e.key==='Escape')cancel();
+    if(e.key==='Enter'&&!e.isComposing&&e.target.tagName==='INPUT')save();
+};
+
+function preview(){
+    const limit=(x,a,b)=>Math.min(b,Math.max(a,x));
+    const pts=[],rad=limit(10*Math.pow((cfg.Radius||2)/2,.35),5,22);
+    const jitter=limit(cfg.Jitter||0,0,100)/350;
+    let seed=83;
+    function wave(){seed=(seed*16807)%2147483647;return (seed/1073741824-1)*jitter}
+    if(cfg.Shape===2){
+        const n=4*Math.max(4,Math.round(454/(7*rad)));
+        for(let i=0;i<n;i++){
+            const t=2*Math.PI*(i+wave())/n;
+            pts.push([185+101*Math.cos(t),167+53*Math.sin(t)]);
+        }
+    }else{
+        const corners=[
+            [[102,121],[278,121],[278,213],[102,213]],
+            [[185,100],[309,167],[185,234],[61,167]],
+            [],[[101,121],[221,121],[278,145],[278,213],[128,213],[101,187]]
+        ][cfg.Shape];
+        corners.forEach(([x,y],i)=>{
+            const [a,b]=corners[(i+1)%corners.length];
+            const n=Math.max(2,Math.round(Math.hypot(a-x,b-y)/(1.75*rad)));
+            for(let j=0;j<n;j++){
+                const t=(j+(j?wave():0))/n;
+                pts.push([x+t*(a-x),y+t*(b-y)]);
+            }
+        });
+    }
+    const outline=one('#outline');
+    let d='M'+pts[0],best=Infinity,tip;
+    pts.forEach(([x,y],i)=>{
+        const [a,b]=pts[(i+1)%pts.length];
+        const r=Math.hypot(a-x,b-y)*.611;
+        d+=' A'+r+' '+r+' 0 0 1 '+a+' '+b;
+        const p=[(x+a)/2+.26*(b-y),(y+b)/2-.26*(a-x)];
+        const distance=Math.hypot(310-p[0],65-p[1]);
+        if(distance<best){best=distance;tip=p}
+    });
+    outline.setAttribute('d',d+'Z');outline.style.stroke=palette[cfg.Stroke];
+    outline.style.strokeWidth=limit(.8+(cfg.Width||0)*6,.8,6);
+    const caption=one('#caption'),leader=one('#leader');
+    caption.replaceChildren();
+    const lines=[];
+    if(cfg.Body)lines.push('复核洞口位置');
+    if(cfg.Date)lines.push(new Date().toLocaleDateString('sv-SE')+' '+new Date().toTimeString().slice(0,5));
+    if(cfg.By)lines.push(cfg.Author.trim()||'作者');
+    leader.style.display=lines.length?'':'none';
+    if(!lines.length)return;
+    const font=limit(16*Math.pow((cfg.Height||3)/3,.28),11,21);
+    const step=font+6,top=65-lines.length*step/2;
+    function svg(tag,props){
+        const e=document.createElementNS('http://www.w3.org/2000/svg',tag);
+        Object.keys(props).forEach(k=>e.setAttribute(k,props[k]));caption.append(e);return e;
+    }
+    let boxWidth=0;
+    lines.forEach((line,i)=>{
+        const t=svg('text',{x:308,y:top+step*(i+.73),'font-size':cfg.Body&&!i?font:font*.78,fill:palette[cfg.Text]});
+        t.textContent=line;
+        boxWidth=Math.max(boxWidth,Math.min(134,t.getComputedTextLength()));
+        if(t.getComputedTextLength()>134){t.setAttribute('textLength',134);t.setAttribute('lengthAdjust','spacingAndGlyphs')}
+    });
+    if(cfg.Frame){
+        const frame=svg('rect',{x:299,y:top-6,width:boxWidth+18,height:lines.length*step+12,rx:font*.45,ry:font*.45,fill:'#142031',stroke:palette[cfg.Text]});
+        caption.prepend(frame);
+    }
+    const [x,y]=tip,angle=Math.atan2(65-y,279-x)*180/Math.PI;
+    one('#line').setAttribute('d','M'+x+' '+y+' L279 65 H299');
+    one('#line').style.stroke=palette[cfg.Leader];
+    one('#arrow').setAttribute('d','M0 0L14 -3L14 3Z');
+    one('#arrow').setAttribute('transform','translate('+x+','+y+') rotate('+angle+')');
+    one('#arrow').style.fill=palette[cfg.Leader];
+}
+chrome.webview.addEventListener('message',e=>{
+    if(e.data.error)one('#error').textContent=e.data.error;else init(e.data);
+});
+chrome.webview.postMessage('ready');
+</script></html>

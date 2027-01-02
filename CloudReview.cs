@@ -14,55 +14,60 @@ namespace CadDrawingNumber;
 public sealed partial class BeamSectionCommands
 {
     [CommandMethod("TYPZ",CommandFlags.Modal)]
-    public void ReviewCloud()
+    public void ReviewCloud()=>RunCloud(false);
+
+    [CommandMethod("TYPZS",CommandFlags.Modal)]
+    public void ReviewCloudSettings()=>RunCloud(true);
+
+    static void RunCloud(bool settingsOnly)
     {
         var doc=App.DocumentManager.MdiActiveDocument;
         if(doc==null)return;
-        try{CloudReview.Run(doc.Database,doc.Editor);}
+        try{CloudReview.Run(doc.Database,doc.Editor,settingsOnly);}
         catch(System.Exception e){doc.Editor.WriteMessage("\n云线批注未完成："+e.Message);}
     }
 }
 
 internal static class CloudReview
 {
-    const string LayerName="TYPC-校审-云线批注",Prefix="TYPC_CLOUD_";
-    internal static void Run(Database db,Editor ed)
+    const string Prefix="TYPC_CLOUD_";
+    const double Bulge=.52;
+    internal const double ChordFactor=4*Bulge/(1+Bulge*Bulge);
+    internal static void Run(Database db,Editor ed,bool settingsOnly)
     {
         var prefs=new PlotMemory(name:"reviewCloud");
         using var view=ed.GetCurrentView();
         double scale=db.Dimscale>1?db.Dimscale:1;
-        double height=db.Dimtxt>0?db.Dimtxt*scale:3.5*scale;
+        double height=db.Dimtxt>0?db.Dimtxt*scale:3*scale;
         if(scale==1&&db.TileMode&&view.Height>height*200)height=Math.Max(1,Math.Round(view.Height/65));
-        double Read(string name,double fallback)=>double.TryParse(prefs.Get(name),System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture,out double v)&&v>0&&v<1e10?v:fallback;
         string suffix=db.TileMode?".model":".paper";
-        height=Read("height"+suffix,height);
-        double chord=Read("chord"+suffix,2*height);
+        var options=CloudOptions.Read(prefs,suffix,height);
+        void Settings()
+        {
+            if(options.Edit(db)&&!options.Save(prefs,suffix))ed.WriteMessage("\n无法保存批注设置。");
+        }
+        if(settingsOnly){Settings();return;}
         string last="";
         for(;;){
-            var prompt=new PromptPointOptions("\n云线批注：指定矩形第一角点或 [多边形(P)/设置(S)/编辑(E)/删除(D)/清单(L)] <结束>："){
+            var firstHint=options.Shape==3?"点选多边形起点":"指定"+CloudOptions.Shapes[options.Shape]+"外框第一角点";
+            var prompt=new PromptPointOptions("\n云线批注："+firstHint+"或 [多边形(P)/设置(S)/编辑(E)/删除(D)/清单(L)] <结束>："){
                 AllowNone=true,AppendKeywordsToMessage=false};
             foreach(string k in new[]{"P","S","E","D","L"})prompt.Keywords.Add(k);
             var first=ed.GetPoint(prompt);
             if(first.Status==PromptStatus.Keyword){
                 switch(first.StringResult){
                     case "S":
-                        var h=ed.GetDouble(new PromptDoubleOptions("\n批注字高（图形单位）："){DefaultValue=height,UseDefaultValue=true,AllowNegative=false,AllowZero=false});
-                        if(h.Status!=PromptStatus.OK)continue;
-                        var c=ed.GetDouble(new PromptDoubleOptions("\n云弧目标弦长（图形单位）："){DefaultValue=chord,UseDefaultValue=true,AllowNegative=false,AllowZero=false});
-                        if(c.Status!=PromptStatus.OK)continue;
-                        height=h.Value;chord=c.Value;
-                        prefs.Set("height"+suffix,height);prefs.Set("chord"+suffix,chord);
-                        if(!prefs.Save())ed.WriteMessage("\n设置仅本次有效。");
+                        Settings();
                         continue;
                     case "E":case "D":Change(db,ed,first.StringResult=="D");return;
                     case "L":Locate(db,ed);return;
                 }
             }else if(first.Status!=PromptStatus.OK)return;
+            bool promptPolygon=first.Status==PromptStatus.Keyword||options.Shape==3;
             var points=new List<Point2d>();
             double z;
-            if(first.Status==PromptStatus.Keyword){
-                first=ed.GetPoint("\n多边形起点：");
+            if(promptPolygon){
+                if(first.Status==PromptStatus.Keyword)first=ed.GetPoint("\n多边形起点：");
                 if(first.Status!=PromptStatus.OK)return;
                 z=first.Value.Z;
                 var prev=first.Value;
@@ -82,21 +87,26 @@ internal static class CloudReview
                 var a=first.Value;var b=corner.Value;z=a.Z;
                 points.AddRange(new[]{new Point2d(a.X,a.Y),new Point2d(b.X,a.Y),new Point2d(b.X,b.Y),new Point2d(a.X,b.Y)});
             }
-            using var cloud=Outline(points,chord,z);
+            using var cloud=BuildOutline(points,options,z,!promptPolygon);
             if(cloud==null){ed.WriteMessage("\n范围无效，请圈选有面积且不交叉的区域。");continue;}
             using var overlay=new Preview(cloud,ed.CurrentUserCoordinateSystem);
-            var anchor=cloud.GetClosestPointTo(new Point3d(points.Max(p=>p.X),points.Max(p=>p.Y),z),false);
-            var pos=ed.GetPoint(new PromptPointOptions("\n点选批注文字位置 <回车仅画云线>："){AllowNone=true,UseBasePoint=true,BasePoint=anchor});
             Point3d? label=null;
             string text="";
-            if(pos.Status==PromptStatus.OK){
-                label=new Point3d(pos.Value.X,pos.Value.Y,z);
-                var result=CloudDialogs.Note("",last);
-                if(result==null)return;
-                text=last=result;
-            }else if(pos.Status!=PromptStatus.None)return;
+            if(options.HasLabel){
+                var anchor=cloud.GetClosestPointTo(new Point3d(points.Max(p=>p.X),points.Max(p=>p.Y),z),false);
+                var pos=ed.GetPoint(new PromptPointOptions("\n点选批注文字位置 <回车仅画云线>："){AllowNone=true,UseBasePoint=true,BasePoint=anchor});
+                if(pos.Status==PromptStatus.OK){
+                    label=new Point3d(pos.Value.X,pos.Value.Y,z);
+                    if(options.Body){
+                        var result=CloudDialogs.Note("",last);
+                        if(result==null)return;
+                        last=result;
+                    }
+                    text=options.Caption(last,DateTime.Now);
+                }else if(pos.Status!=PromptStatus.None)return;
+            }
             overlay.Clear();
-            Add(db,cloud,ed.CurrentUserCoordinateSystem,label,height,text);
+            Add(db,cloud,ed.CurrentUserCoordinateSystem,label,options,text);
             ed.WriteMessage("\n已添加云线批注。继续圈选或回车结束。");
         }
     }
@@ -109,7 +119,7 @@ internal static class CloudReview
         internal Preview(Polyline cloud,Matrix3d ucs)
         {
             shape=(Polyline)cloud.Clone();
-            shape.TransformBy(ucs);shape.ColorIndex=1;
+            shape.TransformBy(ucs);
             using var host=System.Diagnostics.Process.GetCurrentProcess();
             if(!Environment.UserInteractive||!host.ProcessName.Equals("acad",StringComparison.OrdinalIgnoreCase))return;
             try{
@@ -126,9 +136,44 @@ internal static class CloudReview
         public void Dispose(){try{Clear();}finally{shape.Dispose();}}
     }
 
-    // Counterclockwise outlines put positive bulges on the outside, even for reverse picks.
-    internal static Polyline? Outline(List<Point2d> pts,double chord,double z)
+    internal static Polyline? BuildOutline(List<Point2d> pts,CloudOptions options,double z,bool box)
     {
+        var random=new Random();
+        double chord=options.Radius*ChordFactor;
+        double Offset()=>options.Jitter*.003*(2*random.NextDouble()-1);
+        var vertices=new List<Point2d>();
+        Polyline Create(){
+            var result=new Polyline(vertices.Count);
+            foreach(var vertex in vertices)
+                result.AddVertexAt(result.NumberOfVertices,vertex,Bulge,options.Width,options.Width);
+            result.Closed=true;result.Elevation=z;result.ColorIndex=options.Stroke;
+            return result;
+        }
+        if(box&&options.Shape!=0){
+            var a=pts[0];var b=pts[2];
+            double x=(a.X+b.X)/2,y=(a.Y+b.Y)/2,rx=Math.Abs(b.X-a.X)/2,ry=Math.Abs(b.Y-a.Y)/2;
+            if(Math.Min(rx,ry)<1e-7)return null;
+            if(options.Shape==1)pts=new List<Point2d>{new Point2d(x+rx,y),new Point2d(x,y+ry),new Point2d(x-rx,y),new Point2d(x,y-ry)};
+            else{
+                // Sample by distance along the ellipse so the ends do not bunch up.
+                Point2d At(double t)=>new Point2d(x+rx*Math.Cos(t),y+ry*Math.Sin(t));
+                const int samples=1024;
+                double angle=2*Math.PI/samples;
+                var distances=new double[samples+1];
+                for(int i=1;i<=samples;i++)distances[i]=distances[i-1]+At(i*angle).GetDistanceTo(At((i-1)*angle));
+                double length=distances[samples];
+                int count=4*(int)Math.Min(1024,Math.Max(3,Math.Round(length/chord/4)));
+                int index=1;
+                for(int i=0;i<count;i++){
+                    double d=(i+(i%(count/4)==0?0:Offset()))*length/count;
+                    while(index<samples&&distances[index]<d)index++;
+                    double f=(d-distances[index-1])/(distances[index]-distances[index-1]);
+                    vertices.Add(At((index-1+f)*angle));
+                }
+                return Create();
+            }
+        }
+        // Positive bulges point outward when the outline is counterclockwise.
         int n=pts.Count;
         if(n<3||chord<=0)return null;
         double area=0;
@@ -147,42 +192,46 @@ internal static class CloudReview
         }
         if(Math.Abs(area)<1e-12)return null;
         if(area<0)pts.Reverse();
-        var cloud=new Polyline();
         for(int i=0;i<n;i++){
             var a=pts[i];var delta=pts[(i+1)%n]-a;
             int count=(int)Math.Min(1024,Math.Max(2,Math.Round(delta.Length/chord)));
-            for(int j=0;j<count;j++)cloud.AddVertexAt(cloud.NumberOfVertices,a+delta*(j/(double)count),0.52,0,0);
+            for(int j=0;j<count;j++)vertices.Add(a+delta*((j+(j==0?0:Offset()))/count));
         }
-        cloud.Closed=true;cloud.Elevation=z;
-        return cloud;
+        return Create();
     }
-    static ObjectId Layer(Database db,Transaction tr)
+    static ObjectId Layer(Database db,Transaction tr,CloudOptions options)
     {
         var layers=(LayerTable)tr.GetObject(db.LayerTableId,OpenMode.ForRead);
-        if(layers.Has(LayerName)){
-            var existing=(LayerTableRecord)tr.GetObject(layers[LayerName],OpenMode.ForRead);
-            if(existing.IsLocked||existing.IsFrozen||existing.IsOff)
-                throw new InvalidOperationException("请先打开、解冻并解锁 "+LayerName);
-            return existing.ObjectId;
+        string name=options.Layer;
+        for(int i=0;layers.Has(name);i++){
+            var existing=(LayerTableRecord)tr.GetObject(layers[name],OpenMode.ForRead);
+            if(existing.IsPlottable==options.Print){
+                if(existing.IsLocked||existing.IsFrozen||existing.IsOff)
+                    throw new InvalidOperationException("请先打开、解冻并解锁 "+name);
+                return existing.ObjectId;
+            }
+            if(i>0)throw new InvalidOperationException("图层打印属性冲突，请在设置中换一个图层名。");
+            name=CloudOptions.Variant(name,options.Print);
         }
         layers.UpgradeOpen();
-        using var layer=new LayerTableRecord{Name=LayerName,IsPlottable=false,
-            Color=Autodesk.AutoCAD.Colors.Color.FromColorIndex(Autodesk.AutoCAD.Colors.ColorMethod.ByAci,1)};
+        using var layer=new LayerTableRecord{Name=name,IsPlottable=options.Print,
+            Color=Autodesk.AutoCAD.Colors.Color.FromColorIndex(Autodesk.AutoCAD.Colors.ColorMethod.ByAci,options.Stroke)};
         layers.Add(layer);tr.AddNewlyCreatedDBObject(layer,true);
         return layer.ObjectId;
     }
     static string Format(string text)=>text.Replace("\\","\\\\").Replace("{","\\{").Replace("}","\\}")
         .Replace("\r","").Replace("\n","\\P");
-    internal static ObjectId Add(Database db,Polyline cloud,Matrix3d ucs,Point3d? label,double height,string text)
+    internal static ObjectId Add(Database db,Polyline cloud,Matrix3d ucs,Point3d? label,CloudOptions options,string text)
     {
         using var tr=db.TransactionManager.StartTransaction();
-        var layer=Layer(db,tr);
+        var layer=Layer(db,tr,options);
+        double height=options.Height;
         var space=(BlockTableRecord)tr.GetObject(db.CurrentSpaceId,OpenMode.ForWrite);
         var dict=(DBDictionary)tr.GetObject(db.GroupDictionaryId,OpenMode.ForWrite);
         using var group=new Group("TYPC 云线批注",true);
-        dict.SetAt(Prefix+Guid.NewGuid().ToString("N"),group);tr.AddNewlyCreatedDBObject(group,true);
+        dict.SetAt(Prefix+(label.HasValue&&options.Frame?"R_":"")+Guid.NewGuid().ToString("N"),group);tr.AddNewlyCreatedDBObject(group,true);
         void Put(Entity e){
-            e.LayerId=layer;e.ColorIndex=256;e.TransformBy(ucs);
+            e.LayerId=layer;e.ColorIndex=e is MText?options.Text:e==cloud?options.Stroke:options.Leader;e.TransformBy(ucs);
             space.AppendEntity(e);tr.AddNewlyCreatedDBObject(e,true);group.Append(e.ObjectId);
         }
         Point3d tip=label.HasValue?cloud.GetClosestPointTo(label.Value,false):Point3d.Origin;
@@ -199,14 +248,66 @@ internal static class CloudReview
             Vertex(tip,Math.Min(height*.32,length*.2));Vertex(neck);Vertex(at);Vertex(shoulder);
             arrow.Elevation=at.Z;Put(arrow);
             using var note=new MText();
-            note.SetDatabaseDefaults(db);note.TextHeight=height;
+            note.SetDatabaseDefaults(db);
+            var styles=(TextStyleTable)tr.GetObject(db.TextStyleTableId,OpenMode.ForRead);
+            if(options.Style!=""&&styles.Has(options.Style))note.TextStyleId=styles[options.Style];
+            note.TextHeight=height;
+            note.ShowBorders=false;
             note.Attachment=sign>0?AttachmentPoint.MiddleLeft:AttachmentPoint.MiddleRight;
             note.Contents=Format(text);note.Location=shoulder+Vector3d.XAxis*(sign*height*.35);
             Put(note);
+            if(options.Frame){
+                using var frame=new Polyline(8);
+                FitFrame(note,frame);
+                frame.LayerId=layer;frame.ColorIndex=options.Text;
+                space.AppendEntity(frame);tr.AddNewlyCreatedDBObject(frame,true);group.Append(frame.ObjectId);
+            }
         }
         tr.Commit();return cloud.ObjectId;
     }
 
+
+    // The middle of the near vertical edge stays on the leader landing.
+    static void FitFrame(MText note,Polyline frame)
+    {
+        var normal=note.Normal;
+        var plane=Matrix3d.WorldToPlane(normal);
+        var origin=note.Location.TransformBy(plane);
+        var x=note.Direction.GetNormal().TransformBy(plane);
+        double h=note.TextHeight,pad=.35*h;
+        double wide=note.ActualWidth+2*pad,half=note.ActualHeight/2+pad;
+        double left=note.Attachment==AttachmentPoint.MiddleRight?pad-wide:-pad;
+        double right=left+wide;
+        double radius=Math.Min(.45*h,Math.Min(half*.8,wide*.4));
+        double arc=Math.Tan(Math.PI/8);
+        frame.Normal=normal;frame.Elevation=origin.Z;
+        int i=0;
+        void Vertex(double u,double v,double bulge=0){
+            var p=new Point2d(origin.X+x.X*u-x.Y*v,origin.Y+x.Y*u+x.X*v);
+            if(i==frame.NumberOfVertices)frame.AddVertexAt(i,p,bulge,0,0);
+            else{frame.SetPointAt(i,p);frame.SetBulgeAt(i,bulge);}
+            i++;
+        }
+        Vertex(left+radius,-half);Vertex(right-radius,-half,arc);
+        Vertex(right,-half+radius);Vertex(right,half-radius,arc);
+        Vertex(right-radius,half);Vertex(left+radius,half,arc);
+        Vertex(left,half-radius);Vertex(left,-half+radius,arc);
+        frame.Closed=true;
+    }
+
+    internal static void RefreshFrame(Transaction tr,MText note)
+    {
+        foreach(ObjectId id in note.GetPersistentReactorIds()){
+            if(id.IsErased||!(tr.GetObject(id,OpenMode.ForRead) is Group g)||
+                !g.Name.StartsWith(Prefix+"R_",StringComparison.Ordinal))continue;
+            var members=g.GetAllEntityIds();
+            if(members.Length!=4||members[2]!=note.ObjectId||members[3].IsErased)continue;
+            if(tr.GetObject(members[3],OpenMode.ForRead) is Polyline frame&&frame.NumberOfVertices==8&&frame.Closed){
+                if(!frame.IsWriteEnabled)frame.UpgradeOpen();
+                FitFrame(note,frame);
+            }
+        }
+    }
 
     static Entity[] Members(Transaction tr,Group g,ObjectId space)=>g.GetAllEntityIds()
         .Where(id=>!id.IsErased).Select(id=>tr.GetObject(id,OpenMode.ForRead)).OfType<Entity>()
@@ -234,6 +335,7 @@ internal static class CloudReview
             var result=CloudDialogs.Note(note.Text,"");
             if(result==null)return;
             note.UpgradeOpen();note.Contents=Format(result);
+            RefreshFrame(tr,note);
         }
         tr.Commit();
     }
